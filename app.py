@@ -6432,8 +6432,8 @@ def render_broker_holdings(section_key: str) -> None:
 
 # Default PEDs seeded on first visit — order matters (shown left to right)
 _PKJ_DEFAULTS_LIST = [
-    ("pkj_sbi_nifty50",   "SBI NIFTY50 PED"),
-    ("pkj_nippon_itbees", "NIPPON ITBEES PED"),
+    ("pkj_sbi_nifty50",   "SBI NIFTY50 PKP"),
+    ("pkj_nippon_itbees", "NIPPON ITBEES PKP"),
 ]
 
 # Pre-populate symbol / company name for known PKJ tickers
@@ -6449,12 +6449,14 @@ def _pkj_get_peds(user_phone: str):
     # symbol stores label (uppercased by DB), company_name stores slug (lowercase)
     slug_to_label = {r["company_name"]: r["symbol"] for r in rows}
     result = []
-    # Defaults first, in declared order
-    for slug, _ in _PKJ_DEFAULTS_LIST:
+    # Defaults first — always use the hardcoded label so renames take effect
+    # for existing users without a DB migration
+    defaults_map = dict(_PKJ_DEFAULTS_LIST)
+    for slug, label in _PKJ_DEFAULTS_LIST:
         if slug in slug_to_label:
-            result.append((slug, slug_to_label[slug]))
+            result.append((slug, label))  # hardcoded label wins over DB-stored
     # Custom user-created PEDs after defaults
-    default_slugs = {s for s, _ in _PKJ_DEFAULTS_LIST}
+    default_slugs = set(defaults_map)
     for slug, label in slug_to_label.items():
         if slug not in default_slugs:
             result.append((slug, label))
