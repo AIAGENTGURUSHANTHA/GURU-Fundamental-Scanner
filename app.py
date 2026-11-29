@@ -6817,7 +6817,24 @@ def _render_holdings_tab(asset_type: str) -> None:
 
             lot_note = f"{len(_lots_sorted)} lot{'s' if len(_lots_sorted) > 1 else ''}"
 
-            oc1, oc2, oc3, oc4, oc5, oc6, oc7 = st.columns([2, 2, 1, 2, 2, 2, 1])
+            # Qty to sell to recover full base investment at current price
+            if _live and _live > 0 and _base_inv_sym > 0 and _net_qty_sym > 0:
+                import math as _math
+                _sell_qty_needed = _math.ceil(_base_inv_sym / _live)
+                _free_shares     = max(0, _net_qty_sym - _sell_qty_needed)
+                if _sell_qty_needed >= _net_qty_sym:
+                    _sell_qty_label = f"Sell All ({int(_net_qty_sym)})"
+                    _free_label     = "No free shares"
+                else:
+                    _sell_qty_label = f"{_sell_qty_needed}"
+                    _free_label     = f"({int(_free_shares)} free after)"
+                _sell_qty_color = "#15803d" if _live > _avg_bp else "#b91c1c"
+            else:
+                _sell_qty_label = "—"
+                _free_label     = ""
+                _sell_qty_color = "#64748b"
+
+            oc1, oc2, oc3, oc4, oc5, oc6, oc7, oc8 = st.columns([2, 2, 1, 2, 2, 2, 2, 1])
             with oc1:
                 st.markdown(
                     f"<div style='font-weight:700;font-size:1rem;'>{_sym}</div>"
@@ -6857,6 +6874,13 @@ def _render_holdings_tab(asset_type: str) -> None:
                     unsafe_allow_html=True,
                 )
             with oc7:
+                st.markdown(
+                    f"<div style='font-size:0.82rem;color:#64748b;'>Qty to Sell to Book Profit</div>"
+                    f"<div style='font-weight:700;color:{_sell_qty_color};font-size:1rem;'>{_sell_qty_label}</div>"
+                    f"<div style='font-size:0.72rem;color:#64748b;'>{_free_label}</div>",
+                    unsafe_allow_html=True,
+                )
+            with oc8:
                 if st.button("📤 Sell", key=f"op_sell_{_sym}_{asset_type}",
                              width='stretch'):
                     st.session_state["holdings_sell_buy_id"] = _fifo_id
