@@ -7092,44 +7092,65 @@ def _render_holdings_tab(asset_type: str) -> None:
 
     evt = st.dataframe(
         styled, hide_index=True, width='stretch',
-        on_select="rerun", selection_mode="single-row",
+        on_select="rerun", selection_mode="multi-row",
         column_config=col_cfg,
         key=f"holdings_df_{asset_type}",
     )
 
     # Row-action buttons
-    selected = evt.selection.rows if hasattr(evt, "selection") else []
-    if selected:
-        sel_row   = df.iloc[selected[0]]
-        sel_id    = int(sel_row["ID"])
-        sel_sym   = sel_row["Symbol"]
-        sel_type  = sel_row["Txn"]
-        sel_rem   = float(sel_row["Remaining"]) if sel_row["Remaining"] is not None and str(sel_row["Remaining"]) not in ("nan", "None", "") else 0.0
+    _sel_rows = evt.selection.rows if hasattr(evt, "selection") else []
+    _sel_all_key = f"h_selall_{asset_type}"
+    _sel_all = st.checkbox("☑️ Select All", key=_sel_all_key)
+    _effective = list(range(len(df))) if _sel_all else _sel_rows
 
-        btns = [1, 1, 1, 3] if (sel_type == "BUY" and sel_rem > 0.0001) else [1, 1, 4]
-        if sel_type == "BUY" and sel_rem > 0.0001:
-            ac1, ac2, ac3, _ = st.columns(btns)
+    if _effective:
+        _sel_ids = [int(df.iloc[i]["ID"]) for i in _effective]
+        _n = len(_effective)
+
+        if _n == 1 and not _sel_all:
+            # Single row — show Edit / Delete / Sell
+            sel_row  = df.iloc[_effective[0]]
+            sel_id   = _sel_ids[0]
+            sel_sym  = sel_row["Symbol"]
+            sel_type = sel_row["Txn"]
+            sel_rem  = float(sel_row["Remaining"]) if str(sel_row["Remaining"]) not in ("nan", "None", "") else 0.0
+
+            btns = [1, 1, 1, 3] if (sel_type == "BUY" and sel_rem > 0.0001) else [1, 1, 4]
+            if sel_type == "BUY" and sel_rem > 0.0001:
+                ac1, ac2, ac3, _ = st.columns(btns)
+            else:
+                ac1, ac2, _ = st.columns(btns)
+
+            with ac1:
+                if st.button(f"✏️ Edit", key=f"h_edit_{asset_type}", width='stretch'):
+                    st.session_state["holdings_edit_id"]   = sel_id
+                    st.session_state["holdings_sell_buy_id"] = None
+                    st.rerun()
+            with ac2:
+                if st.button(f"🗑 Delete", key=f"h_del_{asset_type}",
+                             width='stretch', type="secondary"):
+                    db.delete_holding(sel_id, user_phone)
+                    st.session_state["holdings_edit_id"]   = None
+                    st.session_state["holdings_sell_buy_id"] = None
+                    st.rerun()
+            if sel_type == "BUY" and sel_rem > 0.0001:
+                with ac3:
+                    if st.button(f"📤 Sell {sel_sym}", key=f"h_sell_{asset_type}",
+                                 width='stretch'):
+                        st.session_state["holdings_sell_buy_id"] = sel_id
+                        st.session_state["holdings_edit_id"]     = None
+                        st.rerun()
         else:
-            ac1, ac2, _ = st.columns(btns)
-
-        with ac1:
-            if st.button(f"✏️ Edit", key=f"h_edit_{asset_type}", width='stretch'):
-                st.session_state["holdings_edit_id"]   = sel_id
-                st.session_state["holdings_sell_buy_id"] = None
-                st.rerun()
-        with ac2:
-            if st.button(f"🗑 Delete", key=f"h_del_{asset_type}",
-                         width='stretch', type="secondary"):
-                db.delete_holding(sel_id, user_phone)
-                st.session_state["holdings_edit_id"]   = None
-                st.session_state["holdings_sell_buy_id"] = None
-                st.rerun()
-        if sel_type == "BUY" and sel_rem > 0.0001:
-            with ac3:
-                if st.button(f"📤 Sell {sel_sym}", key=f"h_sell_{asset_type}",
-                             width='stretch'):
-                    st.session_state["holdings_sell_buy_id"] = sel_id
+            # Multiple rows — show Delete Selected button only
+            ac1, _ = st.columns([1, 3])
+            with ac1:
+                if st.button(f"🗑 Delete Selected ({_n})", key=f"h_del_multi_{asset_type}",
+                             width='stretch', type="secondary"):
+                    for _sid in _sel_ids:
+                        db.delete_holding(_sid, user_phone)
+                    st.session_state.pop(_sel_all_key, None)
                     st.session_state["holdings_edit_id"]     = None
+                    st.session_state["holdings_sell_buy_id"] = None
                     st.rerun()
 
     # CSV / Excel export
