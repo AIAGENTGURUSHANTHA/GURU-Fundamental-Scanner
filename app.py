@@ -2400,6 +2400,10 @@ section[data-testid="stSidebar"] .stToggle { margin-bottom: 0.2rem; }
         etf_strat_type = "primary" if active == "etf_strategy"          else "secondary"
         holdings_type  = "primary" if active == "my_holdings"           else "secondary"
         gss_type       = "primary" if active == "general_strategy"      else "secondary"
+        firstok_type   = "primary" if active == "firstok_holdings"      else "secondary"
+        definedge_type = "primary" if active == "definedge_holdings"    else "secondary"
+        dhan_type      = "primary" if active == "dhan_holdings"         else "secondary"
+        zerodha_type   = "primary" if active == "zerodha_holdings"      else "secondary"
 
         # Navigation buttons — sorted alphabetically
         if st.button("📊 ALL ETF STRATEGY",          use_container_width=True, type=etf_strat_type, key="nav_etf_strat"):
@@ -2438,8 +2442,20 @@ section[data-testid="stSidebar"] .stToggle { margin-bottom: 0.2rem; }
 
         # ── Portfolio section ─────────────────────────────────────────────────
         st.markdown("**💼 Portfolio**")
-        if st.button("💼 My Holdings", use_container_width=True, type=holdings_type, key="nav_holdings"):
+        if st.button("💼 My Holdings",         use_container_width=True, type=holdings_type,  key="nav_holdings"):
             st.session_state.section = "my_holdings"
+            st.rerun()
+        if st.button("🟢 Firstok Holdings",    use_container_width=True, type=firstok_type,   key="nav_firstok"):
+            st.session_state.section = "firstok_holdings"
+            st.rerun()
+        if st.button("📊 Definedge Holdings",  use_container_width=True, type=definedge_type, key="nav_definedge"):
+            st.session_state.section = "definedge_holdings"
+            st.rerun()
+        if st.button("💫 Dhan Holdings",       use_container_width=True, type=dhan_type,      key="nav_dhan"):
+            st.session_state.section = "dhan_holdings"
+            st.rerun()
+        if st.button("🟡 Zerodha Holdings",    use_container_width=True, type=zerodha_type,   key="nav_zerodha"):
+            st.session_state.section = "zerodha_holdings"
             st.rerun()
         _pkj_active = active == "paiso_ka_jungle"
         _pkj_b64 = _pkj_banner_b64()
@@ -6381,6 +6397,38 @@ def render_my_holdings():
             _render_holdings_tab(atype)
 
 
+# Broker-specific portfolio definitions: section_key → (title, asset_prefix, emoji)
+_BROKER_HOLDINGS_DEFS: dict = {
+    "firstok_holdings":   ("Firstok Holdings",   "firstok",   "🟢"),
+    "definedge_holdings": ("Definedge Holdings", "definedge", "📊"),
+    "dhan_holdings":      ("Dhan Holdings",       "dhan",      "💫"),
+    "zerodha_holdings":   ("Zerodha Holdings",    "zerodha",   "🟡"),
+}
+
+
+def render_broker_holdings(section_key: str) -> None:
+    """Generic broker-portfolio renderer — same logic as My Holdings but
+    each broker uses its own prefixed asset_type namespace in the DB."""
+    title, prefix, emoji = _BROKER_HOLDINGS_DEFS[section_key]
+    st.markdown(f"## 💼 {emoji} {title}")
+    st.markdown(
+        "<p style='color:gray;font-size:0.9rem;margin-bottom:0.5rem;'>"
+        f"Track your {title} portfolio across Equity, Gold &amp; Silver, "
+        "ETF, REITs &amp; InvITs. Data saved to your account — persists across sessions.</p>",
+        unsafe_allow_html=True,
+    )
+    _broker_tabs = [
+        (f"{prefix}_equity",       "📈 Equity"),
+        (f"{prefix}_gold_silver",  "🥇 Gold & Silver"),
+        (f"{prefix}_etf",          "🏦 ETF"),
+        (f"{prefix}_reits_invits", "🏢 REITs & InvITs"),
+    ]
+    tabs = st.tabs([label for _, label in _broker_tabs])
+    for (atype, _), tab in zip(_broker_tabs, tabs):
+        with tab:
+            _render_holdings_tab(atype)
+
+
 _PKJ_TABS = [
     ("pkj_sbi_nifty50",    "📊 SBI NIFTY50 PED"),
     ("pkj_nippon_itbees",  "📈 NIPPON ITBEES PED"),
@@ -6422,7 +6470,7 @@ def _render_holdings_tab(asset_type: str) -> None:
     edit_id     = st.session_state.get("holdings_edit_id")
 
     # Info box for REITs & InvITs tab — list supported NSE symbols
-    if asset_type == "reits_invits":
+    if asset_type == "reits_invits" or asset_type.endswith("_reits_invits"):
         _known_syms = ", ".join(sorted(_REIT_INVIT_NAMES.keys()))
         st.info(
             f"**NSE Symbols supported for auto company-name fill:** {_known_syms}  \n"
@@ -10397,6 +10445,8 @@ else:
         render_etf_strategy()
     elif section == "my_holdings":
         render_my_holdings()
+    elif section in ("firstok_holdings", "definedge_holdings", "dhan_holdings", "zerodha_holdings"):
+        render_broker_holdings(section)
     elif section == "paiso_ka_jungle":
         render_paiso_ka_jungle()
     elif section == "admin" and st.session_state.user and st.session_state.user.get("is_admin"):
