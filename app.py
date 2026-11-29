@@ -2388,7 +2388,6 @@ section[data-testid="stSidebar"] .stToggle { margin-bottom: 0.2rem; }
         st.markdown("---")
 
         # ── Main section navigation ──────────────────────────────────────────
-        st.markdown("**📂 Navigation**")
         active = st.session_state.section
 
         fund_type     = "primary" if active == "fundamentals"          else "secondary"
@@ -2405,72 +2404,79 @@ section[data-testid="stSidebar"] .stToggle { margin-bottom: 0.2rem; }
         dhan_type      = "primary" if active == "dhan_holdings"         else "secondary"
         zerodha_type   = "primary" if active == "zerodha_holdings"      else "secondary"
 
-        # Navigation buttons — sorted alphabetically
-        if st.button("📊 ALL ETF STRATEGY",          use_container_width=True, type=etf_strat_type, key="nav_etf_strat"):
-            st.session_state.section = "etf_strategy"
-            st.rerun()
-        if st.button("📊 Fundamentals",              use_container_width=True, type=fund_type,      key="nav_fund"):
-            st.session_state.section = "fundamentals"
-            st.session_state.page = "dashboard"
-            st.rerun()
-        if st.button("🧭 General Strategy Screener", use_container_width=True, type=gss_type,       key="nav_gss"):
-            st.session_state.section = "general_strategy"
-            st.rerun()
-        if st.button("🏪 GURU SMART BUSINESS",       use_container_width=True, type=gsb_type,       key="nav_gsb"):
-            st.session_state.section = "guru_smart_business"
-            st.rerun()
-        if st.button("📐 Post RD Screener",          use_container_width=True, type=bps_type,       key="nav_bps"):
-            st.session_state.section = "base_price_screener"
-            st.rerun()
-        if st.button("📉 RSI Screener",              use_container_width=True, type=rsi_type,       key="nav_rsi"):
-            st.session_state.section = "rsi_screener"
-            st.rerun()
-        if st.button("📈 Technicals",                use_container_width=True, type=tech_type,      key="nav_tech"):
-            st.session_state.section = "technicals"
-            st.rerun()
-        if st.button("🐢 Turtle Trading",            use_container_width=True, type=tt_type,        key="nav_tt"):
-            st.session_state.section = "turtle_trading"
-            st.rerun()
+        _portfolio_sections = {
+            "my_holdings", "firstok_holdings", "definedge_holdings",
+            "dhan_holdings", "zerodha_holdings", "paiso_ka_jungle",
+        }
+        _nav_expanded  = active not in _portfolio_sections
+        _port_expanded = active in _portfolio_sections
 
-        if user.get("is_admin"):
-            admin_type = "primary" if active == "admin" else "secondary"
-            if st.button("⚙️ Admin Panel", use_container_width=True, type=admin_type, key="nav_admin"):
-                st.session_state.section = "admin"
+        # Navigation buttons — sorted alphabetically, inside collapsible section
+        with st.expander("📂 Navigation", expanded=_nav_expanded):
+            if st.button("📊 ALL ETF STRATEGY",          use_container_width=True, type=etf_strat_type, key="nav_etf_strat"):
+                st.session_state.section = "etf_strategy"
                 st.rerun()
+            if st.button("📊 Fundamentals",              use_container_width=True, type=fund_type,      key="nav_fund"):
+                st.session_state.section = "fundamentals"
+                st.session_state.page = "dashboard"
+                st.rerun()
+            if st.button("🧭 General Strategy Screener", use_container_width=True, type=gss_type,       key="nav_gss"):
+                st.session_state.section = "general_strategy"
+                st.rerun()
+            if st.button("🏪 GURU SMART BUSINESS",       use_container_width=True, type=gsb_type,       key="nav_gsb"):
+                st.session_state.section = "guru_smart_business"
+                st.rerun()
+            if st.button("📐 Post RD Screener",          use_container_width=True, type=bps_type,       key="nav_bps"):
+                st.session_state.section = "base_price_screener"
+                st.rerun()
+            if st.button("📉 RSI Screener",              use_container_width=True, type=rsi_type,       key="nav_rsi"):
+                st.session_state.section = "rsi_screener"
+                st.rerun()
+            if st.button("📈 Technicals",                use_container_width=True, type=tech_type,      key="nav_tech"):
+                st.session_state.section = "technicals"
+                st.rerun()
+            if st.button("🐢 Turtle Trading",            use_container_width=True, type=tt_type,        key="nav_tt"):
+                st.session_state.section = "turtle_trading"
+                st.rerun()
+            if user.get("is_admin"):
+                admin_type = "primary" if active == "admin" else "secondary"
+                if st.button("⚙️ Admin Panel", use_container_width=True, type=admin_type, key="nav_admin"):
+                    st.session_state.section = "admin"
+                    st.rerun()
 
         st.markdown("---")
 
         # ── Portfolio section ─────────────────────────────────────────────────
-        st.markdown("**💼 Portfolio**")
-        if st.button("💼 My Holdings",         use_container_width=True, type=holdings_type,  key="nav_holdings"):
-            st.session_state.section = "my_holdings"
-            st.rerun()
-        if st.button("🟢 Firstok Holdings",    use_container_width=True, type=firstok_type,   key="nav_firstok"):
-            st.session_state.section = "firstok_holdings"
-            st.rerun()
-        if st.button("📊 Definedge Holdings",  use_container_width=True, type=definedge_type, key="nav_definedge"):
-            st.session_state.section = "definedge_holdings"
-            st.rerun()
-        if st.button("💫 Dhan Holdings",       use_container_width=True, type=dhan_type,      key="nav_dhan"):
-            st.session_state.section = "dhan_holdings"
-            st.rerun()
-        if st.button("🟡 Zerodha Holdings",    use_container_width=True, type=zerodha_type,   key="nav_zerodha"):
-            st.session_state.section = "zerodha_holdings"
-            st.rerun()
-        _pkj_active = active == "paiso_ka_jungle"
-        _pkj_b64 = _pkj_banner_b64()
-        if _pkj_b64:
-            _pkj_bdr = "2px solid #1f4e79" if _pkj_active else "1px solid #d0d2d6"
-            st.markdown(
-                f'<img src="data:image/png;base64,{_pkj_b64}" '
-                f'style="width:100%;border-radius:0.5rem 0.5rem 0 0;'
-                f'border:{_pkj_bdr};border-bottom:none;display:block;" />',
-                unsafe_allow_html=True,
-            )
-        pkj_type = "primary" if _pkj_active else "secondary"
-        if st.button("🌳 Firstock Paiso Ka Jungle", use_container_width=True, type=pkj_type, key="nav_pkj"):
-            st.session_state.section = "paiso_ka_jungle"
-            st.rerun()
+        with st.expander("💼 Portfolio", expanded=_port_expanded):
+            if st.button("💼 My Holdings",         use_container_width=True, type=holdings_type,  key="nav_holdings"):
+                st.session_state.section = "my_holdings"
+                st.rerun()
+            if st.button("🟢 Firstok Holdings",    use_container_width=True, type=firstok_type,   key="nav_firstok"):
+                st.session_state.section = "firstok_holdings"
+                st.rerun()
+            if st.button("📊 Definedge Holdings",  use_container_width=True, type=definedge_type, key="nav_definedge"):
+                st.session_state.section = "definedge_holdings"
+                st.rerun()
+            if st.button("💫 Dhan Holdings",       use_container_width=True, type=dhan_type,      key="nav_dhan"):
+                st.session_state.section = "dhan_holdings"
+                st.rerun()
+            if st.button("🟡 Zerodha Holdings",    use_container_width=True, type=zerodha_type,   key="nav_zerodha"):
+                st.session_state.section = "zerodha_holdings"
+                st.rerun()
+            _pkj_active = active == "paiso_ka_jungle"
+            _pkj_b64 = _pkj_banner_b64()
+            if _pkj_b64:
+                _pkj_bdr = "2px solid #1f4e79" if _pkj_active else "1px solid #d0d2d6"
+                st.markdown(
+                    f'<img src="data:image/png;base64,{_pkj_b64}" '
+                    f'style="width:100%;border-radius:0.5rem 0.5rem 0 0;'
+                    f'border:{_pkj_bdr};border-bottom:none;display:block;" />',
+                    unsafe_allow_html=True,
+                )
+            pkj_type = "primary" if _pkj_active else "secondary"
+            if st.button("🌳 Firstock Paiso Ka Jungle", use_container_width=True, type=pkj_type, key="nav_pkj"):
+                st.session_state.section = "paiso_ka_jungle"
+                st.rerun()
 
         st.markdown("---")
 
