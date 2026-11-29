@@ -5873,7 +5873,7 @@ def _render_smc_table(smc_list: list):
 _ASSET_TABS = [
     ("equity",       "📈 Equity"),
     ("gold_silver",  "🥇 Gold & Silver"),
-    ("etf",          "🏦 ETF"),
+    ("etf",          "🌴 Paiso ka Jungle"),
     ("reits_invits", "🏢 REITs & InvITs"),
 ]
 
@@ -6420,7 +6420,7 @@ def render_broker_holdings(section_key: str) -> None:
     _broker_tabs = [
         (f"{prefix}_equity",       "📈 Equity"),
         (f"{prefix}_gold_silver",  "🥇 Gold & Silver"),
-        (f"{prefix}_etf",          "🏦 ETF"),
+        (f"{prefix}_etf",          "🌴 Paiso ka Jungle"),
         (f"{prefix}_reits_invits", "🏢 REITs & InvITs"),
     ]
     tabs = st.tabs([label for _, label in _broker_tabs])
