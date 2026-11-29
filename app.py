@@ -5993,12 +5993,22 @@ def _portfolio_metrics_html(buy_cnt, sell_cnt, total_invested,
         f'</div>'
     )
 
+    base_inv_card = (
+        f'<div style="background:linear-gradient(135deg,#b45309,#f59e0b);'
+        f'border-radius:12px;padding:0.9rem 1.1rem;text-align:center;flex:1.5;min-width:160px;'
+        f'box-shadow:0 4px 20px rgba(180,83,9,0.35);">'
+        f'<div style="font-size:0.65rem;font-weight:700;text-transform:uppercase;'
+        f'letter-spacing:0.07em;color:rgba(255,255,255,0.75);margin-bottom:4px;">💼 Base Investment</div>'
+        f'<div style="font-size:1.5rem;font-weight:900;color:#fff;line-height:1.1;">₹{total_invested:,.0f}</div>'
+        f'</div>'
+    )
+
     return (
         f'<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:stretch;margin-bottom:1.2rem;">'
         + card("BUY Rows",        str(buy_cnt))
         + card("SELL Txns",       str(sell_cnt))
         + qty_card
-        + card("Base Investment", f"₹{total_invested:,.0f}")
+        + base_inv_card
         + card("Virtual P&L",     vpnl_str,  vpnl_c)
         + bkd_card
         + alert_html
