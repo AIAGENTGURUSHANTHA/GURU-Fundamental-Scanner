@@ -6707,12 +6707,22 @@ def _render_holdings_tab(asset_type: str) -> None:
         sell_src = next((h for h in holdings if h["id"] == sell_buy_id), None)
         if sell_src:
             _sk   = f"hfs_{asset_type}_"
-            s_rem = float(sell_src.get("remaining_qty") or sell_src.get("buy_qty") or 0)
+            # Compute symbol-level net qty (independent of any specific lot)
+            _sf_sym   = sell_src["symbol"]
+            _sf_buys  = [h for h in holdings if h["symbol"] == _sf_sym
+                         and h.get("transaction_type", "BUY") == "BUY"]
+            _sf_buy_qty   = sum(float(h.get("buy_qty") or 0) for h in _sf_buys)
+            _sf_buy_cost  = sum(float(h["buy_price"]) * float(h.get("buy_qty") or 0) for h in _sf_buys)
+            _sf_sold_qty  = sum(float(h.get("sell_qty") or h.get("buy_qty") or 0)
+                                for h in holdings if h["symbol"] == _sf_sym
+                                and h.get("transaction_type", "BUY") == "SELL")
+            _sf_net_qty   = max(0.0, _sf_buy_qty - _sf_sold_qty)
+            _sf_avg_bp    = _sf_buy_cost / _sf_buy_qty if _sf_buy_qty > 0 else 0.0
 
-            st.markdown(f"### 📤 Record Sell — **{sell_src['symbol']}**")
+            st.markdown(f"### 📤 Record Sell — **{_sf_sym}**")
             st.caption(
-                f"Original buy: ₹{sell_src['buy_price']:,.2f} × {sell_src['buy_qty']:,.0f} · "
-                f"Remaining available to sell: **{s_rem:,.4g}**"
+                f"Net position: **{_sf_net_qty:,.4g} units** · "
+                f"Avg buy price: ₹{_sf_avg_bp:,.2f}"
             )
             sf1, sf2 = st.columns([1, 1])
             with sf1:
