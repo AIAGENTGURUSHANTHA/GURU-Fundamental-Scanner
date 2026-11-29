@@ -612,6 +612,81 @@ def _fetch_nse_live_prices_bulk(symbols: list) -> dict:
         except Exception:
             pass
 
+    # ── Layer 4b: NSE SM series (REITs / InvITs) ─────────────────────────────
+    _missing4b = [s for s in symbols if s not in out]
+    if _missing4b:
+        try:
+            from nsepython.rahu import _get_nse_session, headers as _nse_headers
+            _sess4b = _get_nse_session()
+
+            def _l4b_fetch(sym: str) -> None:
+                for _url in (
+                    # SM = Special Market series used for REITs & InvITs on NSE
+                    f"https://www.nseindia.com/api/quote-equity?symbol={sym}&series=SM",
+                    f"https://www.nseindia.com/api/quote-master?symbol={sym}",
+                ):
+                    try:
+                        _r = _sess4b.get(_url, headers=_nse_headers, timeout=8)
+                        if _r.status_code == 200:
+                            _j  = _r.json()
+                            _pi = _j.get("priceInfo") or {}
+                            _px = _pi.get("lastPrice") or _pi.get("close")
+                            if _px is None:
+                                _px = _j.get("lastPrice") or _j.get("last")
+                            if _px is not None:
+                                _pc_raw = _pi.get("previousClose") or _j.get("previousClose")
+                                try:
+                                    _pc = round(float(str(_pc_raw).replace(",", "")), 2) if _pc_raw else None
+                                except Exception:
+                                    _pc = None
+                                with _lock:
+                                    out[sym] = {
+                                        "price":      float(str(_px).replace(",", "")),
+                                        "time":       "NSE SM",
+                                        "prev_close": _pc,
+                                    }
+                                return
+                    except Exception:
+                        pass
+
+            with ThreadPoolExecutor(max_workers=20) as _ex4b:
+                list(_ex4b.map(_l4b_fetch, _missing4b))
+        except Exception:
+            pass
+
+    # ── Layer 4c: NSE REIT/InvIT bulk endpoints ───────────────────────────────
+    _missing4c = [s for s in symbols if s not in out]
+    if _missing4c:
+        try:
+            from nsepython.rahu import _get_nse_session, headers as _nse_headers
+            _sess4c = _get_nse_session()
+            for _bulk_url in (
+                "https://www.nseindia.com/api/live-analysis-emerge-market-symbols?index=REIT",
+                "https://www.nseindia.com/api/live-analysis-emerge-market-symbols?index=InvIT",
+            ):
+                try:
+                    _rb = _sess4c.get(_bulk_url, headers=_nse_headers, timeout=10)
+                    if _rb.status_code == 200:
+                        for _row in (_rb.json().get("data") or []):
+                            _s  = str(_row.get("symbol", "") or _row.get("TckrSymb", "")).upper()
+                            _px = (_row.get("lastPrice") or _row.get("last")
+                                   or _row.get("LTP") or _row.get("TradPric"))
+                            if _s and _s in _missing4c and _px is not None:
+                                _pc_raw = _row.get("previousClose") or _row.get("prevClose")
+                                try:
+                                    _pc = round(float(str(_pc_raw).replace(",", "")), 2) if _pc_raw else None
+                                except Exception:
+                                    _pc = None
+                                out[_s] = {
+                                    "price":      float(str(_px).replace(",", "")),
+                                    "time":       "NSE REIT/InvIT",
+                                    "prev_close": _pc,
+                                }
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
     # ── Layer 5: Yahoo Finance (.NS = NSE India data) — covers ETFs + prev_close
     # Runs for: (a) symbols still missing a price, (b) symbols with price but
     # no prev_close (Layer 1/GetQuoteApi gets lastPrice from orderBook but
@@ -648,8 +723,6 @@ def _fetch_nse_live_prices_bulk(symbols: list) -> dict:
                 list(_ex5.map(_l5_fetch, _l5_syms))
         except Exception:
             pass
-
-    return out
 
     return out
 
@@ -6383,10 +6456,19 @@ def _render_holdings_tab(asset_type: str) -> None:
             live_prices = _new
             _still_missing = [s for s in _open_syms if s not in live_prices]
             if _still_missing:
-                st.warning(
-                    f"⚠️ Could not fetch live price for: {', '.join(_still_missing)}. "
-                    "NSE may be unavailable — try Refresh Now in a moment."
-                )
+                _reit_miss = [s for s in _still_missing if s in _REIT_INVIT_NAMES]
+                _other_miss = [s for s in _still_missing if s not in _REIT_INVIT_NAMES]
+                if _reit_miss:
+                    st.warning(
+                        f"⚠️ Live price unavailable for REIT/InvIT: {', '.join(_reit_miss)}. "
+                        "These trade in NSE's SM segment — prices may not be available outside market hours. "
+                        "Try **Refresh Now** during market hours (9:15 AM – 3:30 PM IST)."
+                    )
+                if _other_miss:
+                    st.warning(
+                        f"⚠️ Could not fetch live price for: {', '.join(_other_miss)}. "
+                        "NSE may be unavailable — try Refresh Now in a moment."
+                    )
         else:
             # Prices are fresh — schedule an auto-rerun in 5 min so the page
             # refreshes automatically even without user interaction
