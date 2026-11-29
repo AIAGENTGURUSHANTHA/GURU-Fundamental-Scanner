@@ -6376,16 +6376,28 @@ def _render_holdings_tab(asset_type: str) -> None:
 
         # Compute portfolio numbers for the summary card
         # base_investment = original total buy cost (never changes after sells)
-        # _remaining_cost = cost basis of only the shares still held (used for P&L)
+        # _remaining_cost = cost basis of only the shares still held
+        # _avg_bp_map     = per-symbol avg buy price (for booked P&L calc)
         base_investment = sum(cost for cost, _qty in _sn_buy.values())
         _remaining_cost = sum(_sn_rc.values())
+        _avg_bp_map     = {_s: _c / _q for _s, (_c, _q) in _sn_buy.items() if _q > 0}
+        # Booked (realized) profit = (sell_price - avg_buy_price) × sell_qty
+        total_booked_pnl = sum(
+            (float(h.get("sell_price") or 0) - _avg_bp_map.get(h.get("symbol", ""), 0.0))
+            * float(h.get("sell_qty") or h.get("buy_qty") or 0)
+            for h in sell_rows
+        )
         cur_val_open, priced_cnt = 0.0, 0
         for _s, _nq in _sn_net.items():
             _lv = live_prices.get(_s)
             if _lv and _nq > 0:
                 cur_val_open += _lv * _nq
                 priced_cnt   += 1
-        virt_pnl_total = cur_val_open - _remaining_cost
+        # Unrealized P&L (remaining shares only) — used for metric strip / Profit Alert / QTY to Sell
+        _unrealized_pnl = cur_val_open - _remaining_cost
+        # Total P&L (unrealized + booked) — used for the top summary card so that
+        # Base Investment, Current Value and P&L are all self-consistent
+        virt_pnl_total  = _unrealized_pnl + total_booked_pnl
         has_prices     = priced_cnt > 0
 
         # Card styling
@@ -6397,7 +6409,7 @@ def _render_holdings_tab(asset_type: str) -> None:
             bg_c  = ("rgba(20,83,45,0.35)" if pos else "rgba(69,10,10,0.35)") if dark else \
                     ("rgba(220,252,231,0.7)" if pos else "rgba(254,226,226,0.7)")
             txt_c = ("#4ade80" if pos else "#f87171") if dark else ("#15803d" if pos else "#b91c1c")
-            pct   = (virt_pnl_total / _remaining_cost * 100) if _remaining_cost else 0
+            pct   = (virt_pnl_total / base_investment * 100) if base_investment else 0
             pnl_str = f"₹{virt_pnl_total:+,.2f} &nbsp; ({pct:+.2f}%)"
             price_note = f"{priced_cnt} of {len(open_buy)} positions priced"
         else:
@@ -6427,24 +6439,17 @@ def _render_holdings_tab(asset_type: str) -> None:
     <div style="font-size:1.1rem;font-weight:700;">{cur_str}</div>
   </div>
   <div style="text-align:right;">
-    <div style="font-size:0.76rem;color:{lbl_c};">Virtual P&L &nbsp;·&nbsp; {price_note}</div>
+    <div style="font-size:0.76rem;color:{lbl_c};">Total P&L (Booked + Unrealized) &nbsp;·&nbsp; {price_note}</div>
     <div style="font-size:1.6rem;font-weight:900;color:{txt_c};">{pnl_str}</div>
   </div>
 </div>""", unsafe_allow_html=True)
 
         # Metric strip — booked profit + optional orange alert
-        # Reuse sell-adjusted totals already computed above (_sn_net, _sn_rc, _sn_sold)
+        # _avg_bp_map and total_booked_pnl already computed above
         total_invested    = base_investment   # original total buy cost (unchanged by sells)
-        # Booked profit = actual realized gain (sell_price - avg_buy_price) × qty
-        _avg_bp_map = {_s: _c / _q for _s, (_c, _q) in _sn_buy.items() if _q > 0}
-        total_booked_pnl  = sum(
-            (float(h.get("sell_price") or 0) - _avg_bp_map.get(h.get("symbol", ""), 0.0))
-            * float(h.get("sell_qty") or h.get("buy_qty") or 0)
-            for h in sell_rows
-        )
         cur_val_sum = cur_val_open   # already computed with correct net qty
         virt_cnt    = priced_cnt
-        virt_pnl    = virt_pnl_total  # matches summary card
+        virt_pnl    = _unrealized_pnl  # unrealized only — drives Profit Alert and QTY to Sell
 
         # Net qty and sold qty — derived from SELL transaction totals, not remaining_qty
         _sold_qty_total = sum(
