@@ -6395,9 +6395,9 @@ def _render_holdings_tab(asset_type: str) -> None:
                 priced_cnt   += 1
         # Unrealized P&L (remaining shares only) — used for metric strip / Profit Alert / QTY to Sell
         _unrealized_pnl = cur_val_open - _remaining_cost
-        # Total P&L (unrealized + booked) — used for the top summary card so that
-        # Base Investment, Current Value and P&L are all self-consistent
-        virt_pnl_total  = _unrealized_pnl + total_booked_pnl
+        # Virtual P&L for the top card = current market value of remaining shares
+        # minus the original total base investment (simple, what the user sees)
+        virt_pnl_total  = cur_val_open - base_investment
         has_prices     = priced_cnt > 0
 
         # Card styling
@@ -6439,7 +6439,7 @@ def _render_holdings_tab(asset_type: str) -> None:
     <div style="font-size:1.1rem;font-weight:700;">{cur_str}</div>
   </div>
   <div style="text-align:right;">
-    <div style="font-size:0.76rem;color:{lbl_c};">Total P&L (Booked + Unrealized) &nbsp;·&nbsp; {price_note}</div>
+    <div style="font-size:0.76rem;color:{lbl_c};">Virtual P&L &nbsp;·&nbsp; {price_note}</div>
     <div style="font-size:1.6rem;font-weight:900;color:{txt_c};">{pnl_str}</div>
   </div>
 </div>""", unsafe_allow_html=True)
@@ -6827,8 +6827,8 @@ def _render_holdings_tab(asset_type: str) -> None:
 
             if _live and _net_qty_sym > 0:
                 _cur_val_op = _live * _net_qty_sym
-                _pnl_op     = _cur_val_op - _rem_cost_sym   # vs remaining cost basis
-                _pnl_pct_op = (_pnl_op / _rem_cost_sym * 100) if _rem_cost_sym else 0
+                _pnl_op     = _cur_val_op - _base_inv_sym   # current remaining value vs original total buy cost
+                _pnl_pct_op = (_pnl_op / _base_inv_sym * 100) if _base_inv_sym else 0
                 bg_col = _g if _pnl_op >= 0 else _r
                 fc_col = _gc if _pnl_op >= 0 else _rc
                 pnl_label     = f"₹{_pnl_op:+,.2f} ({_pnl_pct_op:+.2f}%)"
