@@ -6429,38 +6429,130 @@ def render_broker_holdings(section_key: str) -> None:
             _render_holdings_tab(atype)
 
 
-_PKJ_TABS = [
-    ("pkj_sbi_nifty50",    "📊 SBI NIFTY50 PED"),
-    ("pkj_nippon_itbees",  "📈 NIPPON ITBEES PED"),
+
+# Default PEDs seeded on first visit — order matters (shown left to right)
+_PKJ_DEFAULTS_LIST = [
+    ("pkj_sbi_nifty50",   "SBI NIFTY50 PED"),
+    ("pkj_nippon_itbees", "NIPPON ITBEES PED"),
 ]
 
+# Pre-populate symbol / company name for known PKJ tickers
 _PKJ_DEFAULTS = {
     "pkj_sbi_nifty50":   ("SBINIFTY50",  "SBI - ETF Nifty 50"),
     "pkj_nippon_itbees": ("ITBEES",      "Nippon India ETF Nifty IT BeES"),
 }
 
 
+def _pkj_get_peds(user_phone: str):
+    """Return ordered list of (slug, label) for all saved PEDs."""
+    rows = db.get_holdings(user_phone, "pkj_meta")
+    # symbol stores label (uppercased by DB), company_name stores slug (lowercase)
+    slug_to_label = {r["company_name"]: r["symbol"] for r in rows}
+    result = []
+    # Defaults first, in declared order
+    for slug, _ in _PKJ_DEFAULTS_LIST:
+        if slug in slug_to_label:
+            result.append((slug, slug_to_label[slug]))
+    # Custom user-created PEDs after defaults
+    default_slugs = {s for s, _ in _PKJ_DEFAULTS_LIST}
+    for slug, label in slug_to_label.items():
+        if slug not in default_slugs:
+            result.append((slug, label))
+    return result
+
+
+def _pkj_seed_defaults(user_phone: str) -> None:
+    for slug, label in _PKJ_DEFAULTS_LIST:
+        db.add_holding(user_phone, "pkj_meta", {
+            "symbol":   label,
+            "company_name": slug,
+            "buy_price": 0,
+            "buy_qty":   0,
+            "buy_date":  "2000-01-01",
+        })
+
+
+def _pkj_add_ped(user_phone: str, raw_label: str) -> str:
+    """Save a new PED and return its slug."""
+    import re as _re
+    slug = "pkj_" + _re.sub(r"[^a-z0-9]+", "_", raw_label.lower()).strip("_")
+    db.add_holding(user_phone, "pkj_meta", {
+        "symbol":       raw_label,
+        "company_name": slug,
+        "buy_price": 0,
+        "buy_qty":   0,
+        "buy_date":  date.today().isoformat(),
+    })
+    return slug
+
+
 def render_paiso_ka_jungle():
+    user_phone = st.session_state.user["phone_number"]
+
     st.markdown("## 🌳 Paiso Ka Jungle")
     st.markdown(
         "<p style='color:gray;font-size:0.9rem;margin-bottom:0.5rem;'>"
         "Track your SIP &amp; lump-sum investments in index ETFs. "
-        "Data saved to your account — persists across sessions. "
-        "Additional calculation columns will be added soon.</p>",
+        "Data saved to your account — persists across sessions.</p>",
         unsafe_allow_html=True,
     )
-    # Pre-populate fixed ETF symbol and company name for each PKJ tab.
-    # Always overwrite the symbol so a renamed symbol (e.g. SETFNIF50→SBINIFTY50)
-    # is picked up immediately without requiring the user to clear their session.
-    for atype, (sym, name) in _PKJ_DEFAULTS.items():
-        _k = f"hf_{atype}_"
+
+    # Load (or seed) PED list
+    peds = _pkj_get_peds(user_phone)
+    if not peds:
+        _pkj_seed_defaults(user_phone)
+        st.rerun()
+
+    # ── "+ New PED" toggle button ─────────────────────────────────────────────
+    _open_key = "pkj_add_ped_open"
+    col_sp, col_btn = st.columns([9, 1])
+    with col_btn:
+        btn_label = "✖ Close" if st.session_state.get(_open_key) else "➕ New PED"
+        if st.button(btn_label, key="pkj_new_ped_btn", use_container_width=True):
+            st.session_state[_open_key] = not st.session_state.get(_open_key, False)
+            st.rerun()
+
+    if st.session_state.get(_open_key):
+        with st.form("pkj_new_ped_form", clear_on_submit=True):
+            st.markdown("**Create a new PED**")
+            new_name = st.text_input("PED Name", placeholder="e.g. HDFC Nifty 100 PED")
+            c1, c2 = st.columns(2)
+            with c1:
+                submitted = st.form_submit_button("✅ Create PED", use_container_width=True)
+            with c2:
+                cancelled = st.form_submit_button("✖ Cancel", use_container_width=True)
+            if submitted:
+                if new_name.strip():
+                    # Guard against duplicates
+                    existing_slugs = {s for s, _ in peds}
+                    import re as _re
+                    new_slug = "pkj_" + _re.sub(r"[^a-z0-9]+", "_", new_name.strip().lower()).strip("_")
+                    if new_slug in existing_slugs:
+                        st.warning("A PED with that name already exists.")
+                    else:
+                        _pkj_add_ped(user_phone, new_name.strip())
+                        st.session_state[_open_key] = False
+                        st.rerun()
+                else:
+                    st.warning("Please enter a PED name.")
+            if cancelled:
+                st.session_state[_open_key] = False
+                st.rerun()
+
+    # Pre-populate known ticker defaults into session state
+    for slug, (sym, name) in _PKJ_DEFAULTS.items():
+        _k = f"hf_{slug}_"
         st.session_state[f"{_k}sym"] = sym
         if not st.session_state.get(f"{_k}name"):
             st.session_state[f"{_k}name"] = name
-    tabs = st.tabs([label for _, label in _PKJ_TABS])
-    for (atype, _), tab in zip(_PKJ_TABS, tabs):
+
+    # ── Render one tab per PED ─────────────────────────────────────────────────
+    tab_labels = [label for _, label in peds]
+    tab_slugs  = [slug  for slug, _ in peds]
+    tabs = st.tabs(tab_labels)
+    for slug, tab in zip(tab_slugs, tabs):
         with tab:
-            _render_holdings_tab(atype)
+            _render_holdings_tab(slug)
 
 
 def _render_holdings_tab(asset_type: str) -> None:
