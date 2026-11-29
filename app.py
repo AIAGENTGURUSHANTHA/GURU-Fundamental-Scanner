@@ -2264,6 +2264,16 @@ def render_login():
 
 def render_sidebar():
     with st.sidebar:
+        # Compact sidebar CSS — reduce default Streamlit spacing
+        st.markdown("""
+<style>
+section[data-testid="stSidebar"] > div:first-child { padding-top: 0.75rem !important; }
+section[data-testid="stSidebar"] .stMarkdown p { margin-bottom: 0.1rem; }
+section[data-testid="stSidebar"] .stButton > button { margin-bottom: 0.15rem; }
+section[data-testid="stSidebar"] hr { margin: 0.35rem 0 !important; }
+section[data-testid="stSidebar"] .stToggle { margin-bottom: 0.2rem; }
+</style>""", unsafe_allow_html=True)
+
         # Keep URL query param in sync so browser refresh restores the active section
         _cur_section = st.session_state.get("section", "fundamentals")
         if st.query_params.get("_p", "") != _cur_section:
@@ -2308,36 +2318,41 @@ def render_sidebar():
         st.markdown("**📂 Navigation**")
         active = st.session_state.section
 
-        fund_type     = "primary" if active == "fundamentals"       else "secondary"
-        tech_type     = "primary" if active == "technicals"          else "secondary"
-        gsb_type      = "primary" if active == "guru_smart_business" else "secondary"
-        bps_type      = "primary" if active == "base_price_screener" else "secondary"
-        rsi_type        = "primary" if active == "rsi_screener"        else "secondary"
-        tt_type         = "primary" if active == "turtle_trading"       else "secondary"
-        etf_strat_type  = "primary" if active == "etf_strategy"         else "secondary"
-        holdings_type   = "primary" if active == "my_holdings"          else "secondary"
+        fund_type     = "primary" if active == "fundamentals"          else "secondary"
+        tech_type     = "primary" if active == "technicals"             else "secondary"
+        gsb_type      = "primary" if active == "guru_smart_business"    else "secondary"
+        bps_type      = "primary" if active == "base_price_screener"    else "secondary"
+        rsi_type      = "primary" if active == "rsi_screener"           else "secondary"
+        tt_type       = "primary" if active == "turtle_trading"         else "secondary"
+        etf_strat_type = "primary" if active == "etf_strategy"          else "secondary"
+        holdings_type  = "primary" if active == "my_holdings"           else "secondary"
+        gss_type       = "primary" if active == "general_strategy"      else "secondary"
 
-        if st.button("📊 Fundamentals", use_container_width=True, type=fund_type, key="nav_fund"):
+        # Navigation buttons — sorted alphabetically
+        if st.button("📊 ALL ETF STRATEGY",          use_container_width=True, type=etf_strat_type, key="nav_etf_strat"):
+            st.session_state.section = "etf_strategy"
+            st.rerun()
+        if st.button("📊 Fundamentals",              use_container_width=True, type=fund_type,      key="nav_fund"):
             st.session_state.section = "fundamentals"
             st.session_state.page = "dashboard"
             st.rerun()
-        if st.button("📈 Technicals", use_container_width=True, type=tech_type, key="nav_tech"):
-            st.session_state.section = "technicals"
+        if st.button("🧭 General Strategy Screener", use_container_width=True, type=gss_type,       key="nav_gss"):
+            st.session_state.section = "general_strategy"
             st.rerun()
-        if st.button("🏪 GURU SMART BUSINESS", use_container_width=True, type=gsb_type, key="nav_gsb"):
+        if st.button("🏪 GURU SMART BUSINESS",       use_container_width=True, type=gsb_type,       key="nav_gsb"):
             st.session_state.section = "guru_smart_business"
             st.rerun()
-        if st.button("📐 Post RD Screener", use_container_width=True, type=bps_type, key="nav_bps"):
+        if st.button("📐 Post RD Screener",          use_container_width=True, type=bps_type,       key="nav_bps"):
             st.session_state.section = "base_price_screener"
             st.rerun()
-        if st.button("📉 RSI Screener", use_container_width=True, type=rsi_type, key="nav_rsi"):
+        if st.button("📉 RSI Screener",              use_container_width=True, type=rsi_type,       key="nav_rsi"):
             st.session_state.section = "rsi_screener"
             st.rerun()
-        if st.button("🐢 Turtle Trading", use_container_width=True, type=tt_type, key="nav_tt"):
-            st.session_state.section = "turtle_trading"
+        if st.button("📈 Technicals",                use_container_width=True, type=tech_type,      key="nav_tech"):
+            st.session_state.section = "technicals"
             st.rerun()
-        if st.button("📊 ALL ETF STRATEGY", use_container_width=True, type=etf_strat_type, key="nav_etf_strat"):
-            st.session_state.section = "etf_strategy"
+        if st.button("🐢 Turtle Trading",            use_container_width=True, type=tt_type,        key="nav_tt"):
+            st.session_state.section = "turtle_trading"
             st.rerun()
 
         if user.get("is_admin"):
@@ -10220,6 +10235,19 @@ def _render_etf_dma_table(data: list) -> None:
                 st.markdown(f"- **{d.symbol}**: {d.error}")
 
 
+
+def render_general_strategy_screener():
+    dark = st.session_state.get("dark_mode", False)
+    lbl_c = "#94a3b8" if dark else "#64748b"
+    st.markdown("## 🧭 General Strategy Screener")
+    st.markdown(
+        f"<p style='color:{lbl_c};font-size:0.9rem;margin-bottom:1rem;'>"
+        "Custom screener — configure columns and fetch data as needed.</p>",
+        unsafe_allow_html=True,
+    )
+    st.info("🚧 This screener is under construction. Columns and data-fetch logic will be added here.")
+
+
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 _init()
@@ -10234,6 +10262,8 @@ else:
         render_dashboard()
     elif section == "technicals":
         render_technicals()
+    elif section == "general_strategy":
+        render_general_strategy_screener()
     elif section == "guru_smart_business":
         render_guru_smart_business()
     elif section == "rsi_screener":
