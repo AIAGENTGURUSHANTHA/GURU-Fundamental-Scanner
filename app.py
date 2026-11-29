@@ -5790,7 +5790,7 @@ def _holding_pnl(h: dict, live_prices: dict) -> tuple:
         sell_qty   = float(h.get("sell_qty") or h.get("buy_qty") or 0)
         sell_price = float(h.get("sell_price") or 0)
         invested   = buy_price * sell_qty
-        pnl_amt    = round((sell_price - buy_price) * sell_qty, 2)  # actual realized profit
+        pnl_amt    = round(sell_price * sell_qty, 2)  # Booked Profit = gross sell proceeds
         pnl_pct    = round(((sell_price - buy_price) / buy_price * 100) if buy_price else 0, 2)
         try:
             d1   = _date.fromisoformat(h["buy_date"])
@@ -6377,13 +6377,12 @@ def _render_holdings_tab(asset_type: str) -> None:
         # Compute portfolio numbers for the summary card
         # base_investment = original total buy cost (never changes after sells)
         # _remaining_cost = cost basis of only the shares still held
-        # _avg_bp_map     = per-symbol avg buy price (for booked P&L calc)
         base_investment = sum(cost for cost, _qty in _sn_buy.values())
         _remaining_cost = sum(_sn_rc.values())
         _avg_bp_map     = {_s: _c / _q for _s, (_c, _q) in _sn_buy.items() if _q > 0}
-        # Booked (realized) profit = (sell_price - avg_buy_price) × sell_qty
+        # Booked Profit = sell_price × sell_qty (gross proceeds)
         total_booked_pnl = sum(
-            (float(h.get("sell_price") or 0) - _avg_bp_map.get(h.get("symbol", ""), 0.0))
+            float(h.get("sell_price") or 0)
             * float(h.get("sell_qty") or h.get("buy_qty") or 0)
             for h in sell_rows
         )
@@ -6938,10 +6937,8 @@ def _render_holdings_tab(asset_type: str) -> None:
             _sym  = _h["symbol"]
             _sqt  = float(_h.get("sell_qty") or _h.get("buy_qty") or 0)
             _spx  = float(_h.get("sell_price") or 0)
-            _ss   = _sym_stats[_sym]
-            _abp  = _ss["buy_cost"] / _ss["buy_qty"] if _ss["buy_qty"] > 0 else 0.0
             _sym_stats[_sym]["sell_qty"]      += _sqt
-            _sym_stats[_sym]["booked_profit"] += round((_spx - _abp) * _sqt, 2)
+            _sym_stats[_sym]["booked_profit"] += round(_spx * _sqt, 2)   # gross sell proceeds
 
     rows = []
     for h in holdings:
