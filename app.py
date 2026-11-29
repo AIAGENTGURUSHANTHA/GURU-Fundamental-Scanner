@@ -6363,18 +6363,38 @@ def _render_holdings_tab(asset_type: str) -> None:
         sell_rows = [h for h in holdings if h.get("transaction_type", "BUY") == "SELL"]
         open_buy  = _open_buy_pre   # already computed above
 
+        # ── Per-symbol net qty from SELL transaction totals ───────────────────
+        # remaining_qty on BUY lots is only updated for the specific lot used as
+        # sell source; when sell qty > lot remaining (independent rows), other lots
+        # are untouched, making remaining_qty totals wrong. Use SELL rows instead.
+        _sn_buy: dict = {}   # sym -> (total_cost, total_qty)
+        for _h in buy_rows:
+            _s = _h["symbol"]
+            _c, _q = _sn_buy.get(_s, (0.0, 0.0))
+            _sn_buy[_s] = (_c + float(_h["buy_price"]) * float(_h["buy_qty"]),
+                           _q + float(_h["buy_qty"]))
+        _sn_sold: dict = {}  # sym -> total_sold_qty
+        for _h in sell_rows:
+            _s = _h["symbol"]
+            _sn_sold[_s] = _sn_sold.get(_s, 0.0) + float(_h.get("sell_qty") or _h.get("buy_qty") or 0)
+        _sn_net: dict = {}   # sym -> net_qty remaining
+        _sn_rc:  dict = {}   # sym -> remaining base cost (avg_price × net_qty)
+        for _s, (_bc, _bq) in _sn_buy.items():
+            _avg = _bc / _bq if _bq > 0 else 0.0
+            _nq  = max(0.0, _bq - _sn_sold.get(_s, 0.0))
+            _sn_net[_s] = _nq
+            _sn_rc[_s]  = _avg * _nq
+
         # Compute portfolio numbers for the summary card
-        base_investment  = sum(
-            float(h["buy_price"]) * float(h.get("buy_qty") or 0)
-            for h in buy_rows
-        )
-        cur_val_open     = sum(
-            float(live_prices[h["symbol"]]) * float(h.get("remaining_qty") or h.get("buy_qty") or 0)
-            for h in open_buy if live_prices.get(h["symbol"])
-        )
-        virt_pnl_total   = cur_val_open - base_investment
-        priced_cnt       = sum(1 for h in open_buy if live_prices.get(h["symbol"]))
-        has_prices       = priced_cnt > 0
+        base_investment = sum(_sn_rc.values())   # remaining base cost
+        cur_val_open, priced_cnt = 0.0, 0
+        for _s, _nq in _sn_net.items():
+            _lv = live_prices.get(_s)
+            if _lv and _nq > 0:
+                cur_val_open += _lv * _nq
+                priced_cnt   += 1
+        virt_pnl_total = cur_val_open - base_investment
+        has_prices     = priced_cnt > 0
 
         # Card styling
         tab_label = dict(_ASSET_TABS).get(asset_type, asset_type.replace("_"," ").title())
@@ -6421,30 +6441,24 @@ def _render_holdings_tab(asset_type: str) -> None:
 </div>""", unsafe_allow_html=True)
 
         # Metric strip — booked profit + optional orange alert
-        total_invested    = sum(h["buy_price"] * h["buy_qty"] for h in buy_rows)
+        # Reuse sell-adjusted totals already computed above (_sn_net, _sn_rc, _sn_sold)
+        total_invested    = base_investment   # remaining base cost (sell-adjusted)
         total_booked_pnl  = sum(
             float(h.get("sell_price") or 0)
             * float(h.get("sell_qty") or h.get("buy_qty") or 0)
             for h in sell_rows
         )
-        cur_val_sum, virt_cnt = 0.0, 0
-        for h in open_buy:
-            live = live_prices.get(h["symbol"])
-            if live:
-                rem = float(h.get("remaining_qty") or h.get("buy_qty") or 0)
-                cur_val_sum += live * rem
-                virt_cnt    += 1
-        virt_pnl = cur_val_sum - total_invested   # matches top card: Current Value − Base Investment
+        cur_val_sum = cur_val_open   # already computed with correct net qty
+        virt_cnt    = priced_cnt
+        virt_pnl    = virt_pnl_total  # matches summary card
 
-        # Net qty (remaining) and sold qty
-        _net_qty_total  = sum(
-            float(h.get("remaining_qty") if h.get("remaining_qty") is not None else h.get("buy_qty") or 0)
-            for h in open_buy
-        )
+        # Net qty and sold qty — derived from SELL transaction totals, not remaining_qty
         _sold_qty_total = sum(
             float(h.get("sell_qty") or h.get("buy_qty") or 0)
             for h in sell_rows
         )
+        _total_buy_qty_all = sum(float(h.get("buy_qty") or 0) for h in buy_rows)
+        _net_qty_total     = max(0.0, _total_buy_qty_all - _sold_qty_total)
         # Primary live price (first open symbol with a live quote)
         _primary_price = 0.0
         for _h in open_buy:
