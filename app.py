@@ -227,6 +227,7 @@ def _init():
     _valid_sections = {
         "fundamentals", "technicals", "guru_smart_business",
         "base_price_screener", "rsi_screener", "turtle_trading",
+        "etf_strategy",
         "my_holdings", "paiso_ka_jungle", "admin",
     }
     _qsec = st.query_params.get("_p", "")
@@ -284,6 +285,13 @@ def _init():
         "dd_do_refresh": False,
         "dd_active_scan_name": None,
         "dd_ref_date": None,
+        # 20DMA ETF SHOP DAILY
+        "etf_dma_data": [],
+        "etf_dma_last_fetched_at": None,
+        "etf_dma_last_scan_symbols": [],
+        "etf_dma_do_refresh": False,
+        "etf_dma_active_scan_name": None,
+        "etf_dma_ref_date": None,
         # ETF Analysis
         "etf_live_data": [],          # List[ETFLiveData] from NSE API
         "etf_live_fetched_at": None,
@@ -353,7 +361,7 @@ def _init():
     if st.session_state.pop("_post_login_refresh_pending", False):
         for _rk in [
             "_do_refresh", "dma_do_refresh", "ema_do_refresh", "guru_do_refresh",
-            "smc_do_refresh", "dd_do_refresh", "etf_ema_do_refresh",
+            "smc_do_refresh", "dd_do_refresh", "etf_dma_do_refresh", "etf_ema_do_refresh",
             "ll_etf_do_refresh", "eff_do_refresh",
             "rsi_stock_do_refresh", "rsi_etf_do_refresh",
             "bps_stock_do_refresh", "bps_etf_do_refresh", "tt_do_refresh",
@@ -372,7 +380,7 @@ def _init():
         if _check_scheduled_refresh():
             for _rk in [
                 "_do_refresh", "dma_do_refresh", "ema_do_refresh", "guru_do_refresh",
-                "smc_do_refresh", "dd_do_refresh", "etf_ema_do_refresh",
+                "smc_do_refresh", "dd_do_refresh", "etf_dma_do_refresh", "etf_ema_do_refresh",
                 "ll_etf_do_refresh", "eff_do_refresh",
                 "rsi_stock_do_refresh", "rsi_etf_do_refresh",
                 "bps_stock_do_refresh", "bps_etf_do_refresh", "tt_do_refresh",
@@ -1136,6 +1144,141 @@ def _load_dd_session(s: dict) -> None:
     st.session_state.dd_active_scan_name    = s["scan_name"]
     st.session_state.dd_last_fetched_at     = None
     st.session_state.dd_last_scan_symbols   = [r.symbol for r in results]
+
+
+def _load_etf_dma_session(s: dict) -> None:
+    from src.data.daily_dukaan_models import DailyDukaanData as _DD
+    raw = json.loads(s["results_json"])
+    results = []
+    for rd in raw:
+        try:
+            results.append(_DD(**rd))
+        except Exception:
+            pass
+    st.session_state.etf_dma_data              = results
+    st.session_state.etf_dma_active_scan_name  = s["scan_name"]
+    st.session_state.etf_dma_last_fetched_at   = None
+    st.session_state.etf_dma_last_scan_symbols = [r.symbol for r in results]
+
+
+def _do_etf_dma_fetch(symbols: list, scan_name: str, ref_date=None,
+                      save_to_history: bool = False) -> None:
+    """
+    Fetch 20-DMA data for NSE ETFs from NSE India (nsepython) with Yahoo Finance fallback.
+    Identical logic to _do_dd_fetch but stores to etf_dma_* session state keys.
+    """
+    from src.scrapers.daily_dukaan_fetcher import DailyDukaanFetcher
+    from src.data.daily_dukaan_models import DailyDukaanData as _DD
+
+    fetcher = DailyDukaanFetcher()
+    slot    = st.empty()
+
+    # ── Step 1: 20 DMA via NSE India (nsepython) with Yahoo Finance fallback ───
+    if len(symbols) == 1:
+        slot.markdown(_spinner_html(f"⏳ Fetching 20 DMA for <b>{symbols[0]}</b> from NSE India…"), unsafe_allow_html=True)
+        results = [fetcher.fetch(symbols[0], ref_date)]
+        slot.empty()
+    else:
+        results_map: dict = {}
+        done_count = [0]
+        slot.markdown(_spinner_html(f"⏳ Fetching 20 DMA from NSE India for {len(symbols)} ETFs…  0 / {len(symbols)}"), unsafe_allow_html=True)
+
+        with ThreadPoolExecutor(max_workers=20) as ex:
+            futures = {ex.submit(fetcher.fetch, sym, ref_date): sym for sym in symbols}
+            for future in as_completed(futures):
+                sym = futures[future]
+                try:
+                    results_map[sym] = future.result(timeout=120)
+                except Exception as exc:
+                    results_map[sym] = _DD(symbol=sym, error=str(exc))
+                done_count[0] += 1
+                slot.markdown(
+                    _spinner_html(f"⏳ Fetching 20 DMA from NSE India for {len(symbols)} ETFs…  {done_count[0]} / {len(symbols)}"),
+                    unsafe_allow_html=True,
+                )
+
+        slot.empty()
+        results = [results_map.get(s, _DD(symbol=s, error="Not fetched")) for s in symbols]
+
+    # ── Step 2: NSE price enrichment ─────────────────────────────────────────
+    nse_slot = st.empty()
+    market_open  = _is_market_open()
+    today_str    = str(date.today())
+    is_today     = (ref_date is not None and str(ref_date) == today_str)
+    is_weekday   = date.today().weekday() < 5
+    today_session = is_today and is_weekday
+
+    nse_slot.markdown(
+        _spinner_html(
+            "📡 Fetching live NSE prices…" if market_open
+            else "📡 Fetching today's closing prices from NSE…" if today_session
+            else "📡 Fetching last-close prices from NSE…"
+        ),
+        unsafe_allow_html=True,
+    )
+    try:
+        nse_px = _fetch_nse_live_prices_bulk(symbols)
+        enriched = []
+        for r in results:
+            lp = nse_px.get(r.symbol)
+            if lp and not r.error:
+                cp    = round(lp["price"], 2)
+                dma20 = r.dma20
+                source = "NSE Live" if market_open else "NSE Close"
+
+                if today_session:
+                    nse_date = r.ref_date
+                    if lp.get("time"):
+                        try:
+                            parsed = datetime.strptime(lp["time"], "%d-%b-%Y %H:%M:%S")
+                            nse_date = parsed.strftime("%Y-%m-%d")
+                        except Exception:
+                            try:
+                                parsed = datetime.strptime(lp["time"][:11], "%d-%b-%Y")
+                                nse_date = parsed.strftime("%Y-%m-%d")
+                            except Exception:
+                                pass
+                else:
+                    nse_date = r.ref_date
+                    if lp.get("time"):
+                        try:
+                            parsed = datetime.strptime(lp["time"], "%d-%b-%Y %H:%M:%S")
+                            candidate = parsed.strftime("%Y-%m-%d")
+                        except Exception:
+                            try:
+                                parsed = datetime.strptime(lp["time"][:11], "%d-%b-%Y")
+                                candidate = parsed.strftime("%Y-%m-%d")
+                            except Exception:
+                                candidate = None
+                        if candidate and candidate > (nse_date or ""):
+                            nse_date = candidate
+
+                enriched.append(r.model_copy(update={
+                    "current_price":  cp,
+                    "ref_date":       nse_date,
+                    "price_source":   source,
+                    "nse_live_time":  lp["time"],
+                    "prev_close":     lp.get("prev_close"),
+                    "price_vs_dma20": round(cp - dma20, 2) if dma20 else None,
+                    "pct_vs_dma20":   round((cp - dma20) / dma20 * 100, 2) if dma20 else None,
+                }))
+            else:
+                enriched.append(r)
+        results = enriched
+        nse_slot.empty()
+    except Exception as exc:
+        nse_slot.empty()
+        st.warning(f"⚠️ Could not fetch NSE prices: {exc}")
+
+    st.session_state.etf_dma_data              = results
+    st.session_state.etf_dma_last_fetched_at   = _now_ist()
+    st.session_state.etf_dma_last_scan_symbols = symbols
+    st.session_state.etf_dma_active_scan_name  = scan_name
+
+    if save_to_history:
+        user_phone = st.session_state.user["phone_number"]
+        dicts = [r.model_dump() for r in results]
+        _save_scan(user_phone, scan_name, dicts, scan_type="etf_dma")
 
 
 def _do_dd_fetch(symbols: list, scan_name: str, ref_date=None,
@@ -2181,9 +2324,10 @@ def render_sidebar():
         tech_type     = "primary" if active == "technicals"          else "secondary"
         gsb_type      = "primary" if active == "guru_smart_business" else "secondary"
         bps_type      = "primary" if active == "base_price_screener" else "secondary"
-        rsi_type      = "primary" if active == "rsi_screener"        else "secondary"
-        tt_type       = "primary" if active == "turtle_trading"       else "secondary"
-        holdings_type = "primary" if active == "my_holdings"         else "secondary"
+        rsi_type        = "primary" if active == "rsi_screener"        else "secondary"
+        tt_type         = "primary" if active == "turtle_trading"       else "secondary"
+        etf_strat_type  = "primary" if active == "etf_strategy"         else "secondary"
+        holdings_type   = "primary" if active == "my_holdings"          else "secondary"
 
         if st.button("📊 Fundamentals", use_container_width=True, type=fund_type, key="nav_fund"):
             st.session_state.section = "fundamentals"
@@ -2203,6 +2347,9 @@ def render_sidebar():
             st.rerun()
         if st.button("🐢 Turtle Trading", use_container_width=True, type=tt_type, key="nav_tt"):
             st.session_state.section = "turtle_trading"
+            st.rerun()
+        if st.button("📊 ALL ETF STRATEGY", use_container_width=True, type=etf_strat_type, key="nav_etf_strat"):
+            st.session_state.section = "etf_strategy"
             st.rerun()
 
         if user.get("is_admin"):
@@ -2464,6 +2611,34 @@ def render_sidebar():
                     st.caption("📌 Admin default data loaded automatically.")
                 else:
                     st.caption("No Eshwarana Fruit Forest scans saved yet.")
+            st.markdown("---")
+
+        elif st.session_state.section == "etf_strategy":
+            user_phone = user["phone_number"]
+            st.markdown("### 📊 My 20DMA ETF Scans")
+            etf_dma_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="etf_dma")
+            if etf_dma_sessions:
+                for s in etf_dma_sessions:
+                    icon  = "📁" if "." in s["scan_name"] else "📝"
+                    label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                    ts    = s["created_at"][5:16]
+                    c_load, c_del = st.columns([5, 1])
+                    with c_load:
+                        if st.button(label, key=f"etf_dma_load_{s['id']}",
+                                     help=f"{s['scan_name']} — {ts}",
+                                     use_container_width=True):
+                            _load_etf_dma_session(s)
+                            st.rerun()
+                    with c_del:
+                        if st.button("🗑", key=f"etf_dma_del_{s['id']}", help="Delete"):
+                            db.delete_scan_session(s["id"], user_phone)
+                            st.rerun()
+            else:
+                _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="etf_dma")
+                if _sh:
+                    st.caption("📌 Admin default data loaded automatically.")
+                else:
+                    st.caption("No 20DMA ETF scans saved yet.")
             st.markdown("---")
 
         elif st.session_state.section == "rsi_screener":
@@ -9483,6 +9658,447 @@ def render_admin():
                 st.success(f"Cleared {cleared} cached entries from database.")
 
 
+# ── ALL ETF STRATEGY ──────────────────────────────────────────────────────────
+
+def render_etf_strategy():
+    tab_etf_dma, = st.tabs(["📊 20DMA ETF SHOP DAILY"])
+    with tab_etf_dma:
+        _render_etf_dma_tab()
+
+
+def _render_etf_dma_tab():
+    from datetime import date as _date
+    _auto_restore_scan("etf_dma_data", _load_etf_dma_session, "etf_dma")
+    st.markdown(
+        "<p style='color:gray;font-size:0.9rem;margin-bottom:0.5rem;'>"
+        "20-Day Moving Average analysis for NSE ETFs · Data via NSE India</p>",
+        unsafe_allow_html=True,
+    )
+
+    # ── Reference date ────────────────────────────────────────────────────────
+    today = _date.today()
+    if st.session_state.pop("_live_pending_etf_dma", False):
+        st.session_state["etf_dma_date_picker"] = today
+    dcol1, dcol2 = st.columns([2, 5])
+    with dcol1:
+        saved_date  = st.session_state.get("etf_dma_ref_date") or today
+        ref_date_val = st.date_input(
+            "Reference Date",
+            value=saved_date,
+            max_value=today,
+            help="20 DMA is calculated as of this date. Weekends / market holidays automatically fall back to the previous trading day.",
+            key="etf_dma_date_picker",
+        )
+        st.session_state.etf_dma_ref_date = ref_date_val
+    with dcol2:
+        st.markdown(
+            "<p style='color:gray;font-size:0.85rem;margin-top:1.9rem;'>"
+            "If the selected date falls on a weekend or NSE holiday, the previous available trading day is used automatically.</p>",
+            unsafe_allow_html=True,
+        )
+
+    st.markdown("---")
+
+    # ── Input tabs ────────────────────────────────────────────────────────────
+    tab_manual, tab_file = st.tabs(["📝 Enter Symbols", "📁 Upload File"])
+    symbols: list = []
+
+    with tab_manual:
+        txt = st.text_area(
+            "ETF symbols",
+            placeholder="Single ETF:  NIFTYBEES\nMultiple:  NIFTYBEES, BANKBEES, GOLDBEES\nOne per line also works",
+            height=100,
+            label_visibility="collapsed",
+            key="etf_dma_manual_input",
+        )
+        c1, c2 = st.columns([1, 5])
+        with c1:
+            scan_btn = st.button("🔍 Scan", type="primary", use_container_width=True, key="etf_dma_scan_m")
+        with c2:
+            st.caption("Use NSE ETF symbols. Data fetched from NSE India.")
+        if scan_btn and txt.strip():
+            st.session_state["_etf_dma_pending_scan_name"] = f"20DMA ETF — {_now_ist().strftime('%d %b %H:%M')}"
+            st.session_state["_etf_dma_is_file_upload"]    = False
+            symbols = _parser.parse_text_input(txt)
+
+    with tab_file:
+        up = st.file_uploader(
+            "Upload CSV / Excel / TXT", type=["csv", "xlsx", "xls", "txt"],
+            label_visibility="collapsed", key="etf_dma_file_uploader",
+        )
+        c1, c2, c3 = st.columns([1, 1, 4])
+        with c1:
+            scan_f = st.button("🔍 Scan File", type="primary", use_container_width=True, key="etf_dma_scan_f")
+        with c2:
+            sample = pd.DataFrame({"symbol": ["NIFTYBEES", "BANKBEES", "GOLDBEES", "JUNIORBEES", "ITBEES"]})
+            st.download_button("📥 Sample", sample.to_csv(index=False).encode(),
+                               "sample_etfs.csv", "text/csv", key="etf_dma_sample_dl")
+        with c3:
+            st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
+        if scan_f and up:
+            st.session_state["_etf_dma_pending_scan_name"] = up.name
+            st.session_state["_etf_dma_is_file_upload"]    = True
+            symbols = _parser.parse_file(up)
+            if not symbols:
+                st.warning("⚠️ No valid symbols found in file.")
+
+    # ── Fetch ─────────────────────────────────────────────────────────────────
+    if symbols:
+        scan_name = st.session_state.pop("_etf_dma_pending_scan_name", "20DMA ETF")
+        st.markdown(
+            f"**Calculating 20 DMA for {len(symbols)} ETF(s):** "
+            f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
+        )
+        _do_etf_dma_fetch(symbols, scan_name, ref_date=ref_date_val, save_to_history=True)
+        _snap_dates = [r.ref_date for r in st.session_state.get("etf_dma_data", [])
+                       if r.ref_date and not r.error]
+        if _snap_dates:
+            from collections import Counter as _Ctr
+            from datetime import date as _dp
+            _majority_date = _Ctr(_snap_dates).most_common(1)[0][0]
+            try:
+                _actual = _dp.fromisoformat(_majority_date)
+                if _actual != ref_date_val:
+                    st.session_state["etf_dma_date_picker"] = _actual
+                    st.rerun()
+            except Exception:
+                pass
+
+    # ── Refresh ───────────────────────────────────────────────────────────────
+    if st.session_state.get("etf_dma_do_refresh"):
+        st.session_state.etf_dma_do_refresh = False
+        syms = st.session_state.get("etf_dma_last_scan_symbols", [])
+        if not syms:
+            syms = [d.symbol for d in st.session_state.get("etf_dma_data", [])]
+        if syms:
+            scan_name = st.session_state.get("etf_dma_active_scan_name") or "20DMA ETF Refresh"
+            st.markdown(f"**Refreshing 20 DMA for {len(syms)} ETF(s)…**")
+            _do_etf_dma_fetch(syms, scan_name, ref_date=ref_date_val, save_to_history=True)
+            _snap_dates2 = [r.ref_date for r in st.session_state.get("etf_dma_data", [])
+                            if r.ref_date and not r.error]
+            if _snap_dates2:
+                from collections import Counter as _Ctr2
+                from datetime import date as _dp2
+                _majority2 = _Ctr2(_snap_dates2).most_common(1)[0][0]
+                try:
+                    _actual2 = _dp2.fromisoformat(_majority2)
+                    if _actual2 != ref_date_val:
+                        st.session_state["etf_dma_date_picker"] = _actual2
+                        st.rerun()
+                except Exception:
+                    pass
+
+    # ── Render results ────────────────────────────────────────────────────────
+    data = st.session_state.get("etf_dma_data", [])
+    if not data:
+        return
+
+    all_dates = [d.ref_date for d in data if d.ref_date and not d.error]
+    if all_dates:
+        from collections import Counter
+        date_counts = Counter(all_dates)
+        latest_ref  = date_counts.most_common(1)[0][0]
+    else:
+        latest_ref = "—"
+    fetched_at = st.session_state.get("etf_dma_last_fetched_at")
+    valid      = [d for d in data if not d.error]
+
+    _sn = st.session_state.get("etf_dma_active_scan_name", "")
+    _sn_d = _sn.rsplit(".", 1)[0] if _sn and "." in _sn else _sn
+    if _sn_d:
+        _dsc1, _ = st.columns([1, 2])
+        _dsc1.metric("📁 Data Source", _sn_d)
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("ETFs Scanned",  len(data))
+    c2.metric("Trading Day",   latest_ref, help=f"Trading day used for analysis: {latest_ref}")
+    c3.metric("Loaded OK",     len(valid))
+    if fetched_at:
+        c4.metric("Last Fetched", (_fmt_ts(fetched_at) if fetched_at else "—"))
+    rb1, rb2, rb3, rb4 = st.columns([1, 1, 1, 3])
+    with rb1:
+        if st.button("💾 Save", use_container_width=True, key="save_etf_dma_btn",
+                     help="Save current results to your account"):
+            if st.session_state.get("etf_dma_data") and st.session_state.get("user"):
+                _u = st.session_state.user["phone_number"]
+                _n = st.session_state.get("etf_dma_active_scan_name") or "Saved"
+                _d = [r.model_dump() for r in st.session_state.etf_dma_data]
+                _save_scan(_u, _n, _d, scan_type="etf_dma")
+                st.toast("✅ Saved!", icon="💾")
+    with rb2:
+        if st.button("🔄 Refresh", use_container_width=True, key="etf_dma_refresh_btn"):
+            st.session_state.etf_dma_do_refresh = True
+            st.rerun()
+    with rb3:
+        _live_btn("etf_dma", "etf_dma_do_refresh", "etf_dma_live_btn")
+    with rb4:
+        if _is_market_open():
+            st.success("🟢 **MARKET OPEN** — Live fetches real-time NSE prices.")
+        else:
+            ist_now = datetime.now(IST).strftime("%d %b %Y, %I:%M %p IST")
+            st.info(
+                f"⏸ Market closed ({ist_now}). "
+                "Live / Refresh fetches the latest official NSE close price."
+            )
+
+    st.markdown("---")
+    _render_etf_dma_table(data)
+
+
+def _render_etf_dma_table(data: list) -> None:
+    """Main 20-DMA table for ETFs + collapsible suggestions panel (top 10 cheapest)."""
+    dark    = st.session_state.get("dark_mode", False)
+    valid   = [d for d in data if not d.error]
+    errors  = [d for d in data if d.error]
+
+    # ── NSE price source banner ───────────────────────────────────────────────
+    nse_live_records  = [d for d in valid if d.price_source == "NSE Live"  and d.nse_live_time]
+    nse_close_records = [d for d in valid if d.price_source == "NSE Close" and d.nse_live_time]
+    yf_records        = [d for d in valid if d.price_source not in ("NSE Live", "NSE Close")]
+
+    if nse_live_records:
+        sample_ts = nse_live_records[0].nse_live_time
+        live_bg  = "#052e16" if dark else "#f0fdf4"
+        live_brd = "#16a34a"
+        st.markdown(
+            f"<div style='background:{live_bg};border:1px solid {live_brd};border-radius:8px;"
+            f"padding:0.6rem 1rem;margin-bottom:0.8rem;font-size:0.9rem;color:{live_brd};font-weight:600;'>"
+            f"📡 LIVE PRICES — NSE last update: <span style='font-family:monospace;'>{sample_ts}</span>"
+            f" &nbsp;·&nbsp; {len(nse_live_records)} ETF(s) live"
+            f"{f', {len(yf_records)} price(s) from NSE history only (no live quote)' if yf_records else ''}"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+    elif nse_close_records:
+        sample_ts  = nse_close_records[0].nse_live_time
+        sample_dt  = nse_close_records[0].ref_date
+        close_bg   = "#172554" if dark else "#eff6ff"
+        close_brd  = "#3b82f6"
+        st.markdown(
+            f"<div style='background:{close_bg};border:1px solid {close_brd};border-radius:8px;"
+            f"padding:0.6rem 1rem;margin-bottom:0.8rem;font-size:0.9rem;color:{close_brd};font-weight:600;'>"
+            f"📊 NSE CLOSE — Trading date: <span style='font-family:monospace;'>{sample_dt}</span>"
+            f" &nbsp;·&nbsp; NSE timestamp: <span style='font-family:monospace;'>{sample_ts}</span>"
+            f" &nbsp;·&nbsp; {len(nse_close_records)} ETF(s)"
+            f"{f', {len(yf_records)} on Yahoo Finance fallback' if yf_records else ''}"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+
+    # ── Stale-date warning ────────────────────────────────────────────────────
+    picker_date  = st.session_state.get("etf_dma_ref_date")
+    data_date    = next((d.ref_date for d in valid if d.ref_date), None)
+    has_nse_data = bool(nse_live_records or nse_close_records)
+    _warn_today  = (picker_date and str(picker_date) == str(date.today()))
+    _warn_wkday  = date.today().weekday() < 5
+    is_today_session = _warn_today and _warn_wkday
+    if picker_date and data_date and not has_nse_data and not is_today_session:
+        try:
+            if str(picker_date) != data_date:
+                st.warning(
+                    f"⚠️ Table shows data for **{data_date}** but the date picker is set to "
+                    f"**{picker_date}**. Click **🔄 Refresh** to reload for the selected date.",
+                    icon=None,
+                )
+        except Exception:
+            pass
+
+    # ── Suggestions — top 3 table + collapsible best-pick cards ────────────────
+    ranked = sorted(
+        [d for d in valid if d.pct_vs_dma20 is not None],
+        key=lambda x: x.pct_vs_dma20,
+    )
+    top3 = ranked[:3]
+    top2 = ranked[:2]
+
+    if len(ranked) >= 2:
+        st.markdown("**💡 Top 3 Suggestions — Best Value ETF Picks (Most Below 20 DMA)**")
+        sug_rows = [
+            {
+                "Rank":          i + 1,
+                "% vs 20 DMA":   top3[i].pct_vs_dma20,
+                "Symbol":        top3[i].symbol,
+                "Company Name":  top3[i].company_name or top3[i].symbol,
+                "Current Price": top3[i].current_price,
+                "Prev Close":    top3[i].prev_close if top3[i].prev_close is not None else float("nan"),
+                "% Day Change":  (
+                    round((top3[i].current_price - top3[i].prev_close) / top3[i].prev_close * 100, 2)
+                    if (top3[i].current_price and top3[i].prev_close) else float("nan")
+                ),
+            }
+            for i in range(len(top3))
+        ]
+        sdf = pd.DataFrame(sug_rows)
+        for _c in ["Prev Close", "% Day Change", "Current Price"]:
+            if _c in sdf.columns:
+                sdf[_c] = pd.to_numeric(sdf[_c], errors="coerce")
+
+        def _etf_color_pct_day(col):
+            return [
+                f"color: {'#dc2626' if (pd.notna(v) and v < 0) else '#16a34a'}; font-weight: 700"
+                if pd.notna(v) else ""
+                for v in col
+            ]
+
+        styled_sdf = (
+            sdf.style
+            .format({
+                "% vs 20 DMA":   "{:+.2f}%",
+                "Current Price": "₹{:.2f}",
+                "Prev Close":    lambda v: f"₹{v:.2f}" if pd.notna(v) else "—",
+                "% Day Change":  lambda v: f"{v:+.2f}%" if pd.notna(v) else "—",
+            }, na_rep="—")
+            .apply(_etf_color_pct_day, subset=["% Day Change"])
+        )
+        st.dataframe(styled_sdf, hide_index=True, use_container_width=True)
+
+        with st.expander("💡 Best Value ETF Pick Cards (Most Below 20 DMA)", expanded=True):
+            st.markdown(
+                "<p style='color:gray;font-size:0.85rem;margin-bottom:0.8rem;'>"
+                "ETFs trading furthest <b>below</b> their 20-day moving average — "
+                "ranked by largest negative % gap, indicating the best potential for a mean-reversion bounce.</p>",
+                unsafe_allow_html=True,
+            )
+            for rank, d in enumerate(top2, start=1):
+                pct  = d.pct_vs_dma20 or 0
+                diff = d.price_vs_dma20 or 0
+                pct_color  = "#16a34a" if pct >= 0 else "#dc2626"
+                pct_sign   = "+" if pct >= 0 else ""
+                diff_sign  = "+" if diff >= 0 else ""
+                medal      = ["🥇", "🥈"][rank - 1]
+                card_bg    = "#161b22" if dark else "#ffffff"
+                border_c   = "#30363d" if dark else "#dde3ec"
+                val_c      = "#c9d1d9" if dark else "#111827"
+                label_c    = "#8b949e" if dark else "#6b7280"
+                st.markdown(f"""
+                <div style="background:{card_bg};border:1px solid {border_c};border-radius:12px;
+                            padding:0.9rem 1.2rem;margin-bottom:0.5rem;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
+                    <div style="display:flex;align-items:center;gap:0.8rem;">
+                      <span style="font-size:1.5rem;">{medal}</span>
+                      <div>
+                        <div style="font-size:1rem;font-weight:700;color:{val_c};">{d.symbol}</div>
+                        <div style="font-size:0.8rem;color:{label_c};">{d.company_name or d.symbol}</div>
+                        <div style="display:flex;gap:0.35rem;margin-top:0.25rem;">
+                          <a href="https://www.tradingview.com/chart/?symbol=NSE:{d.symbol}" target="_blank"
+                             style="font-size:0.72rem;font-weight:600;color:#2563eb;text-decoration:none;
+                                    background:rgba(37,99,235,0.08);border:1px solid #bfdbfe;
+                                    border-radius:4px;padding:0.1rem 0.4rem;">📈 TradingView</a>
+                          <a href="https://www.nseindia.com/get-quotes/equity?symbol={d.symbol}" target="_blank"
+                             style="font-size:0.72rem;font-weight:600;color:#2563eb;text-decoration:none;
+                                    background:rgba(37,99,235,0.08);border:1px solid #bfdbfe;
+                                    border-radius:4px;padding:0.1rem 0.4rem;">🏛️ NSE</a>
+                        </div>
+                      </div>
+                    </div>
+                    <div style="text-align:right;">
+                      <div style="font-size:1.3rem;font-weight:700;color:{pct_color};">
+                        {pct_sign}{pct:.2f}%
+                      </div>
+                      <div style="font-size:0.8rem;color:{label_c};">
+                        ₹{d.current_price:,.2f} &nbsp;·&nbsp; 20 DMA ₹{d.dma20:,.2f}
+                        &nbsp;·&nbsp; Diff {diff_sign}{diff:.2f}
+                        &nbsp;·&nbsp; {d.nse_live_time if d.price_source == "NSE Live" else (d.ref_date or "—")}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                """, unsafe_allow_html=True)
+
+    # ── 🥇 MUST BUY card ─────────────────────────────────────────────────────
+    ranked_all = sorted(
+        [d for d in valid if d.pct_vs_dma20 is not None],
+        key=lambda x: x.pct_vs_dma20,
+    )
+    if ranked_all:
+        best = ranked_all[0]
+        if best.pct_vs_dma20 < 0:
+            mb_bg     = "#052e16" if dark else "#f0fdf4"
+            mb_border = "#16a34a"
+            mb_text   = "#bbf7d0" if dark else "#14532d"
+            mb_label  = "#86efac" if dark else "#15803d"
+            diff_str  = f"{best.price_vs_dma20:+.2f}" if best.price_vs_dma20 is not None else "—"
+            ts_str    = (best.nse_live_time
+                         if best.price_source == "NSE Live"
+                         else (best.ref_date or "—"))
+            st.markdown(
+                f"""
+<div style="background:{mb_bg};border:2px solid {mb_border};border-radius:12px;
+            padding:1rem 1.4rem;margin-bottom:1rem;">
+  <div style="font-size:1.3rem;font-weight:800;color:{mb_border};margin-bottom:0.5rem;">
+    🥇 MUST BUY — Best Value ETF Pick (Most Below 20 DMA)
+  </div>
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.8rem;">
+    <div>
+      <div style="font-size:1.5rem;font-weight:800;color:{mb_border};">{best.symbol}</div>
+      <div style="font-size:0.9rem;color:{mb_text};">{best.company_name or best.symbol}</div>
+    </div>
+    <div style="text-align:right;">
+      <div style="font-size:1.6rem;font-weight:800;color:#dc2626;">{best.pct_vs_dma20:+.2f}%</div>
+      <div style="font-size:0.85rem;color:{mb_label};">
+        Price ₹{best.current_price:,.2f} &nbsp;·&nbsp; 20 DMA ₹{best.dma20:,.2f}
+        &nbsp;·&nbsp; Diff {diff_str} &nbsp;·&nbsp; {ts_str}
+      </div>
+    </div>
+  </div>
+  <div style="display:flex;gap:0.5rem;margin-top:0.75rem;padding-top:0.65rem;border-top:1px solid {mb_border}40;">
+    <a href="https://www.tradingview.com/chart/?symbol=NSE:{best.symbol}" target="_blank"
+       style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;font-weight:600;
+              color:{mb_border};background:rgba(255,255,255,0.4);border:1px solid {mb_border};
+              border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
+      📈 TradingView
+    </a>
+    <a href="https://www.nseindia.com/get-quotes/equity?symbol={best.symbol}" target="_blank"
+       style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;font-weight:600;
+              color:{mb_border};background:rgba(255,255,255,0.4);border:1px solid {mb_border};
+              border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
+      🏛️ NSE
+    </a>
+  </div>
+</div>
+""",
+                unsafe_allow_html=True,
+            )
+
+    # ── Main data table ───────────────────────────────────────────────────────
+    rows = []
+    for d in valid:
+        price_as_of = d.nse_live_time if d.price_source == "NSE Live" else (d.ref_date or "—")
+        rows.append({
+            "Symbol":            d.symbol,
+            "Company Name":      d.company_name or d.symbol,
+            "Current Price (₹)": d.current_price,
+            "Price As Of":       price_as_of,
+            "20 DMA (₹)":        d.dma20,
+            "Price − 20 DMA":    d.price_vs_dma20,
+            "% vs 20 DMA":       d.pct_vs_dma20,
+        })
+
+    if rows:
+        df = pd.DataFrame(rows)
+        df = _df_filter_sort(df, "etf_dma")
+        num_col = st.column_config.NumberColumn
+        txt_col = st.column_config.TextColumn
+        st.dataframe(
+            df, hide_index=True, width='stretch',
+            column_config={
+                "Symbol":            txt_col("Symbol",            width="small"),
+                "Company Name":      txt_col("Company Name",      width="large"),
+                "Current Price (₹)": num_col("Current Price (₹)", format="₹%.2f"),
+                "Price As Of":       txt_col("Price As Of",       width="medium"),
+                "20 DMA (₹)":        num_col("20 DMA (₹)",        format="₹%.2f"),
+                "Price − 20 DMA":    num_col("Price − 20 DMA",    format="%+.2f"),
+                "% vs 20 DMA":       num_col("% vs 20 DMA",       format="%+.2f%%"),
+            },
+        )
+    else:
+        st.info("No data to display. Scan some ETF symbols first.")
+
+    if errors:
+        with st.expander(f"⚠️ {len(errors)} symbol(s) could not be fetched"):
+            for d in errors:
+                st.markdown(f"- **{d.symbol}**: {d.error}")
+
+
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 _init()
@@ -9505,6 +10121,8 @@ else:
         render_base_price_screener()
     elif section == "turtle_trading":
         render_turtle_trading()
+    elif section == "etf_strategy":
+        render_etf_strategy()
     elif section == "my_holdings":
         render_my_holdings()
     elif section == "paiso_ka_jungle":
