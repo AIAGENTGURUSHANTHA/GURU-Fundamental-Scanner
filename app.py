@@ -5906,9 +5906,6 @@ def _portfolio_metrics_html(buy_cnt, sell_cnt, total_invested,
 
     vpnl_c = ("#4ade80" if virt_pnl >= 0 else "#f87171") if dark else \
              ("#15803d" if virt_pnl >= 0 else "#b91c1c")
-    bkd_c  = "#60a5fa" if dark else "#1d4ed8"
-
-    vpnl_str = f"₹{virt_pnl:+,.2f}" if virt_priced > 0 else "—"
     bkd_str  = f"₹{total_booked:+,.2f}" if sell_cnt > 0 else "₹0.00"
 
     def card(label, value, vc=None, sub="", extra=""):
@@ -5985,6 +5982,16 @@ def _portfolio_metrics_html(buy_cnt, sell_cnt, total_invested,
             f'</div>'
         )
 
+    bkd_card = (
+        f'<div style="background:linear-gradient(135deg,#1d4ed8,#3b82f6);'
+        f'border-radius:12px;padding:0.9rem 1.1rem;text-align:center;flex:1.5;min-width:160px;'
+        f'box-shadow:0 4px 20px rgba(29,78,216,0.35);">'
+        f'<div style="font-size:0.65rem;font-weight:700;text-transform:uppercase;'
+        f'letter-spacing:0.07em;color:rgba(255,255,255,0.75);margin-bottom:4px;">💰 Booked Profit</div>'
+        f'<div style="font-size:1.5rem;font-weight:900;color:#fff;line-height:1.1;">{bkd_str}</div>'
+        f'</div>'
+    )
+
     return (
         f'<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:stretch;margin-bottom:1.2rem;">'
         + card("BUY Rows",        str(buy_cnt))
@@ -5992,7 +5999,7 @@ def _portfolio_metrics_html(buy_cnt, sell_cnt, total_invested,
         + qty_card
         + card("Base Investment", f"₹{total_invested:,.0f}")
         + card("Virtual P&L",     vpnl_str,  vpnl_c)
-        + card("Booked Profit",   bkd_str,   bkd_c)
+        + bkd_card
         + alert_html
         + f'</div>'
     )
