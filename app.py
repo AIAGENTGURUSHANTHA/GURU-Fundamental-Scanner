@@ -6898,7 +6898,7 @@ def _render_holdings_tab(asset_type: str) -> None:
                     unsafe_allow_html=True,
                 )
             with oc8:
-                if _pnl_op > 1000:
+                if _sell_qty_needed > 0:
                     _mid = f"rbs-{_sym.replace('.', '-').replace('&', '')}-{asset_type}"
                     st.markdown(
                         f'<div id="{_mid}"></div>'
