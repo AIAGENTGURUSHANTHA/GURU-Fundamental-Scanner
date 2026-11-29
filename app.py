@@ -6831,6 +6831,7 @@ def _render_holdings_tab(asset_type: str) -> None:
             # Qty to sell = int(virtual_P&L / current_price)
             # Matches the top-card "Qty to SELL" formula: sell shares worth the profit,
             # keeping the base investment still in the market.
+            _sell_qty_needed = 0
             if _live and _live > 0 and _net_qty_sym > 0 and _pnl_op > 0:
                 _sell_qty_needed = max(0, int(_pnl_op / _live))
                 _remaining_after = max(0, _net_qty_sym - _sell_qty_needed)
@@ -6911,6 +6912,13 @@ def _render_holdings_tab(asset_type: str) -> None:
                              width='stretch'):
                     st.session_state["holdings_sell_buy_id"] = _fifo_id
                     st.session_state["holdings_edit_id"]     = None
+                    # Pre-populate sell form with suggested qty and live price
+                    _sk_pre = f"hfs_{asset_type}_"
+                    _suggested = min(_sell_qty_needed, int(_net_qty_sym)) if _sell_qty_needed > 0 else 0
+                    if _suggested > 0:
+                        st.session_state[f"{_sk_pre}sell_qty"] = float(_suggested)
+                    if _live and _live > 0:
+                        st.session_state[f"{_sk_pre}sell_price"] = float(_live)
                     st.rerun()
 
         st.markdown("---")
