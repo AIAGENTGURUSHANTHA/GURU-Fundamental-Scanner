@@ -568,8 +568,6 @@ class DatabaseManager:
             sell_qty  = float(sell_data["sell_qty"])
             if sell_qty <= 0:
                 return False, "Sell qty must be greater than zero.", None
-            if sell_qty > remaining + 1e-6:
-                return False, f"Sell qty {sell_qty} exceeds remaining {remaining:.4f}.", None
             sell_row = Holding(
                 user_phone       = user_phone,
                 asset_type       = buy_row.asset_type,
@@ -587,7 +585,7 @@ class DatabaseManager:
                 parent_buy_id    = buy_id,
             )
             session.add(sell_row)
-            buy_row.remaining_qty = round(remaining - sell_qty, 8)
+            buy_row.remaining_qty = max(0.0, round(remaining - sell_qty, 8))
             buy_row.updated_at    = datetime.utcnow()
             session.flush()
             return True, "", sell_row.id
@@ -628,9 +626,7 @@ class DatabaseManager:
                 )
                 if parent:
                     avail = round((parent.remaining_qty or 0) + old_qty, 8)
-                    if new_qty > avail + 1e-6:
-                        return False, f"New qty {new_qty} exceeds available {avail:.4f}."
-                    parent.remaining_qty = round(avail - new_qty, 8)
+                    parent.remaining_qty = max(0.0, round(avail - new_qty, 8))
                     parent.updated_at    = datetime.utcnow()
             # Update the SELL row
             sell_row.buy_qty    = new_qty
