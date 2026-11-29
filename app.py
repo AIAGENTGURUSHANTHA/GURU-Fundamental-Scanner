@@ -5986,21 +5986,6 @@ def _portfolio_metrics_html(buy_cnt, sell_cnt, total_invested,
             f'</div>'
         )
 
-    qty_book_html = ""
-    if show_alert and cur_price and cur_price > 0:
-        qty_book = max(0, int(virt_pnl / cur_price))
-        qty_book_html = (
-            f'<div style="background:linear-gradient(135deg,#7c3aed,#a855f7);'
-            f'border-radius:12px;padding:0.9rem 1.1rem;text-align:center;flex:1.5;min-width:160px;'
-            f'box-shadow:0 4px 20px rgba(124,58,237,0.35);">'
-            f'<div style="font-size:0.65rem;font-weight:700;text-transform:uppercase;'
-            f'letter-spacing:0.07em;color:rgba(255,255,255,0.75);margin-bottom:4px;">📊 Qty to SELL</div>'
-            f'<div style="font-size:1.5rem;font-weight:900;color:#fff;line-height:1.1;">{qty_book} units</div>'
-            f'<div style="font-size:0.65rem;color:rgba(255,255,255,0.8);margin-top:3px;">'
-            f'Sell {qty_book} units to lock profit</div>'
-            f'</div>'
-        )
-
     return (
         f'<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:stretch;margin-bottom:1.2rem;">'
         + card("BUY Rows",        str(buy_cnt))
@@ -6010,7 +5995,6 @@ def _portfolio_metrics_html(buy_cnt, sell_cnt, total_invested,
         + card("Virtual P&L",     vpnl_str,  vpnl_c)
         + card("Booked Profit",   bkd_str,   bkd_c)
         + alert_html
-        + qty_book_html
         + f'</div>'
     )
 
@@ -6855,7 +6839,7 @@ def _render_holdings_tab(asset_type: str) -> None:
                 else:
                     _sell_qty_label = f"{_sell_qty_needed}"
                     _free_label     = f"({int(_remaining_after)} remain after)"
-                _sell_qty_color = "#15803d"
+                _sell_qty_color = "#7c3aed"
             elif _live and _live > 0 and _net_qty_sym > 0:
                 _sell_qty_label = "—"
                 _free_label     = "Not in profit"
