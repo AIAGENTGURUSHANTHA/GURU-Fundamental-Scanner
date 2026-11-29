@@ -5802,8 +5802,8 @@ def _holding_pnl(h: dict, live_prices: dict) -> tuple:
         sell_qty   = float(h.get("sell_qty") or h.get("buy_qty") or 0)
         sell_price = float(h.get("sell_price") or 0)
         invested   = buy_price * sell_qty
-        pnl_amt    = round(sell_price * sell_qty, 2)              # Booked Profit = total sell proceeds
-        pnl_pct    = round(((sell_price - buy_price) / buy_price * 100) if buy_price else 0, 2)  # actual gain %
+        pnl_amt    = round((sell_price - buy_price) * sell_qty, 2)  # actual realized profit
+        pnl_pct    = round(((sell_price - buy_price) / buy_price * 100) if buy_price else 0, 2)
         try:
             d1   = _date.fromisoformat(h["buy_date"])
             d2   = _date.fromisoformat(h["sell_date"])
@@ -5828,7 +5828,8 @@ def _holding_pnl(h: dict, live_prices: dict) -> tuple:
         return pnl_amt, pnl_pct, days, False, float(h["sell_price"])
 
     # Open BUY row — virtual P&L
-    remaining = float(h.get("remaining_qty") or h.get("buy_qty") or 0)
+    # Rows are independent of sells; use original buy_qty for per-lot P&L
+    remaining = float(h.get("buy_qty") or 0)
     sym       = h["symbol"]
     live      = live_prices.get(sym)
     invested  = buy_price * remaining
@@ -6919,26 +6920,25 @@ def _render_holdings_tab(asset_type: str) -> None:
     # Per-symbol aggregations for Base Investment, Avg Price, Net Qty, Booked Profit
     from collections import defaultdict as _dd
     _sym_stats: dict = _dd(lambda: {"buy_cost": 0.0, "buy_qty": 0.0,
-                                     "rem_cost": 0.0, "rem_qty":  0.0,
                                      "sell_qty": 0.0, "booked_profit": 0.0})
+    # Pass 1: accumulate buy totals
     for _h in holdings:
-        _sym = _h["symbol"]
-        _tt  = _h.get("transaction_type", "BUY")
-        if _tt == "BUY":
+        if _h.get("transaction_type", "BUY") == "BUY":
+            _sym  = _h["symbol"]
             _bpx  = float(_h.get("buy_price") or 0)
             _bqt  = float(_h.get("buy_qty")   or 0)
-            _rraw = _h.get("remaining_qty")
-            _rqt  = float(_bqt if _rraw is None else _rraw)   # None → not yet tracked, use buy_qty; 0 → fully sold, use 0
             _sym_stats[_sym]["buy_cost"] += _bpx * _bqt
             _sym_stats[_sym]["buy_qty"]  += _bqt
-            _sym_stats[_sym]["rem_cost"] += _bpx * _rqt
-            _sym_stats[_sym]["rem_qty"]  += _rqt
-        else:
-            _sqt = float(_h.get("sell_qty") or _h.get("buy_qty") or 0)
-            _spx = float(_h.get("sell_price") or 0)
-            _bpx = float(_h.get("buy_price")  or 0)
+    # Pass 2: accumulate sell totals (avg buy price now known)
+    for _h in holdings:
+        if _h.get("transaction_type", "BUY") == "SELL":
+            _sym  = _h["symbol"]
+            _sqt  = float(_h.get("sell_qty") or _h.get("buy_qty") or 0)
+            _spx  = float(_h.get("sell_price") or 0)
+            _ss   = _sym_stats[_sym]
+            _abp  = _ss["buy_cost"] / _ss["buy_qty"] if _ss["buy_qty"] > 0 else 0.0
             _sym_stats[_sym]["sell_qty"]      += _sqt
-            _sym_stats[_sym]["booked_profit"] += round(_spx * _sqt, 2)   # sell_price × sell_qty
+            _sym_stats[_sym]["booked_profit"] += round((_spx - _abp) * _sqt, 2)
 
     rows = []
     for h in holdings:
@@ -6951,7 +6951,7 @@ def _render_holdings_tab(asset_type: str) -> None:
         _ss       = _sym_stats[h["symbol"]]
         _base_inv    = _ss["buy_cost"]
         _net_qty     = _ss["buy_qty"] - _ss["sell_qty"]
-        _avg_px  = _base_inv / _net_qty if _net_qty > 0 else 0.0
+        _avg_px  = _base_inv / _ss["buy_qty"] if _ss["buy_qty"] > 0 else 0.0  # avg buy price (unchanged by sells)
         _cur_val = round(float(eff_price or 0) * _net_qty, 2) if eff_price else None
 
         rows.append({
