@@ -6005,7 +6005,6 @@ def _portfolio_metrics_html(buy_cnt, sell_cnt, total_invested,
         f'<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:stretch;margin-bottom:1.2rem;">'
         + card("BUY Rows",        str(buy_cnt))
         + card("SELL Txns",       str(sell_cnt))
-        + price_card
         + qty_card
         + card("Base Investment", f"₹{total_invested:,.0f}")
         + card("Virtual P&L",     vpnl_str,  vpnl_c)
