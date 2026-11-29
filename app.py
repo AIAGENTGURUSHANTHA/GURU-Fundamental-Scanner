@@ -6446,8 +6446,10 @@ def _render_holdings_tab(asset_type: str) -> None:
         # Metric strip — booked profit + optional orange alert
         # Reuse sell-adjusted totals already computed above (_sn_net, _sn_rc, _sn_sold)
         total_invested    = base_investment   # original total buy cost (unchanged by sells)
+        # Booked profit = actual realized gain (sell_price - avg_buy_price) × qty
+        _avg_bp_map = {_s: _c / _q for _s, (_c, _q) in _sn_buy.items() if _q > 0}
         total_booked_pnl  = sum(
-            float(h.get("sell_price") or 0)
+            (float(h.get("sell_price") or 0) - _avg_bp_map.get(h.get("symbol", ""), 0.0))
             * float(h.get("sell_qty") or h.get("buy_qty") or 0)
             for h in sell_rows
         )
@@ -6811,17 +6813,18 @@ def _render_holdings_tab(asset_type: str) -> None:
             _all_buys_sym = [h for h in holdings if h["symbol"] == _sym and h.get("transaction_type","BUY") == "BUY"]
             _all_sell_qty = sum(float(h.get("sell_qty") or h.get("buy_qty") or 0)
                                 for h in holdings if h["symbol"] == _sym and h.get("transaction_type","BUY") == "SELL")
-            _base_inv_sym = sum(float(h["buy_price"]) * float(h.get("buy_qty") or 0) for h in _all_buys_sym)
+            _base_inv_sym  = sum(float(h["buy_price"]) * float(h.get("buy_qty") or 0) for h in _all_buys_sym)
             _total_buy_qty = sum(float(h.get("buy_qty") or 0) for h in _all_buys_sym)
             _net_qty_sym   = _total_buy_qty - _all_sell_qty
-            _avg_bp        = _base_inv_sym / _net_qty_sym if _net_qty_sym > 0 else 0.0
+            _avg_bp        = (_base_inv_sym / _total_buy_qty) if _total_buy_qty > 0 else 0.0
+            _rem_cost_sym  = _avg_bp * _net_qty_sym   # cost basis of remaining shares only
             _total_rem     = sum(float(x.get("remaining_qty") or x.get("buy_qty") or 0) for x in _lots_sorted)
             _live          = live_prices.get(_sym)
 
             if _live and _net_qty_sym > 0:
                 _cur_val_op = _live * _net_qty_sym
-                _pnl_op     = _cur_val_op - _base_inv_sym
-                _pnl_pct_op = (_pnl_op / _base_inv_sym * 100) if _base_inv_sym else 0
+                _pnl_op     = _cur_val_op - _rem_cost_sym   # vs remaining cost basis
+                _pnl_pct_op = (_pnl_op / _rem_cost_sym * 100) if _rem_cost_sym else 0
                 bg_col = _g if _pnl_op >= 0 else _r
                 fc_col = _gc if _pnl_op >= 0 else _rc
                 pnl_label     = f"₹{_pnl_op:+,.2f} ({_pnl_pct_op:+.2f}%)"
