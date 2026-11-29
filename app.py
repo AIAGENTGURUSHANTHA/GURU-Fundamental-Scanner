@@ -5848,8 +5848,10 @@ def _holding_pnl(h: dict, live_prices: dict) -> tuple:
     return None, None, days, True, None
 
 
-def _group_open_buys(open_entries: list, live_prices: dict) -> list:
-    """Merge multiple open BUY rows for the same symbol into one aggregated tuple."""
+def _group_open_buys(open_entries: list, live_prices: dict,
+                     sold_qty_map: dict = None) -> list:
+    """Merge multiple open BUY rows for the same symbol into one aggregated tuple.
+    Uses sold_qty_map (sym -> total sold qty from SELL rows) for accurate net qty."""
     from collections import defaultdict as _dd2
     from datetime import date as _date2
 
@@ -5859,24 +5861,26 @@ def _group_open_buys(open_entries: list, live_prices: dict) -> list:
 
     result = []
     for sym, entries in groups.items():
-        total_cost = 0.0
-        total_remaining = 0.0
+        total_cost     = 0.0
+        total_buy_qty  = 0.0
         earliest_date: str = ""
         name = ""
 
         for h, *_ in entries:
-            buy_qty_h  = float(h.get("buy_qty") or 0)
-            remaining_raw = h.get("remaining_qty")
-            remaining  = float(buy_qty_h if remaining_raw is None else remaining_raw)
-            total_cost      += float(h["buy_price"]) * buy_qty_h   # base investment = buy_price × buy_qty
-            total_remaining += remaining
+            buy_qty_h = float(h.get("buy_qty") or 0)
+            total_cost     += float(h["buy_price"]) * buy_qty_h
+            total_buy_qty  += buy_qty_h
             bd = h.get("buy_date", "") or ""
             if bd and (not earliest_date or bd < earliest_date):
                 earliest_date = bd
             if not name and h.get("company_name"):
                 name = h["company_name"]
 
-        avg_price = (total_cost / total_remaining) if total_remaining > 0 else 0.0
+        # Net qty = total bought minus total sold (from SELL transaction totals)
+        sold_qty = (sold_qty_map or {}).get(sym, 0.0)
+        total_remaining = max(0.0, total_buy_qty - sold_qty)
+
+        avg_price = (total_cost / total_buy_qty) if total_buy_qty > 0 else 0.0
         live      = live_prices.get(sym)
 
         if live and total_remaining > 0:
@@ -7198,7 +7202,7 @@ def _render_holdings_tab(asset_type: str) -> None:
     # Group open BUY positions by symbol (one card per symbol)
     all_open_buys = [(h, pa, pp, d, io, ep) for h, pa, pp, d, io, ep in computed
                      if h.get("transaction_type", "BUY") == "BUY" and io]
-    grouped_open  = _group_open_buys(all_open_buys, live_prices)
+    grouped_open  = _group_open_buys(all_open_buys, live_prices, _sn_sold)
 
     open_above = [(h, pa, pp, d, io, ep) for h, pa, pp, d, io, ep in grouped_open
                   if pp is not None and pp > _THRESHOLD]
