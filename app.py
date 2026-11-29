@@ -360,6 +360,25 @@ def _init():
         ]:
             st.session_state[_rk] = True
 
+    # ── 10 PM nightly scheduled refresh ──────────────────────────────────────
+    # After market close, any authenticated user's first page load past 22:00 IST
+    # triggers a full data refresh. The DB gate ensures it fires only once per day
+    # across all sessions. Per-session flag avoids repeated DB checks on reruns.
+    _now_ist = datetime.now(IST)
+    if (st.session_state.get("authenticated")
+            and _now_ist.hour >= 22
+            and st.session_state.get("_sched_check_date") != _now_ist.strftime("%Y-%m-%d")):
+        st.session_state["_sched_check_date"] = _now_ist.strftime("%Y-%m-%d")
+        if _check_scheduled_refresh():
+            for _rk in [
+                "_do_refresh", "dma_do_refresh", "ema_do_refresh", "guru_do_refresh",
+                "smc_do_refresh", "dd_do_refresh", "etf_ema_do_refresh",
+                "ll_etf_do_refresh", "eff_do_refresh",
+                "rsi_stock_do_refresh", "rsi_etf_do_refresh",
+                "bps_stock_do_refresh", "bps_etf_do_refresh", "tt_do_refresh",
+            ]:
+                st.session_state[_rk] = True
+
     # ── Auto-create admin on first run (cloud deployment) ─────────────────
     if not st.session_state.get("_admin_checked"):
         st.session_state["_admin_checked"] = True
@@ -1986,6 +2005,23 @@ def _do_etf_ema_fetch(symbols: list, scan_name: str, ref_date=None,
 
 _SHARED_PHONE     = "__SHARED__"
 _SHARED_SCAN_NAME = "__shared_default__"
+
+
+def _check_scheduled_refresh() -> bool:
+    """
+    Returns True the first time this is called after 10 PM IST on any given day.
+    Writes today's date to the DB immediately so only one session per day triggers
+    the nightly refresh. Safe to call on every page load — fast no-op after the
+    first trigger.
+    """
+    today_str = datetime.now(IST).strftime("%Y-%m-%d")
+    try:
+        if db.get_system_setting("last_scheduled_refresh_date") == today_str:
+            return False
+        db.set_system_setting("last_scheduled_refresh_date", today_str)
+        return True
+    except Exception:
+        return False
 
 
 def _save_scan(user_phone: str, scan_name: str, dicts: list,

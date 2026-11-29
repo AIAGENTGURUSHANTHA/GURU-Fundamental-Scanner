@@ -100,6 +100,15 @@ class UserSession(Base):
     expires_at   = Column(DateTime, nullable=False)
 
 
+class SystemSetting(Base):
+    """Key-value store for app-wide settings (e.g. last scheduled refresh date)."""
+    __tablename__ = "system_settings"
+
+    key        = Column(String(100), primary_key=True)
+    value      = Column(Text, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class DatabaseManager:
     _instance: Optional["DatabaseManager"] = None
     _lock = threading.Lock()
@@ -661,6 +670,22 @@ class DatabaseManager:
                 }
                 for r in rows
             ]
+
+    # ── System settings ───────────────────────────────────────────────────────
+
+    def get_system_setting(self, key: str) -> Optional[str]:
+        with self.get_session() as session:
+            row = session.query(SystemSetting).filter(SystemSetting.key == key).first()
+            return row.value if row else None
+
+    def set_system_setting(self, key: str, value: str) -> None:
+        with self.get_session() as session:
+            row = session.query(SystemSetting).filter(SystemSetting.key == key).first()
+            if row:
+                row.value      = value
+                row.updated_at = datetime.utcnow()
+            else:
+                session.add(SystemSetting(key=key, value=value))
 
 
 # Singleton instance
