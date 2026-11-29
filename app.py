@@ -5787,6 +5787,28 @@ _ASSET_TABS = [
     ("etf",          "🏦 ETF"),
     ("reits_invits", "🏢 REITs & InvITs"),
 ]
+
+# Static name map for Indian REITs & InvITs (NSE symbols → company name)
+# These instruments are often not found by nsepython or yfinance
+_REIT_INVIT_NAMES: dict = {
+    # REITs
+    "EMBASSY":      "Embassy Office Parks REIT",
+    "MINDSPACE":    "Mindspace Business Parks REIT",
+    "BROOKFIELD":   "Brookfield India Real Estate Trust",
+    "NEXUS":        "Nexus Select Trust",
+    # InvITs
+    "INDIGRID":     "India Grid Trust InvIT",
+    "POWERGRIDINV": "PowerGrid Infrastructure Investment Trust",
+    "IRB":          "IRB Infrastructure Trust InvIT",
+    "NHAI":         "NHAI InvIT",
+    "CAPINVIT":     "Capital InvIT",
+    "ATCFINREIT":   "ATC India Tower REIT",
+    "BHARAT":       "Bharat Highway InvIT",
+    "IRRFIN":       "IRR Financial Trust InvIT",
+    "ORIANA":       "Oriana Power InvIT",
+    "GPIL":         "GP Infra InvIT",
+    "AGIIL":        "AGI InvIT",
+}
 _THRESHOLD = 3.14   # P&L% above this → Red card; below → Green card
 
 
@@ -6326,6 +6348,15 @@ def _render_holdings_tab(asset_type: str) -> None:
     live_prices = st.session_state.get("holdings_live_prices", {})
     edit_id     = st.session_state.get("holdings_edit_id")
 
+    # Info box for REITs & InvITs tab — list supported NSE symbols
+    if asset_type == "reits_invits":
+        _known_syms = ", ".join(sorted(_REIT_INVIT_NAMES.keys()))
+        st.info(
+            f"**NSE Symbols supported for auto company-name fill:** {_known_syms}  \n"
+            "For any other REIT/InvIT enter the NSE symbol exactly as listed on "
+            "[NSE India](https://www.nseindia.com) and type the company name manually."
+        )
+
     holdings = db.get_holdings(user_phone, asset_type)
 
     # ── Auto-fetch live prices (runs on every render, 5-min TTL) ─────────────
@@ -6663,17 +6694,21 @@ def _render_holdings_tab(asset_type: str) -> None:
             else:
                 with st.spinner(f"🔍 Looking up company name for {pending_sym}…"):
                     _name = ""
-                    # Try NSE via nsepython first (most accurate for Indian equity stocks)
-                    try:
-                        import logging as _lg; _lg.disable(_lg.WARNING)
-                        from nsepython import nse_eq as _nse_eq
-                        _lg.disable(_lg.NOTSET)
-                        _nse_data = _nse_eq(pending_sym.upper())
-                        _name = (_nse_data.get("info", {}).get("companyName")
-                                 or _nse_data.get("metadata", {}).get("companyName") or "")
-                    except Exception:
-                        pass
-                    # Fall back to yfinance — try NSE:{sym}, then {sym}.NS
+                    # 1. Static map — covers REITs, InvITs and other instruments
+                    #    not reachable via NSE equity or yfinance APIs
+                    _name = _REIT_INVIT_NAMES.get(pending_sym.upper(), "")
+                    # 2. Try NSE via nsepython (most accurate for equity stocks)
+                    if not _name:
+                        try:
+                            import logging as _lg; _lg.disable(_lg.WARNING)
+                            from nsepython import nse_eq as _nse_eq
+                            _lg.disable(_lg.NOTSET)
+                            _nse_data = _nse_eq(pending_sym.upper())
+                            _name = (_nse_data.get("info", {}).get("companyName")
+                                     or _nse_data.get("metadata", {}).get("companyName") or "")
+                        except Exception:
+                            pass
+                    # 3. Fall back to yfinance — try NSE:{sym}, then {sym}.NS
                     if not _name:
                         try:
                             import yfinance as _yf
