@@ -6812,6 +6812,7 @@ def _render_holdings_tab(asset_type: str) -> None:
             _total_rem     = sum(float(x.get("remaining_qty") or x.get("buy_qty") or 0) for x in _lots_sorted)
             _live          = live_prices.get(_sym)
 
+            _pnl_op = 0.0
             if _live and _net_qty_sym > 0:
                 _cur_val_op = _live * _net_qty_sym
                 _pnl_op     = _cur_val_op - _base_inv_sym   # current remaining value vs original total buy cost
@@ -6896,6 +6897,16 @@ def _render_holdings_tab(asset_type: str) -> None:
                     unsafe_allow_html=True,
                 )
             with oc8:
+                if _pnl_op > 1000:
+                    _mid = f"rbs-{_sym.replace('.', '-').replace('&', '')}-{asset_type}"
+                    st.markdown(
+                        f'<div id="{_mid}"></div>'
+                        f'<style>[data-testid="stElementContainer"]:has(#{_mid})'
+                        f'+[data-testid="stElementContainer"] button{{'
+                        f'background:#dc2626!important;border-color:#dc2626!important;'
+                        f'color:#fff!important;}}</style>',
+                        unsafe_allow_html=True,
+                    )
                 if st.button("📤 Sell", key=f"op_sell_{_sym}_{asset_type}",
                              width='stretch'):
                     st.session_state["holdings_sell_buy_id"] = _fifo_id
