@@ -5906,6 +5906,7 @@ def _portfolio_metrics_html(buy_cnt, sell_cnt, total_invested,
 
     vpnl_c = ("#4ade80" if virt_pnl >= 0 else "#f87171") if dark else \
              ("#15803d" if virt_pnl >= 0 else "#b91c1c")
+    vpnl_str = f"₹{virt_pnl:+,.2f}" if virt_priced > 0 else "—"
     bkd_str  = f"₹{total_booked:+,.2f}" if sell_cnt > 0 else "₹0.00"
 
     def card(label, value, vc=None, sub="", extra=""):
