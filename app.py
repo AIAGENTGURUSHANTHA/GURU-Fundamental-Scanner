@@ -6817,21 +6817,26 @@ def _render_holdings_tab(asset_type: str) -> None:
 
             lot_note = f"{len(_lots_sorted)} lot{'s' if len(_lots_sorted) > 1 else ''}"
 
-            # Qty to sell to recover full base investment at current price
-            if _live and _live > 0 and _base_inv_sym > 0 and _net_qty_sym > 0:
-                import math as _math
-                _sell_qty_needed = _math.ceil(_base_inv_sym / _live)
-                _free_shares     = max(0, _net_qty_sym - _sell_qty_needed)
+            # Qty to sell = int(virtual_P&L / current_price)
+            # Matches the top-card "Qty to SELL" formula: sell shares worth the profit,
+            # keeping the base investment still in the market.
+            if _live and _live > 0 and _net_qty_sym > 0 and _pnl_op > 0:
+                _sell_qty_needed = max(0, int(_pnl_op / _live))
+                _remaining_after = max(0, _net_qty_sym - _sell_qty_needed)
                 if _sell_qty_needed >= _net_qty_sym:
                     _sell_qty_label = f"Sell All ({int(_net_qty_sym)})"
-                    _free_label     = "No free shares"
+                    _free_label     = "Full profit locked"
                 else:
                     _sell_qty_label = f"{_sell_qty_needed}"
-                    _free_label     = f"({int(_free_shares)} free after)"
-                _sell_qty_color = "#15803d" if _live > _avg_bp else "#b91c1c"
+                    _free_label     = f"({int(_remaining_after)} remain after)"
+                _sell_qty_color = "#15803d"
+            elif _live and _live > 0 and _net_qty_sym > 0:
+                _sell_qty_label = "—"
+                _free_label     = "Not in profit"
+                _sell_qty_color = "#b91c1c"
             else:
                 _sell_qty_label = "—"
-                _free_label     = ""
+                _free_label     = "Refresh for price"
                 _sell_qty_color = "#64748b"
 
             oc1, oc2, oc3, oc4, oc5, oc6, oc7, oc8 = st.columns([2, 2, 1, 2, 2, 2, 2, 1])
