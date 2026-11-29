@@ -6386,14 +6386,17 @@ def _render_holdings_tab(asset_type: str) -> None:
             _sn_rc[_s]  = _avg * _nq
 
         # Compute portfolio numbers for the summary card
-        base_investment = sum(_sn_rc.values())   # remaining base cost
+        # base_investment = original total buy cost (never changes after sells)
+        # _remaining_cost = cost basis of only the shares still held (used for P&L)
+        base_investment = sum(cost for cost, _qty in _sn_buy.values())
+        _remaining_cost = sum(_sn_rc.values())
         cur_val_open, priced_cnt = 0.0, 0
         for _s, _nq in _sn_net.items():
             _lv = live_prices.get(_s)
             if _lv and _nq > 0:
                 cur_val_open += _lv * _nq
                 priced_cnt   += 1
-        virt_pnl_total = cur_val_open - base_investment
+        virt_pnl_total = cur_val_open - _remaining_cost
         has_prices     = priced_cnt > 0
 
         # Card styling
@@ -6405,7 +6408,7 @@ def _render_holdings_tab(asset_type: str) -> None:
             bg_c  = ("rgba(20,83,45,0.35)" if pos else "rgba(69,10,10,0.35)") if dark else \
                     ("rgba(220,252,231,0.7)" if pos else "rgba(254,226,226,0.7)")
             txt_c = ("#4ade80" if pos else "#f87171") if dark else ("#15803d" if pos else "#b91c1c")
-            pct   = (virt_pnl_total / base_investment * 100) if base_investment else 0
+            pct   = (virt_pnl_total / _remaining_cost * 100) if _remaining_cost else 0
             pnl_str = f"₹{virt_pnl_total:+,.2f} &nbsp; ({pct:+.2f}%)"
             price_note = f"{priced_cnt} of {len(open_buy)} positions priced"
         else:
@@ -6442,7 +6445,7 @@ def _render_holdings_tab(asset_type: str) -> None:
 
         # Metric strip — booked profit + optional orange alert
         # Reuse sell-adjusted totals already computed above (_sn_net, _sn_rc, _sn_sold)
-        total_invested    = base_investment   # remaining base cost (sell-adjusted)
+        total_invested    = base_investment   # original total buy cost (unchanged by sells)
         total_booked_pnl  = sum(
             float(h.get("sell_price") or 0)
             * float(h.get("sell_qty") or h.get("buy_qty") or 0)
