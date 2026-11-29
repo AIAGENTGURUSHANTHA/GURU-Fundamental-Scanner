@@ -5994,12 +5994,12 @@ def _portfolio_metrics_html(buy_cnt, sell_cnt, total_invested,
     )
 
     base_inv_card = (
-        f'<div style="background:linear-gradient(135deg,#b45309,#f59e0b);'
+        f'<div style="background:linear-gradient(135deg,#fef08a,#fde68a);'
         f'border-radius:12px;padding:0.9rem 1.1rem;text-align:center;flex:1.5;min-width:160px;'
-        f'box-shadow:0 4px 20px rgba(180,83,9,0.35);">'
+        f'box-shadow:0 4px 20px rgba(253,224,71,0.4);">'
         f'<div style="font-size:0.65rem;font-weight:700;text-transform:uppercase;'
-        f'letter-spacing:0.07em;color:rgba(255,255,255,0.75);margin-bottom:4px;">💼 Base Investment</div>'
-        f'<div style="font-size:1.5rem;font-weight:900;color:#fff;line-height:1.1;">₹{total_invested:,.0f}</div>'
+        f'letter-spacing:0.07em;color:#92400e;margin-bottom:4px;">💼 Base Investment</div>'
+        f'<div style="font-size:1.5rem;font-weight:900;color:#78350f;line-height:1.1;">₹{total_invested:,.0f}</div>'
         f'</div>'
     )
 
