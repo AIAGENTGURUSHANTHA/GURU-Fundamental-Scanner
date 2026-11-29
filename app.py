@@ -2468,7 +2468,7 @@ section[data-testid="stSidebar"] .stToggle { margin-bottom: 0.2rem; }
                 unsafe_allow_html=True,
             )
         pkj_type = "primary" if _pkj_active else "secondary"
-        if st.button("🌳 Paiso Ka Jungle", use_container_width=True, type=pkj_type, key="nav_pkj"):
+        if st.button("🌳 Firstock Paiso Ka Jungle", use_container_width=True, type=pkj_type, key="nav_pkj"):
             st.session_state.section = "paiso_ka_jungle"
             st.rerun()
 
