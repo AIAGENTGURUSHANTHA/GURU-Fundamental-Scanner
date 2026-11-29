@@ -6525,14 +6525,13 @@ def _render_holdings_tab(asset_type: str) -> None:
             st.info(
                 f"Original BUY · ₹{editing['buy_price']:,.2f} × {editing['buy_qty']:,.4g}"
                 f"  |  Buy Date: {editing['buy_date']}"
-                f"  |  Max editable qty: **{max_qty:,.4g}**"
             )
             ef1, ef2 = st.columns([1, 1])
             with ef1:
                 st.number_input(
-                    f"Sell Qty (max {max_qty:,.4g}) *",
+                    "Sell Qty *",
                     key=f"{_se}sell_qty",
-                    min_value=0.0, max_value=float(max_qty), format="%.4f",
+                    min_value=0.0, format="%.4f",
                 )
                 st.number_input(
                     "Sell Price (₹) *", key=f"{_se}sell_price",
@@ -6710,8 +6709,8 @@ def _render_holdings_tab(asset_type: str) -> None:
             sf1, sf2 = st.columns([1, 1])
             with sf1:
                 s_qty = st.number_input(
-                    f"Sell Qty (max {s_rem:,.4g}) *",
-                    key=f"{_sk}sell_qty", min_value=0.0, max_value=float(s_rem),
+                    "Sell Qty *",
+                    key=f"{_sk}sell_qty", min_value=0.0,
                     format="%.4f",
                 )
                 s_price = st.number_input(
