@@ -6677,9 +6677,11 @@ def _render_holdings_tab(asset_type: str) -> None:
         buy_form_title = f"✏️ Edit BUY — {editing['symbol']}" if editing else "➕ Add New BUY"
         # Keep the form expanded whenever the user has started typing (sym has a value),
         # so company-name lookup reruns don't collapse it unexpectedly.
-        _buy_form_open = (editing is not None
-                          or not holdings
-                          or bool(st.session_state.get(f"{_k}sym", "").strip()))
+        # Collapse when a Sell form is active — only the Sell section should be visible then.
+        _buy_form_open = (sell_buy_id is None and
+                          (editing is not None
+                           or not holdings
+                           or bool(st.session_state.get(f"{_k}sym", "").strip())))
         with st.expander(buy_form_title, expanded=_buy_form_open):
             st.caption(
                 "💾 Your data is permanently saved to your account — it stays until you delete it. "
