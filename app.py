@@ -6449,7 +6449,7 @@ def _render_holdings_tab(asset_type: str) -> None:
         total_invested    = base_investment   # original total buy cost (unchanged by sells)
         cur_val_sum = cur_val_open   # already computed with correct net qty
         virt_cnt    = priced_cnt
-        virt_pnl    = _unrealized_pnl  # unrealized only — drives Profit Alert and QTY to Sell
+        virt_pnl    = virt_pnl_total  # same formula as top card: cur_val_remaining − base_investment
 
         # Net qty and sold qty — derived from SELL transaction totals, not remaining_qty
         _sold_qty_total = sum(
