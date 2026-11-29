@@ -5895,10 +5895,10 @@ def _group_open_buys(open_entries: list, live_prices: dict) -> list:
 
 def _portfolio_metrics_html(buy_cnt, sell_cnt, total_invested,
                              virt_pnl, virt_priced, total_booked,
-                             cur_price, price_ts, net_qty, sold_qty, dark: bool) -> str:
+                             cur_price, price_ts, net_qty, sold_qty, dark: bool,
+                             any_qty_to_sell: bool = False) -> str:
     """Render the metric strip as a flex row of beautiful cards.
-    Shows an orange Profit Alert card when unrealised gain > ₹1,000.
-    Shows a purple Qty-to-Book card only when Profit Alert is visible."""
+    Shows an orange Profit Alert card only when at least one symbol has qty-to-sell > 0."""
     card_bg  = "#1e2130" if dark else "#ffffff"
     card_bdr = "rgba(255,255,255,0.08)" if dark else "#e2e8f0"
     lbl_c    = "#94a3b8" if dark else "#64748b"
@@ -5970,7 +5970,7 @@ def _portfolio_metrics_html(buy_cnt, sell_cnt, total_invested,
         f'</div>'
     )
 
-    show_alert = virt_priced > 0 and virt_pnl > 1000
+    show_alert = any_qty_to_sell
 
     alert_html = ""
     if show_alert:
@@ -6449,11 +6449,37 @@ def _render_holdings_tab(asset_type: str) -> None:
                 break
         _price_ts = st.session_state.get(f"holdings_prices_at_{asset_type}")
 
+        # Pre-compute: does any open symbol have qty-to-sell > 0?
+        _any_qty_to_sell = False
+        _pre_seen: set = set()
+        for _ph in open_buy:
+            _ps = _ph["symbol"]
+            if _ps in _pre_seen:
+                continue
+            _pre_seen.add(_ps)
+            _plv = live_prices.get(_ps)
+            if not _plv or _plv <= 0:
+                continue
+            _pbq = sum(float(x.get("buy_qty") or 0) for x in holdings
+                       if x["symbol"] == _ps and x.get("transaction_type", "BUY") == "BUY")
+            _psq = sum(float(x.get("sell_qty") or x.get("buy_qty") or 0) for x in holdings
+                       if x["symbol"] == _ps and x.get("transaction_type", "BUY") == "SELL")
+            _pnq = _pbq - _psq
+            if _pnq <= 0:
+                continue
+            _pbi = sum(float(x["buy_price"]) * float(x.get("buy_qty") or 0) for x in holdings
+                       if x["symbol"] == _ps and x.get("transaction_type", "BUY") == "BUY")
+            _pp  = _plv * _pnq - _pbi
+            if _pp > 0 and int(_pp / _plv) > 0:
+                _any_qty_to_sell = True
+                break
+
         st.markdown(
             _portfolio_metrics_html(
                 len(buy_rows), len(sell_rows),
                 total_invested, virt_pnl, virt_cnt, total_booked_pnl,
-                _primary_price, _price_ts, _net_qty_total, _sold_qty_total, dark
+                _primary_price, _price_ts, _net_qty_total, _sold_qty_total, dark,
+                _any_qty_to_sell,
             ),
             unsafe_allow_html=True,
         )
