@@ -2412,7 +2412,7 @@ section[data-testid="stSidebar"] .stToggle { margin-bottom: 0.2rem; }
         _port_expanded = active in _portfolio_sections
 
         # Navigation buttons — sorted alphabetically, inside collapsible section
-        with st.expander("📂 Navigation", expanded=_nav_expanded):
+        with st.expander("📂 Strategies", expanded=_nav_expanded):
             if st.button("📊 ALL ETF STRATEGY",          use_container_width=True, type=etf_strat_type, key="nav_etf_strat"):
                 st.session_state.section = "etf_strategy"
                 st.rerun()
