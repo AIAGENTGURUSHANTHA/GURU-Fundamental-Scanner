@@ -1247,9 +1247,8 @@ def _load_darvas_session(s: dict) -> None:
             st.session_state["darvas_ref_date"] = _d.fromisoformat(_C(_rdates).most_common(1)[0][0])
         except Exception:
             pass
-
-
-def _do_etf_dma_fetch(symbols: list, scan_name: str, ref_date=None,
+    # Clear auto-fetch cache so new symbols get fresh prices
+    st.session_state.pop("darvas_holdings_live_prices", None)
                       save_to_history: bool = False) -> None:
     """
     Fetch 20-DMA data for NSE ETFs from NSE India (nsepython) with Yahoo Finance fallback.
@@ -10700,6 +10699,7 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
     st.session_state["darvas_last_fetched_at"]   = _now_ist()
     st.session_state["darvas_last_scan_symbols"] = symbols
     st.session_state["darvas_active_scan_name"]  = scan_name
+    st.session_state.pop("darvas_holdings_live_prices", None)  # force price refresh
 
 
 def _render_advanced_darvas_range(open_buy_rows: list) -> None:
@@ -10817,32 +10817,56 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
             return
 
         from collections import defaultdict as _ddh
-        _live_prices = st.session_state.get("darvas_equity_live_prices", {})
+        import yfinance as _yf_dh
 
-        # Aggregate per symbol
+        _GTT_PCT = 0.0628  # 6.28% profit target
+
+        # Group by symbol first to know which prices are needed
         _groups: dict = _ddh(list)
         for _r in open_buy_rows:
             _groups[_r["symbol"]].append(_r)
 
+        # Auto-fetch prices for symbols not yet cached (None = tried but failed)
+        _auto_prices = st.session_state.get("darvas_holdings_live_prices", {})
+        _btn_prices  = st.session_state.get("darvas_equity_live_prices", {})
+        _missing_syms = [s for s in _groups if s not in _auto_prices and s not in _btn_prices]
+        if _missing_syms:
+            for _sf in _missing_syms:
+                try:
+                    _th = _yf_dh.Ticker(f"{_sf}.NS")
+                    _hh = _th.history(period="2d", interval="1d", auto_adjust=True)
+                    if _hh.index.tz is not None:
+                        _hh.index = _hh.index.tz_localize(None)
+                    _auto_prices[_sf] = float(_hh["Close"].iloc[-1]) if not _hh.empty else None
+                except Exception:
+                    _auto_prices[_sf] = None
+            st.session_state["darvas_holdings_live_prices"] = _auto_prices
+
+        # Live-button prices take priority over auto-fetched prices
+        _live_prices = {**_auto_prices, **_btn_prices}
+
         _hold_rows = []
         for sym, lots in _groups.items():
-            company      = next((x.get("company_name") for x in lots if x.get("company_name")), sym)
+            company       = next((x.get("company_name") for x in lots if x.get("company_name")), sym)
             total_buy_qty = sum(float(x.get("buy_qty") or 0) for x in lots)
             base_inv      = sum(float(x.get("buy_price") or 0) * float(x.get("buy_qty") or 0) for x in lots)
             net_qty       = sum(float(x.get("remaining_qty") or x.get("buy_qty") or 0) for x in lots)
             avg_bp        = (base_inv / total_buy_qty) if total_buy_qty > 0 else 0.0
+            sell_gtt      = round(avg_bp * (1 + _GTT_PCT), 2)   # target sell price at +6.28%
             live          = _live_prices.get(sym)
 
             if live and live > 0 and net_qty > 0:
-                cur_val   = round(live * net_qty, 2)
-                pnl       = round(live * net_qty - base_inv, 2)
-                pnl_pct   = round(pnl / base_inv * 100, 2) if base_inv else 0.0
-                qty_sell  = max(0, int(pnl / live)) if pnl > 0 else 0
+                cur_val    = round(live * net_qty, 2)
+                pnl        = round(live * net_qty - base_inv, 2)
+                pnl_pct    = round(pnl / base_inv * 100, 2) if base_inv else 0.0
+                qty_sell   = max(0, int(pnl / live)) if pnl > 0 else 0
+                alert_val  = "✅ Achieved" if live >= sell_gtt else "—"
             else:
-                cur_val  = None
-                pnl      = None
-                pnl_pct  = None
-                qty_sell = None
+                cur_val   = None
+                pnl       = None
+                pnl_pct   = None
+                qty_sell  = None
+                alert_val = "—"
 
             _hold_rows.append({
                 "Symbol":              sym,
@@ -10855,7 +10879,9 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
                 "Current Value (₹)":  cur_val,
                 "Virtual P&L (₹)":    pnl,
                 "Virtual P&L (%)":    pnl_pct,
-                "Qty to Sell":         qty_sell,
+                "Sell GTT (₹)":       sell_gtt,
+                "Alert":              alert_val,
+                "Qty to Sell":        qty_sell,
             })
 
         if not _hold_rows:
@@ -10879,29 +10905,44 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
                         else "background-color:#fee2e2;color:#991b1b;")
             return ""
 
+        def _alert_color(val):
+            if val and "Achieved" in str(val):
+                return "background-color:#ea580c;color:#ffffff;font-weight:700;"
+            return ""
+
+        def _sell_gtt_color(_):
+            return "background-color:#1e40af;color:#ffffff;font-weight:600;"
+
         def _qty_sell_color(val):
             if val is None or (isinstance(val, float) and pd.isna(val)):
                 return ""
             try:
-                v = int(val)
+                if int(val) > 0:
+                    return "color:#7c3aed;font-weight:700;"
             except (TypeError, ValueError):
-                return ""
-            if v > 0:
-                return "color:#7c3aed;font-weight:700;"
+                pass
             return ""
 
         try:
             styled_hold = (df_hold.style
                            .map(_pnl_color,      subset=["Virtual P&L (₹)", "Virtual P&L (%)"])
-                           .map(_qty_sell_color,  subset=["Qty to Sell"]))
+                           .map(_alert_color,    subset=["Alert"])
+                           .map(_sell_gtt_color, subset=["Sell GTT (₹)"])
+                           .map(_qty_sell_color, subset=["Qty to Sell"]))
         except AttributeError:
             styled_hold = (df_hold.style
                            .applymap(_pnl_color,      subset=["Virtual P&L (₹)", "Virtual P&L (%)"])
-                           .applymap(_qty_sell_color,  subset=["Qty to Sell"]))
+                           .applymap(_alert_color,    subset=["Alert"])
+                           .applymap(_sell_gtt_color, subset=["Sell GTT (₹)"])
+                           .applymap(_qty_sell_color, subset=["Qty to Sell"]))
 
         st.dataframe(
             styled_hold, use_container_width=True, hide_index=True,
             column_config={
+                "Avg Buy Price (₹)":   st.column_config.NumberColumn("Avg Buy Price (₹)",   format="₹%.2f"),
+                "Base Investment (₹)": st.column_config.NumberColumn("Base Investment (₹)", format="₹%.2f"),
+                "Current Price (₹)":   st.column_config.NumberColumn("Current Price (₹)",   format="₹%.2f"),
+                "Current Value (₹)":   st.column_config.NumberColumn("Current Value (₹)",   format="₹%.2f"),
                 "Virtual P&L (₹)": st.column_config.NumberColumn(
                     "Virtual P&L (₹)", format="₹%.2f",
                     help="Unrealised P&L = (Current Price × Net Qty) − Base Investment",
@@ -10909,16 +10950,52 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
                 "Virtual P&L (%)": st.column_config.NumberColumn(
                     "Virtual P&L (%)", format="%.2f%%",
                 ),
+                "Sell GTT (₹)": st.column_config.NumberColumn(
+                    "Sell GTT (₹)", format="₹%.2f",
+                    help="Target sell price = Avg Buy Price × 1.0628 (6.28% profit target for GTT order)",
+                ),
+                "Alert": st.column_config.TextColumn(
+                    "Alert",
+                    help="'Achieved' (orange) = Current Price has reached the 6.28% GTT sell target",
+                ),
                 "Qty to Sell": st.column_config.NumberColumn(
                     "Qty to Sell",
-                    help="Shares to sell to recover the full base investment (book virtual profit)",
+                    help="Shares to sell to recover full base investment (book virtual profit)",
                 ),
-                "Avg Buy Price (₹)": st.column_config.NumberColumn("Avg Buy Price (₹)", format="₹%.2f"),
-                "Base Investment (₹)": st.column_config.NumberColumn("Base Investment (₹)", format="₹%.2f"),
-                "Current Price (₹)":  st.column_config.NumberColumn("Current Price (₹)",  format="₹%.2f"),
-                "Current Value (₹)":  st.column_config.NumberColumn("Current Value (₹)",  format="₹%.2f"),
             },
         )
+
+        # ── Sell buttons — appear only when Virtual P&L% ≥ 6.28% ─────────────
+        _sell_eligible = [
+            r for r in _hold_rows
+            if r.get("Virtual P&L (%)") is not None
+            and float(r["Virtual P&L (%)"]) >= _GTT_PCT * 100
+        ]
+        if _sell_eligible:
+            st.markdown("**Sell actions** — P&L target ≥ 6.28% reached:")
+            _sc = st.columns(min(len(_sell_eligible), 4))
+            for _i, _sr in enumerate(_sell_eligible):
+                _ssym   = _sr["Symbol"]
+                _lots_s = sorted(
+                    [x for x in open_buy_rows if x["symbol"] == _ssym],
+                    key=lambda x: x.get("buy_date", ""),
+                )
+                _fifo_id_s = _lots_s[0]["id"] if _lots_s else None
+                _live_s    = _live_prices.get(_ssym)
+                with _sc[_i % 4]:
+                    if _fifo_id_s and st.button(
+                        f"📤 Sell {_ssym}",
+                        key=f"dh_sell_{_ssym}",
+                        type="primary",
+                    ):
+                        st.session_state["holdings_sell_buy_id"] = _fifo_id_s
+                        st.session_state["holdings_edit_id"]     = None
+                        _sk = "hfs_darvas_equity_"
+                        if _sr.get("Qty to Sell") and int(_sr["Qty to Sell"]) > 0:
+                            st.session_state[f"{_sk}sell_qty"]   = float(_sr["Qty to Sell"])
+                        if _live_s and _live_s > 0:
+                            st.session_state[f"{_sk}sell_price"] = float(_live_s)
+                        st.rerun()
 
 
 def _render_darvas_box() -> None:
