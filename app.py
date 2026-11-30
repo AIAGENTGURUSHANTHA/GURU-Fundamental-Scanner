@@ -6688,9 +6688,9 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
         base_investment = sum(cost for cost, _qty in _sn_buy.values())
         _remaining_cost = sum(_sn_rc.values())
         _avg_bp_map     = {_s: _c / _q for _s, (_c, _q) in _sn_buy.items() if _q > 0}
-        # Booked Profit = sell_price × sell_qty (gross proceeds)
+        # Booked Profit = (sell_price − avg_buy_price) × sell_qty  [net realised profit]
         total_booked_pnl = sum(
-            float(h.get("sell_price") or 0)
+            (float(h.get("sell_price") or 0) - _avg_bp_map.get(h["symbol"], 0))
             * float(h.get("sell_qty") or h.get("buy_qty") or 0)
             for h in sell_rows
         )
@@ -6702,9 +6702,8 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
                 priced_cnt   += 1
         # Unrealized P&L (remaining shares only) — used for metric strip / Profit Alert / QTY to Sell
         _unrealized_pnl = cur_val_open - _remaining_cost
-        # Virtual P&L for the top card = current market value of remaining shares
-        # minus the original total base investment (simple, what the user sees)
-        virt_pnl_total  = cur_val_open - base_investment
+        # Virtual P&L = current value of remaining shares vs their cost basis (not total historical)
+        virt_pnl_total  = cur_val_open - _remaining_cost
         has_prices     = priced_cnt > 0
 
         # Card styling
@@ -6716,7 +6715,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
             bg_c  = ("rgba(20,83,45,0.35)" if pos else "rgba(69,10,10,0.35)") if dark else \
                     ("rgba(220,252,231,0.7)" if pos else "rgba(254,226,226,0.7)")
             txt_c = ("#4ade80" if pos else "#f87171") if dark else ("#15803d" if pos else "#b91c1c")
-            pct   = (virt_pnl_total / base_investment * 100) if base_investment else 0
+            pct   = (virt_pnl_total / _remaining_cost * 100) if _remaining_cost else 0
             pnl_str = f"₹{virt_pnl_total:+,.2f} &nbsp; ({pct:+.2f}%)"
             price_note = f"{priced_cnt} of {len(open_buy)} positions priced"
         else:
@@ -6739,7 +6738,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
   </div>
   <div style="text-align:center;">
     <div style="font-size:0.76rem;color:{lbl_c};">Base Investment</div>
-    <div style="font-size:1.1rem;font-weight:700;">₹{base_investment:,.2f}</div>
+    <div style="font-size:1.1rem;font-weight:700;">₹{_remaining_cost:,.2f}</div>
   </div>
   <div style="text-align:center;">
     <div style="font-size:0.76rem;color:{lbl_c};">Current Value</div>
@@ -6753,7 +6752,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
 
         # Metric strip — booked profit + optional orange alert
         # _avg_bp_map and total_booked_pnl already computed above
-        total_invested    = base_investment   # original total buy cost (unchanged by sells)
+        total_invested    = _remaining_cost  # cost basis of shares still held
         cur_val_sum = cur_val_open   # already computed with correct net qty
         virt_cnt    = priced_cnt
         virt_pnl    = virt_pnl_total  # same formula as top card: cur_val_remaining − base_investment
@@ -7321,7 +7320,9 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
             _sqt  = float(_h.get("sell_qty") or _h.get("buy_qty") or 0)
             _spx  = float(_h.get("sell_price") or 0)
             _sym_stats[_sym]["sell_qty"]      += _sqt
-            _sym_stats[_sym]["booked_profit"] += round(_spx * _sqt, 2)   # gross sell proceeds
+            _avg_bp_txn = (_sym_stats[_sym]["buy_cost"] / _sym_stats[_sym]["buy_qty"]
+                           ) if _sym_stats[_sym]["buy_qty"] > 0 else 0.0
+            _sym_stats[_sym]["booked_profit"] += round((_spx - _avg_bp_txn) * _sqt, 2)
 
     rows = []
     for h in holdings:
