@@ -10824,7 +10824,10 @@ def _render_darvas_box() -> None:
                     if dark else "background-color:#fee2e2;color:#991b1b;")
         return ""
 
-    styled = df_show.style.applymap(_zone_color, subset=["Zone"])
+    try:
+        styled = df_show.style.map(_zone_color, subset=["Zone"])
+    except AttributeError:
+        styled = df_show.style.applymap(_zone_color, subset=["Zone"])
     st.dataframe(styled, use_container_width=True, hide_index=True)
 
     if errors:
