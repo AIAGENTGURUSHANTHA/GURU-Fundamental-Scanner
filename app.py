@@ -11065,10 +11065,8 @@ def _render_darvas_box() -> None:
                     "Prev Wk High (₹)":    d.get("prev_week_high"),
                     "Prev Wk High Date":   d.get("prev_week_high_date") or "—",
                     "Prev Wk High ₹↑":    pwh_r,
-                    "Accumulate":          _accumulate,
                     "GTT Amt (₹)":         round(gtt_amt, 2) if gtt_amt else None,
                     "Units":                units,
-                    "Sell GTT (₹)":        sell_gtt,
                 })
 
             df_show = pd.DataFrame(rows)
@@ -11088,34 +11086,15 @@ def _render_darvas_box() -> None:
                 return ("background-color:#78350f;color:#fef08a;"
                         if dark else "background-color:#fef9c3;color:#713f12;")
 
-            def _accumulate_color(val):
-                if val == "Buy":
-                    return ("background-color:#166534;color:#bbf7d0;"
-                            if dark else "background-color:#dcfce7;color:#14532d;")
-                if val == "Not Buy":
-                    return ("background-color:#374151;color:#9ca3af;"
-                            if dark else "background-color:#f3f4f6;color:#6b7280;")
-                return ""
-
             try:
                 styled = (df_show.style
-                          .map(_zone_color,       subset=["Zone"])
-                          .map(_pct52_color,      subset=["% from 52W Low"])
-                          .map(_accumulate_color, subset=["Accumulate"]))
+                          .map(_zone_color,  subset=["Zone"])
+                          .map(_pct52_color, subset=["% from 52W Low"]))
             except AttributeError:
                 styled = (df_show.style
-                          .applymap(_zone_color,       subset=["Zone"])
-                          .applymap(_pct52_color,      subset=["% from 52W Low"])
-                          .applymap(_accumulate_color, subset=["Accumulate"]))
-            st.dataframe(
-                styled, use_container_width=True, hide_index=True,
-                column_config={
-                    "Accumulate": st.column_config.TextColumn(
-                        "Accumulate",
-                        help="Buy = Prev Wk High outside ±2.75% range → Create GTT order | Not Buy = within range → no action",
-                    )
-                },
-            )
+                          .applymap(_zone_color,  subset=["Zone"])
+                          .applymap(_pct52_color, subset=["% from 52W Low"]))
+            st.dataframe(styled, use_container_width=True, hide_index=True)
 
             if errors:
                 with st.expander(f"⚠️ {len(errors)} symbol(s) with errors"):
