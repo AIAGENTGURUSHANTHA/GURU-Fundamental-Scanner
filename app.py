@@ -10810,27 +10810,31 @@ def _render_darvas_box() -> None:
                 units = math.ceil(gtt_amt / pwh_r)
                 if units > 0:
                     sell_gtt = math.ceil((gtt_amt / units) * 1.0628)
+            _cp52  = d.get("current_price")
+            _lw52  = d.get("week52_low")
+            _pct52 = (round((_cp52 - _lw52) / _lw52 * 100, 2)
+                      if _cp52 and _lw52 and _lw52 > 0 else None)
             rows.append({
-                "#":                 d.get("number", ""),
-                "Symbol":            d.get("symbol", ""),
-                "Company":           d.get("company_name", ""),
-                "ISIN":              d.get("company_code", ""),
-                "Current Price (₹)": d.get("current_price"),
-                "Face Value (₹)":   d.get("face_value"),
-                "Prev Close (₹)":   d.get("prev_close"),
-                "% Chg":             d.get("pct_change"),
-                "52W Low (₹)":      d.get("week52_low"),
-                "52W Low Date":     d.get("week52_low_date") or "—",
-                "52W High (₹)":     d.get("week52_high"),
-                "52W High Date":    d.get("week52_high_date") or "—",
-                "Zone":              d.get("zone", "—"),
-                "Prev Wk High (₹)": d.get("prev_week_high"),
-                "Prev Wk High Date": d.get("prev_week_high_date") or "—",
-                "Prev Wk High ₹↑":  pwh_r,
-                "GTT Amt (₹)":      round(gtt_amt, 2) if gtt_amt else None,
-                "Units":             units,
-                "Sell GTT (₹)":     sell_gtt,
-                "Error":             d.get("error") or "",
+                "#":                    d.get("number", ""),
+                "Symbol":               d.get("symbol", ""),
+                "Company":              d.get("company_name", ""),
+                "ISIN":                 d.get("company_code", ""),
+                "Current Price (₹)":   d.get("current_price"),
+                "Prev Close (₹)":      d.get("prev_close"),
+                "% Chg":                d.get("pct_change"),
+                "52W Low (₹)":         d.get("week52_low"),
+                "52W Low Date":        d.get("week52_low_date") or "—",
+                "% from 52W Low":      _pct52,
+                "52W High (₹)":        d.get("week52_high"),
+                "52W High Date":       d.get("week52_high_date") or "—",
+                "Zone":                 d.get("zone", "—"),
+                "Prev Wk High (₹)":    d.get("prev_week_high"),
+                "Prev Wk High Date":   d.get("prev_week_high_date") or "—",
+                "Prev Wk High ₹↑":    pwh_r,
+                "GTT Amt (₹)":         round(gtt_amt, 2) if gtt_amt else None,
+                "Units":                units,
+                "Sell GTT (₹)":        sell_gtt,
+                "Error":                d.get("error") or "",
             })
 
         df_show = pd.DataFrame(rows)
