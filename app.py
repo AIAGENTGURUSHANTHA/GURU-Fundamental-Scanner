@@ -10712,62 +10712,90 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
         # Find most recent BUY date per symbol
         _latest: dict = {}
         for row in open_buy_rows:
-            sym  = row["symbol"]
+            sym   = row["symbol"]
             bdate = row.get("buy_date", "")
             if sym not in _latest or bdate > _latest[sym].get("buy_date", ""):
                 _latest[sym] = row
 
-        symbols = list(_latest.keys())
-        # Show up to 4 boxes per row
-        for chunk_start in range(0, len(symbols), 4):
-            chunk = symbols[chunk_start: chunk_start + 4]
-            cols  = st.columns(len(chunk))
-            for col, sym in zip(cols, chunk):
-                row       = _latest[sym]
-                buy_price = float(row.get("buy_price") or 0)
-                company   = row.get("company_name") or sym
+        # Build table rows
+        tbl_rows = []
+        for sym, row in _latest.items():
+            buy_price = float(row.get("buy_price") or 0)
+            if not buy_price:
+                continue
+            company  = row.get("company_name") or sym
+            rng_low  = round(buy_price * (1 - 0.0275), 2)
+            rng_high = round(buy_price * (1 + 0.0275), 2)
+            pwh      = _pwh_map.get(sym)
 
-                if not buy_price:
-                    continue
+            if pwh is not None:
+                in_range   = rng_low <= pwh <= rng_high
+                accumulate = "Not Buy" if in_range else "Buy"
+            else:
+                accumulate = "— (run screener)"
 
-                rng_low  = round(buy_price * (1 - 0.0275), 2)
-                rng_high = round(buy_price * (1 + 0.0275), 2)
-                pwh      = _pwh_map.get(sym)
+            tbl_rows.append({
+                "Symbol":            sym,
+                "Company":           company,
+                "Buy Price (₹)":    buy_price,
+                "Range Low (₹)":    rng_low,
+                "Range High (₹)":   rng_high,
+                "±2.75% Range":     f"₹{rng_low:,.2f} — ₹{rng_high:,.2f}",
+                "Prev Wk High (₹)": pwh,
+                "Accumulate":        accumulate,
+            })
 
-                if pwh is not None:
-                    in_range   = rng_low <= pwh <= rng_high
-                    accumulate = "Not Buy" if in_range else "Buy"
-                    acc_badge  = (
-                        "<span style='color:#4ade80;font-weight:800;font-size:0.95rem;'>🟢 Buy</span>"
-                        "<br><span style='color:#bfdbfe;font-size:0.7rem;'>→ Create GTT order for Buy</span>"
-                        if not in_range else
-                        "<span style='color:#fbbf24;font-weight:800;font-size:0.95rem;'>⛔ Not Buy</span>"
-                        "<br><span style='color:#bfdbfe;font-size:0.7rem;'>→ No action needed</span>"
-                    )
-                    pwh_line = f"<div style='font-size:0.72rem;color:#bfdbfe;margin-top:0.25rem;'>Prev Wk High: ₹{pwh:,.2f}</div>"
-                else:
-                    acc_badge = "<span style='color:#94a3b8;font-size:0.85rem;'>— (run screener)</span>"
-                    pwh_line  = ""
+        if not tbl_rows:
+            st.info("No valid buy prices found.")
+            return
 
-                col.markdown(
-                    f"""<div style="background:#1d4ed8;border:2px solid #3b82f6;border-radius:12px;
-                        padding:0.9rem 1rem 0.75rem;text-align:center;margin-bottom:0.5rem;">
-                      <div style="font-size:1.05rem;font-weight:800;color:#fff;letter-spacing:0.03em;">{sym}</div>
-                      <div style="font-size:0.7rem;color:#bfdbfe;margin-bottom:0.3rem;white-space:nowrap;
-                           overflow:hidden;text-overflow:ellipsis;" title="{company}">{company}</div>
-                      <div style="font-size:0.75rem;color:#bfdbfe;">Buy: ₹{buy_price:,.2f}</div>
-                      <div style="background:rgba(255,255,255,0.12);border-radius:6px;
-                           padding:0.3rem 0.5rem;margin:0.4rem 0;font-size:0.85rem;
-                           font-weight:700;color:#fff;">
-                        ₹{rng_low:,.2f} &nbsp;—&nbsp; ₹{rng_high:,.2f}
-                      </div>
-                      <div style="font-size:0.68rem;color:#93c5fd;margin-bottom:0.35rem;">±2.75% Darvas Range</div>
-                      {pwh_line}
-                      <hr style="border:none;border-top:1px solid rgba(147,197,253,0.3);margin:0.45rem 0;">
-                      {acc_badge}
-                    </div>""",
-                    unsafe_allow_html=True,
-                )
+        df_adv = pd.DataFrame(tbl_rows)
+
+        def _adv_acc_color(val):
+            if val == "Buy":
+                return ("background-color:#166534;color:#bbf7d0;"
+                        if dark else "background-color:#dcfce7;color:#14532d;")
+            if val == "Not Buy":
+                return ("background-color:#374151;color:#9ca3af;"
+                        if dark else "background-color:#f3f4f6;color:#6b7280;")
+            return ""
+
+        def _adv_range_color(_):
+            return "background-color:#1d4ed8;color:#ffffff;font-weight:700;"
+
+        try:
+            styled_adv = (df_adv.style
+                          .map(_adv_range_color, subset=["±2.75% Range"])
+                          .map(_adv_acc_color,   subset=["Accumulate"]))
+        except AttributeError:
+            styled_adv = (df_adv.style
+                          .applymap(_adv_range_color, subset=["±2.75% Range"])
+                          .applymap(_adv_acc_color,   subset=["Accumulate"]))
+
+        # Drop the individual low/high columns — the combined range column covers them
+        df_show_adv = df_adv.drop(columns=["Range Low (₹)", "Range High (₹)"])
+        try:
+            styled_adv = (df_show_adv.style
+                          .map(_adv_range_color, subset=["±2.75% Range"])
+                          .map(_adv_acc_color,   subset=["Accumulate"]))
+        except AttributeError:
+            styled_adv = (df_show_adv.style
+                          .applymap(_adv_range_color, subset=["±2.75% Range"])
+                          .applymap(_adv_acc_color,   subset=["Accumulate"]))
+
+        st.dataframe(
+            styled_adv, use_container_width=True, hide_index=True,
+            column_config={
+                "Accumulate": st.column_config.TextColumn(
+                    "Accumulate",
+                    help="Buy → Create GTT order for Buy | Not Buy → Prev Wk High is within ±2.75% range, no action needed",
+                ),
+                "±2.75% Range": st.column_config.TextColumn(
+                    "±2.75% Darvas Range",
+                    help="Buy price ±2.75% — the Darvas Box boundary",
+                ),
+            },
+        )
 
 
 def _render_darvas_box() -> None:
@@ -10949,7 +10977,7 @@ def _render_darvas_box() -> None:
             invest_amt = st.number_input(
                 "💰 Amount to Invest (₹)",
                 min_value=0.0,
-                value=float(st.session_state.get("darvas_invest_amt", 10000)),
+                value=float(st.session_state.get("darvas_invest_amt", 30000)),
                 step=1000.0,
                 format="%.2f",
                 key="darvas_invest_input",
