@@ -10884,7 +10884,6 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
                 "Virtual P&L (%)":    pnl_pct,
                 "Sell GTT (₹)":       sell_gtt,
                 "Alert":              alert_val,
-                "Qty to Sell":        qty_sell,
             })
 
         if not _hold_rows:
@@ -10916,28 +10915,16 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
         def _sell_gtt_color(_):
             return "background-color:#1e40af;color:#ffffff;font-weight:600;"
 
-        def _qty_sell_color(val):
-            if val is None or (isinstance(val, float) and pd.isna(val)):
-                return ""
-            try:
-                if int(val) > 0:
-                    return "color:#7c3aed;font-weight:700;"
-            except (TypeError, ValueError):
-                pass
-            return ""
-
         try:
             styled_hold = (df_hold.style
                            .map(_pnl_color,      subset=["Virtual P&L (₹)", "Virtual P&L (%)"])
                            .map(_alert_color,    subset=["Alert"])
-                           .map(_sell_gtt_color, subset=["Sell GTT (₹)"])
-                           .map(_qty_sell_color, subset=["Qty to Sell"]))
+                           .map(_sell_gtt_color, subset=["Sell GTT (₹)"]))
         except AttributeError:
             styled_hold = (df_hold.style
                            .applymap(_pnl_color,      subset=["Virtual P&L (₹)", "Virtual P&L (%)"])
                            .applymap(_alert_color,    subset=["Alert"])
-                           .applymap(_sell_gtt_color, subset=["Sell GTT (₹)"])
-                           .applymap(_qty_sell_color, subset=["Qty to Sell"]))
+                           .applymap(_sell_gtt_color, subset=["Sell GTT (₹)"]))
 
         st.dataframe(
             styled_hold, use_container_width=True, hide_index=True,
@@ -10960,10 +10947,6 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
                 "Alert": st.column_config.TextColumn(
                     "Alert",
                     help="'Achieved' (orange) = Current Price has reached the 6.28% GTT sell target",
-                ),
-                "Qty to Sell": st.column_config.NumberColumn(
-                    "Qty to Sell",
-                    help="Shares to sell to recover full base investment (book virtual profit)",
                 ),
             },
         )
