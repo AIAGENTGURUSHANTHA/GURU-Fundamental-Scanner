@@ -10612,13 +10612,19 @@ def _do_darvas_fetch(symbols: list, scan_name: str) -> None:
         with lock:
             results[idx] = rec
             done[0] += 1
-        slot.markdown(
-            _spinner_html(f"⏳ Fetching Darvas Box data… {done[0]} / {len(symbols)}"),
-            unsafe_allow_html=True,
-        )
+        # NOTE: no st calls here — background threads have no session context
 
     with ThreadPoolExecutor(max_workers=15) as _ex:
-        list(_ex.map(_fetch_one, enumerate(symbols)))
+        futures = {_ex.submit(_fetch_one, (i, sym)): sym for i, sym in enumerate(symbols)}
+        for future in as_completed(futures):
+            try:
+                future.result()
+            except Exception:
+                pass
+            slot.markdown(
+                _spinner_html(f"⏳ Fetching Darvas Box data… {done[0]} / {len(symbols)}"),
+                unsafe_allow_html=True,
+            )
 
     slot.empty()
     st.session_state["darvas_data"]              = [r for r in results if r is not None]
