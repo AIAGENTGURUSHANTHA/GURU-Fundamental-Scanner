@@ -1249,6 +1249,9 @@ def _load_darvas_session(s: dict) -> None:
             pass
     # Clear auto-fetch cache so new symbols get fresh prices
     st.session_state.pop("darvas_holdings_live_prices", None)
+
+
+def _do_etf_dma_fetch(symbols: list, scan_name: str, ref_date=None,
                       save_to_history: bool = False) -> None:
     """
     Fetch 20-DMA data for NSE ETFs from NSE India (nsepython) with Yahoo Finance fallback.
