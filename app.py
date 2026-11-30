@@ -347,6 +347,13 @@ def _init():
         "tt_do_refresh": False,
         "tt_active_scan_name": None,
         "tt_ref_date": None,
+        # Darvas Box
+        "darvas_data": [],
+        "darvas_last_fetched_at": None,
+        "darvas_last_scan_symbols": [],
+        "darvas_do_refresh": False,
+        "darvas_active_scan_name": None,
+        "darvas_ref_date": None,
         # My Holdings
         "holdings_active_tab": "equity",
         "holdings_edit_id": None,
@@ -373,6 +380,7 @@ def _init():
                 "ll_etf_do_refresh", "eff_do_refresh",
                 "rsi_stock_do_refresh", "rsi_etf_do_refresh",
                 "bps_stock_do_refresh", "bps_etf_do_refresh", "tt_do_refresh",
+                "darvas_do_refresh",
             ]:
                 st.session_state[_rk] = True
 
@@ -10513,7 +10521,7 @@ def _render_etf_dma_table(data: list) -> None:
 
 
 
-def _do_darvas_fetch(symbols: list, scan_name: str) -> None:
+def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
     """Fetch Darvas Box data via yfinance (thread-safe, no NSE session needed)."""
     import threading, math
 
@@ -10537,14 +10545,23 @@ def _do_darvas_fetch(symbols: list, scan_name: str) -> None:
             "week52_high": None, "week52_high_date": None,
             "zone": "—",
             "prev_week_high": None, "prev_week_high_date": None,
-            "prev_week_high_rounded": None, "error": None,
+            "prev_week_high_rounded": None, "ref_date": None, "error": None,
         }
         try:
             import yfinance as yf
             from datetime import date as _d, timedelta as _td
 
-            _t    = yf.Ticker(f"{sym}.NS")
-            _hist = _t.history(period="1y", interval="1d", auto_adjust=True)
+            _t = yf.Ticker(f"{sym}.NS")
+
+            # Fetch history: use date range when ref_date provided, else last 1 year
+            if ref_date is not None:
+                _end   = ref_date if isinstance(ref_date, _d) else _d.fromisoformat(str(ref_date))
+                _start = _end - _td(days=380)
+                _hist  = _t.history(start=str(_start), end=str(_end + _td(days=1)),
+                                    interval="1d", auto_adjust=True)
+            else:
+                _hist = _t.history(period="1y", interval="1d", auto_adjust=True)
+
             if _hist is None or _hist.empty:
                 rec["error"] = "No data from NSE/Yahoo Finance"
                 with lock:
@@ -10556,19 +10573,40 @@ def _do_darvas_fetch(symbols: list, scan_name: str) -> None:
                 _hist.index = _hist.index.tz_convert(None)
             _hist = _hist.sort_index()
 
+            # Clip to ref_date
+            if ref_date is not None:
+                _clip = ref_date if isinstance(ref_date, _d) else _d.fromisoformat(str(ref_date))
+                _hist = _hist[_hist.index.date <= _clip]
+                if _hist.empty:
+                    rec["error"] = f"No trading data on or before {ref_date}"
+                    with lock:
+                        results[idx] = rec
+                        done[0] += 1
+                    return
+
+            # Store actual last trading date in results
+            if len(_hist) >= 1:
+                rec["ref_date"] = str(_hist.index[-1].date())
+
             # ── Current price & prev close ────────────────────────────────────
-            _fi = _t.fast_info
-            _cp = None
-            _pc = None
-            try:
-                _cp = float(getattr(_fi, "last_price",      None) or 0) or None
-                _pc = float(getattr(_fi, "previous_close",  None) or 0) or None
-            except Exception:
-                pass
-            if not _cp and len(_hist) >= 1:
-                _cp = float(_hist["Close"].iloc[-1])
-            if not _pc and len(_hist) >= 2:
-                _pc = float(_hist["Close"].iloc[-2])
+            # For historical ref_date use history closes; for today use fast_info
+            if ref_date is not None:
+                _cp = float(_hist["Close"].iloc[-1]) if len(_hist) >= 1 else None
+                _pc = float(_hist["Close"].iloc[-2]) if len(_hist) >= 2 else None
+            else:
+                _fi = _t.fast_info
+                _cp = None
+                _pc = None
+                try:
+                    _cp = float(getattr(_fi, "last_price",     None) or 0) or None
+                    _pc = float(getattr(_fi, "previous_close", None) or 0) or None
+                except Exception:
+                    pass
+                if not _cp and len(_hist) >= 1:
+                    _cp = float(_hist["Close"].iloc[-1])
+                if not _pc and len(_hist) >= 2:
+                    _pc = float(_hist["Close"].iloc[-2])
+
             rec["current_price"] = round(float(_cp), 2) if _cp else None
             rec["prev_close"]    = round(float(_pc), 2) if _pc else None
             if rec["current_price"] and rec["prev_close"] and rec["prev_close"] > 0:
@@ -10576,7 +10614,7 @@ def _do_darvas_fetch(symbols: list, scan_name: str) -> None:
                     (rec["current_price"] - rec["prev_close"]) / rec["prev_close"] * 100, 2
                 )
 
-            # ── 52-week high / low from 1-year history ────────────────────────
+            # ── 52-week high / low from history ───────────────────────────────
             rec["week52_high"]      = round(float(_hist["High"].max()), 2)
             rec["week52_low"]       = round(float(_hist["Low"].min()),  2)
             rec["week52_high_date"] = str(_hist["High"].idxmax().date())
@@ -10586,9 +10624,9 @@ def _do_darvas_fetch(symbols: list, scan_name: str) -> None:
             if _hd and _ld:
                 rec["zone"] = "🟢 Green" if _ld > _hd else "🔴 Red"
 
-            # ── Previous week high ────────────────────────────────────────────
-            _today    = _d.today()
-            _this_mon = _today - _td(days=_today.weekday())
+            # ── Previous week high (relative to ref_date) ─────────────────────
+            _ref      = (ref_date if isinstance(ref_date, _d) else _d.fromisoformat(str(ref_date))) if ref_date else _d.today()
+            _this_mon = _ref - _td(days=_ref.weekday())
             _prev_mon = _this_mon - _td(weeks=1)
             _prev_sun = _this_mon - _td(days=1)
             _pw = _hist[
@@ -10659,6 +10697,31 @@ def _render_darvas_box() -> None:
         unsafe_allow_html=True,
     )
 
+    # ── Reference date ────────────────────────────────────────────────────────
+    from datetime import date as _date_cls
+    today = _date_cls.today()
+    if st.session_state.pop("_live_pending_darvas", False):
+        st.session_state["darvas_date_picker"] = today
+    dcol1, dcol2 = st.columns([2, 5])
+    with dcol1:
+        saved_date   = st.session_state.get("darvas_ref_date") or today
+        ref_date_val = st.date_input(
+            "Reference Date",
+            value=saved_date,
+            max_value=today,
+            help="Darvas Box data is calculated as of this date. Weekends / market holidays automatically fall back to the previous available trading day.",
+            key="darvas_date_picker",
+        )
+        st.session_state.darvas_ref_date = ref_date_val
+    with dcol2:
+        st.markdown(
+            "<p style='color:gray;font-size:0.85rem;margin-top:1.9rem;'>"
+            "If the selected date falls on a weekend or NSE holiday, the previous available trading day is used automatically.</p>",
+            unsafe_allow_html=True,
+        )
+
+    st.markdown("---")
+
     # ── Input tabs ────────────────────────────────────────────────────────────
     tab_manual, tab_file = st.tabs(["📝 Enter Symbols", "📁 Upload File"])
     symbols: list = []
@@ -10711,7 +10774,7 @@ def _render_darvas_box() -> None:
             f"**Fetching Darvas data for {len(symbols)} symbol(s):** "
             f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
         )
-        _do_darvas_fetch(symbols, scan_name)
+        _do_darvas_fetch(symbols, scan_name, ref_date=ref_date_val)
 
     # ── Refresh trigger ───────────────────────────────────────────────────────
     if st.session_state.get("darvas_do_refresh"):
@@ -10720,7 +10783,8 @@ def _render_darvas_box() -> None:
             d["symbol"] for d in st.session_state.get("darvas_data", [])
         ]
         if syms:
-            _do_darvas_fetch(syms, st.session_state.get("darvas_active_scan_name") or "Darvas Box")
+            _do_darvas_fetch(syms, st.session_state.get("darvas_active_scan_name") or "Darvas Box",
+                             ref_date=ref_date_val)
 
     # ── Results ───────────────────────────────────────────────────────────────
     data = st.session_state.get("darvas_data", [])
@@ -10740,10 +10804,16 @@ def _render_darvas_box() -> None:
             _dsc1, _ = st.columns([1, 2])
             _dsc1.metric("📁 Data Source", _dsn_display)
 
-        _trading_day = (
-            fetched_at.strftime("%Y-%m-%d") if fetched_at and hasattr(fetched_at, "strftime")
-            else datetime.now(IST).strftime("%Y-%m-%d")
-        )
+        # Trading Day = most common ref_date across valid records (actual last trading day)
+        _d_dates = [d.get("ref_date") for d in data if d.get("ref_date") and not d.get("error")]
+        if _d_dates:
+            from collections import Counter as _Ctr
+            _trading_day = _Ctr(_d_dates).most_common(1)[0][0]
+        else:
+            _trading_day = (
+                fetched_at.strftime("%Y-%m-%d") if fetched_at and hasattr(fetched_at, "strftime")
+                else datetime.now(IST).strftime("%Y-%m-%d")
+            )
 
         mc1, mc2, mc3, mc4 = st.columns(4)
         mc1.metric("Symbols Scanned", len(data))
