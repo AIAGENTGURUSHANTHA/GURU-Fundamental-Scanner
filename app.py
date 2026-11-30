@@ -7136,7 +7136,8 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
                      and not h.get("sell_date")]
 
     if open_buy_rows:
-        st.markdown("### 📂 Open Positions")
+        _op_exp = st.expander("📂 Open Positions", expanded=True)
+        _op_exp.__enter__()
 
         # Group by symbol
         from collections import defaultdict as _ddop
@@ -7275,6 +7276,8 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
                     if _live and _live > 0:
                         st.session_state[f"{_sk_pre}sell_price"] = float(_live)
                     st.rerun()
+
+        _op_exp.__exit__(None, None, None)
 
         st.markdown("---")
 
@@ -10804,6 +10807,116 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
                     "±2.75% Darvas Range",
                     help="Buy price ±2.75% — the Darvas Box boundary",
                 ),
+            },
+        )
+
+    # ── Darvas Holdings ───────────────────────────────────────────────────────
+    with st.expander("📈 Darvas Holdings", expanded=True):
+        if not open_buy_rows:
+            st.info("No open positions. Add a BUY transaction to see holdings summary.")
+            return
+
+        from collections import defaultdict as _ddh
+        _live_prices = st.session_state.get("darvas_equity_live_prices", {})
+
+        # Aggregate per symbol
+        _groups: dict = _ddh(list)
+        for _r in open_buy_rows:
+            _groups[_r["symbol"]].append(_r)
+
+        _hold_rows = []
+        for sym, lots in _groups.items():
+            company      = next((x.get("company_name") for x in lots if x.get("company_name")), sym)
+            total_buy_qty = sum(float(x.get("buy_qty") or 0) for x in lots)
+            base_inv      = sum(float(x.get("buy_price") or 0) * float(x.get("buy_qty") or 0) for x in lots)
+            net_qty       = sum(float(x.get("remaining_qty") or x.get("buy_qty") or 0) for x in lots)
+            avg_bp        = (base_inv / total_buy_qty) if total_buy_qty > 0 else 0.0
+            live          = _live_prices.get(sym)
+
+            if live and live > 0 and net_qty > 0:
+                cur_val   = round(live * net_qty, 2)
+                pnl       = round(live * net_qty - base_inv, 2)
+                pnl_pct   = round(pnl / base_inv * 100, 2) if base_inv else 0.0
+                qty_sell  = max(0, int(pnl / live)) if pnl > 0 else 0
+            else:
+                cur_val  = None
+                pnl      = None
+                pnl_pct  = None
+                qty_sell = None
+
+            _hold_rows.append({
+                "Symbol":              sym,
+                "Company":             company,
+                "Lots":                len(lots),
+                "Net Qty":             round(net_qty, 4),
+                "Avg Buy Price (₹)":  round(avg_bp, 2),
+                "Base Investment (₹)": round(base_inv, 2),
+                "Current Price (₹)":  round(live, 2) if live else None,
+                "Current Value (₹)":  cur_val,
+                "Virtual P&L (₹)":    pnl,
+                "Virtual P&L (%)":    pnl_pct,
+                "Qty to Sell":         qty_sell,
+            })
+
+        if not _hold_rows:
+            st.info("No holdings data available.")
+            return
+
+        df_hold = pd.DataFrame(_hold_rows)
+
+        def _pnl_color(val):
+            if val is None or (isinstance(val, float) and pd.isna(val)):
+                return ""
+            try:
+                v = float(val)
+            except (TypeError, ValueError):
+                return ""
+            if v > 0:
+                return ("background-color:#166534;color:#bbf7d0;" if dark
+                        else "background-color:#dcfce7;color:#14532d;")
+            if v < 0:
+                return ("background-color:#7f1d1d;color:#fecaca;" if dark
+                        else "background-color:#fee2e2;color:#991b1b;")
+            return ""
+
+        def _qty_sell_color(val):
+            if val is None or (isinstance(val, float) and pd.isna(val)):
+                return ""
+            try:
+                v = int(val)
+            except (TypeError, ValueError):
+                return ""
+            if v > 0:
+                return "color:#7c3aed;font-weight:700;"
+            return ""
+
+        try:
+            styled_hold = (df_hold.style
+                           .map(_pnl_color,      subset=["Virtual P&L (₹)", "Virtual P&L (%)"])
+                           .map(_qty_sell_color,  subset=["Qty to Sell"]))
+        except AttributeError:
+            styled_hold = (df_hold.style
+                           .applymap(_pnl_color,      subset=["Virtual P&L (₹)", "Virtual P&L (%)"])
+                           .applymap(_qty_sell_color,  subset=["Qty to Sell"]))
+
+        st.dataframe(
+            styled_hold, use_container_width=True, hide_index=True,
+            column_config={
+                "Virtual P&L (₹)": st.column_config.NumberColumn(
+                    "Virtual P&L (₹)", format="₹%.2f",
+                    help="Unrealised P&L = (Current Price × Net Qty) − Base Investment",
+                ),
+                "Virtual P&L (%)": st.column_config.NumberColumn(
+                    "Virtual P&L (%)", format="%.2f%%",
+                ),
+                "Qty to Sell": st.column_config.NumberColumn(
+                    "Qty to Sell",
+                    help="Shares to sell to recover the full base investment (book virtual profit)",
+                ),
+                "Avg Buy Price (₹)": st.column_config.NumberColumn("Avg Buy Price (₹)", format="₹%.2f"),
+                "Base Investment (₹)": st.column_config.NumberColumn("Base Investment (₹)", format="₹%.2f"),
+                "Current Price (₹)":  st.column_config.NumberColumn("Current Price (₹)",  format="₹%.2f"),
+                "Current Value (₹)":  st.column_config.NumberColumn("Current Value (₹)",  format="₹%.2f"),
             },
         )
 
