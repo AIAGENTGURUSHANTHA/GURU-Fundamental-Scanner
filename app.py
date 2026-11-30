@@ -1223,6 +1223,14 @@ def _load_etf_dma_session(s: dict) -> None:
     st.session_state.etf_dma_last_scan_symbols = [r.symbol for r in results]
 
 
+def _load_darvas_session(s: dict) -> None:
+    raw = json.loads(s["results_json"])
+    st.session_state["darvas_data"]              = raw if isinstance(raw, list) else []
+    st.session_state["darvas_active_scan_name"]  = s["scan_name"]
+    st.session_state["darvas_last_fetched_at"]   = None
+    st.session_state["darvas_last_scan_symbols"] = [r.get("symbol", "") for r in (raw or [])]
+
+
 def _do_etf_dma_fetch(symbols: list, scan_name: str, ref_date=None,
                       save_to_history: bool = False) -> None:
     """
@@ -10506,7 +10514,7 @@ def _render_etf_dma_table(data: list) -> None:
 
 
 def _do_darvas_fetch(symbols: list, scan_name: str) -> None:
-    """Fetch Darvas Box data for a list of NSE symbols in parallel."""
+    """Fetch Darvas Box data via yfinance (thread-safe, no NSE session needed)."""
     import threading, math
 
     slot = st.empty()
@@ -10518,30 +10526,6 @@ def _do_darvas_fetch(symbols: list, scan_name: str) -> None:
     results = [None] * len(symbols)
     done    = [0]
     lock    = threading.Lock()
-
-    # ── Create ONE shared NSE session in the main thread ─────────────────────
-    # Creating a session per worker floods NSE with homepage requests → rate-limit.
-    _shared_sess = None
-    _nse_hdr     = {}
-    try:
-        from nsepython.rahu import _get_nse_session, headers as _nse_headers
-        _shared_sess = _get_nse_session()
-        _nse_hdr     = _nse_headers
-    except Exception:
-        pass
-
-    def _fmt_nse_dt_darvas(d):
-        try:
-            from datetime import datetime as _dt2
-            return _dt2.strptime(str(d), "%d-%b-%Y").strftime("%Y-%m-%d")
-        except Exception:
-            return str(d) if d else None
-
-    def _f(v):
-        try:
-            return round(float(str(v).replace(",", "")), 2)
-        except Exception:
-            return None
 
     def _fetch_one(args):
         idx, sym = args
@@ -10556,101 +10540,77 @@ def _do_darvas_fetch(symbols: list, scan_name: str) -> None:
             "prev_week_high_rounded": None, "error": None,
         }
         try:
-            # Step 1: NSE quote-equity — use shared session (created in main thread)
-            _got_data = False
-            if _shared_sess is not None:
-                for _url in (
-                    f"https://www.nseindia.com/api/quote-equity?symbol={sym}&series=EQ",
-                    f"https://www.nseindia.com/api/quote-equity?symbol={sym}",
-                ):
-                    try:
-                        _r = _shared_sess.get(_url, headers=_nse_hdr, timeout=12)
-                        if _r.status_code != 200:
-                            continue
-                        _j    = _r.json()
-                        _info = _j.get("info", {})
-                        _pi   = _j.get("priceInfo", {})
-                        _whl  = _pi.get("weekHighLow", {})
-                        _meta = _j.get("metadata", {})
+            import yfinance as yf
+            from datetime import date as _d, timedelta as _td
 
-                        rec["company_name"]     = (_info.get("companyName") or
-                                                   _meta.get("companyName") or sym)
-                        rec["company_code"]     = _info.get("isin", "")
-                        rec["current_price"]    = _f(_pi.get("lastPrice") or
-                                                     _meta.get("lastPrice"))
-                        rec["face_value"]       = _f(_info.get("faceVal"))
-                        rec["prev_close"]       = _f(_pi.get("previousClose"))
-                        rec["pct_change"]       = _f(_pi.get("pChange") or
-                                                     _meta.get("pChange"))
-                        rec["week52_high"]      = _f(_whl.get("max"))
-                        rec["week52_low"]       = _f(_whl.get("min"))
-                        rec["week52_high_date"] = _fmt_nse_dt_darvas(_whl.get("maxDate"))
-                        rec["week52_low_date"]  = _fmt_nse_dt_darvas(_whl.get("minDate"))
+            _t    = yf.Ticker(f"{sym}.NS")
+            _hist = _t.history(period="1y", interval="1d", auto_adjust=True)
+            if _hist is None or _hist.empty:
+                rec["error"] = "No data from NSE/Yahoo Finance"
+                with lock:
+                    results[idx] = rec
+                    done[0] += 1
+                return
 
-                        _hd = rec["week52_high_date"] or ""
-                        _ld = rec["week52_low_date"]  or ""
-                        if _hd and _ld:
-                            rec["zone"] = "🟢 Green" if _ld > _hd else "🔴 Red"
-                        if rec["current_price"]:
-                            _got_data = True
-                        break
-                    except Exception:
-                        continue
+            if _hist.index.tz is not None:
+                _hist.index = _hist.index.tz_convert(None)
+            _hist = _hist.sort_index()
 
-            # Fallback: nsepython nse_eq() if shared session failed
-            if not _got_data:
-                try:
-                    from nsepython import nse_eq as _nse_eq
-                    _d    = _nse_eq(sym)
-                    _info = _d.get("info", {})
-                    _pi   = _d.get("priceInfo", {})
-                    _whl  = _pi.get("weekHighLow", {})
-                    _meta = _d.get("metadata", {})
-                    rec["company_name"]     = (_info.get("companyName") or
-                                               _meta.get("companyName") or sym)
-                    rec["company_code"]     = _info.get("isin", "")
-                    rec["current_price"]    = _f(_pi.get("lastPrice") or
-                                                 _meta.get("lastPrice"))
-                    rec["face_value"]       = _f(_info.get("faceVal"))
-                    rec["prev_close"]       = _f(_pi.get("previousClose"))
-                    rec["pct_change"]       = _f(_pi.get("pChange") or
-                                                 _meta.get("pChange"))
-                    rec["week52_high"]      = _f(_whl.get("max"))
-                    rec["week52_low"]       = _f(_whl.get("min"))
-                    rec["week52_high_date"] = _fmt_nse_dt_darvas(_whl.get("maxDate"))
-                    rec["week52_low_date"]  = _fmt_nse_dt_darvas(_whl.get("minDate"))
-                    _hd = rec["week52_high_date"] or ""
-                    _ld = rec["week52_low_date"]  or ""
-                    if _hd and _ld:
-                        rec["zone"] = "🟢 Green" if _ld > _hd else "🔴 Red"
-                except Exception:
-                    pass
-
-            # Step 2: Previous week high via equity_history
+            # ── Current price & prev close ────────────────────────────────────
+            _fi = _t.fast_info
+            _cp = None
+            _pc = None
             try:
-                from nsepython import equity_history as _eq_hist
-                from datetime import date as _ddate, timedelta as _tdelta
-                _today    = _ddate.today()
-                _this_mon = _today - _tdelta(days=_today.weekday())
-                _prev_mon = _this_mon - _tdelta(weeks=1)
-                _prev_sun = _this_mon - _tdelta(days=1)
-                _start_s  = (_today - _tdelta(days=14)).strftime("%d-%m-%Y")
-                _end_s    = _today.strftime("%d-%m-%Y")
-                _df = _eq_hist(sym, "EQ", _start_s, _end_s)
-                if _df is not None and not _df.empty:
-                    _df = _df.copy()
-                    _df["_dt"]   = pd.to_datetime(_df["CH_TIMESTAMP"]).dt.date
-                    _df["_high"] = pd.to_numeric(_df["CH_TRADE_HIGH_PRICE"], errors="coerce")
-                    _pw = _df[
-                        (_df["_dt"] >= _prev_mon) & (_df["_dt"] <= _prev_sun)
-                    ].dropna(subset=["_high"])
-                    if not _pw.empty:
-                        _imax = _pw["_high"].idxmax()
-                        rec["prev_week_high"]         = round(float(_pw.loc[_imax, "_high"]), 2)
-                        rec["prev_week_high_date"]    = str(_pw.loc[_imax, "_dt"])
-                        rec["prev_week_high_rounded"] = math.ceil(rec["prev_week_high"])
+                _cp = float(getattr(_fi, "last_price",      None) or 0) or None
+                _pc = float(getattr(_fi, "previous_close",  None) or 0) or None
             except Exception:
                 pass
+            if not _cp and len(_hist) >= 1:
+                _cp = float(_hist["Close"].iloc[-1])
+            if not _pc and len(_hist) >= 2:
+                _pc = float(_hist["Close"].iloc[-2])
+            rec["current_price"] = round(float(_cp), 2) if _cp else None
+            rec["prev_close"]    = round(float(_pc), 2) if _pc else None
+            if rec["current_price"] and rec["prev_close"] and rec["prev_close"] > 0:
+                rec["pct_change"] = round(
+                    (rec["current_price"] - rec["prev_close"]) / rec["prev_close"] * 100, 2
+                )
+
+            # ── 52-week high / low from 1-year history ────────────────────────
+            rec["week52_high"]      = round(float(_hist["High"].max()), 2)
+            rec["week52_low"]       = round(float(_hist["Low"].min()),  2)
+            rec["week52_high_date"] = str(_hist["High"].idxmax().date())
+            rec["week52_low_date"]  = str(_hist["Low"].idxmin().date())
+            _hd = rec["week52_high_date"] or ""
+            _ld = rec["week52_low_date"]  or ""
+            if _hd and _ld:
+                rec["zone"] = "🟢 Green" if _ld > _hd else "🔴 Red"
+
+            # ── Previous week high ────────────────────────────────────────────
+            _today    = _d.today()
+            _this_mon = _today - _td(days=_today.weekday())
+            _prev_mon = _this_mon - _td(weeks=1)
+            _prev_sun = _this_mon - _td(days=1)
+            _pw = _hist[
+                (_hist.index.date >= _prev_mon) & (_hist.index.date <= _prev_sun)
+            ]
+            if not _pw.empty:
+                _imax_dt = _pw["High"].idxmax()
+                rec["prev_week_high"]         = round(float(_pw.loc[_imax_dt, "High"]), 2)
+                rec["prev_week_high_date"]    = str(_imax_dt.date())
+                rec["prev_week_high_rounded"] = math.ceil(rec["prev_week_high"])
+
+            # ── Company info (best-effort — ticker.info is slower) ────────────
+            try:
+                _info = _t.info or {}
+                rec["company_name"] = (_info.get("longName") or
+                                       _info.get("shortName") or sym)
+                rec["company_code"] = _info.get("isin", "")
+                _fv = _info.get("faceValue")
+                if _fv is not None:
+                    rec["face_value"] = round(float(str(_fv).replace(",", "")), 2)
+            except Exception:
+                rec["company_name"] = sym
 
         except Exception as exc:
             rec["error"] = str(exc)
@@ -10689,6 +10649,9 @@ def _render_darvas_box() -> None:
     lbl_c    = "#94a3b8" if dark else "#64748b"
     val_c    = "#f1f5f9" if dark else "#0f172a"
 
+    # Auto-restore last saved scan on page load / refresh
+    _auto_restore_scan("darvas_data", _load_darvas_session, "darvas")
+
     st.markdown(
         f"<p style='color:{lbl_c};font-size:0.9rem;margin-bottom:0.5rem;'>"
         "Darvas Box methodology — identifies stocks near 52-week lows with "
@@ -10712,7 +10675,7 @@ def _render_darvas_box() -> None:
         with c1:
             scan_btn = st.button("🔍 Scan", type="primary", use_container_width=True, key="darvas_scan_m")
         with c2:
-            st.caption("Use NSE symbols (equity stocks). Data fetched from NSE India.")
+            st.caption("Use NSE symbols (equity stocks). Data fetched via NSE/Yahoo Finance.")
         if scan_btn and txt.strip():
             st.session_state["_darvas_pending_scan_name"] = (
                 f"Darvas Box — {_now_ist().strftime('%d %b %H:%M')}"
@@ -10767,119 +10730,130 @@ def _render_darvas_box() -> None:
     fetched_at = st.session_state.get("darvas_last_fetched_at")
     valid      = [d for d in data if not d.get("error")]
     errors     = [d for d in data if d.get("error")]
+    _dsn       = st.session_state.get("darvas_active_scan_name", "")
 
-    _dsn = st.session_state.get("darvas_active_scan_name", "")
-    if _dsn:
-        st.caption(f"📁 {_dsn}")
+    # ── Collapsible "Darvas Box Strategy" section ─────────────────────────────
+    with st.expander("📦 Darvas Box Strategy", expanded=True):
 
-    mc1, mc2, mc3, mc4 = st.columns(4)
-    mc1.metric("Symbols Scanned", len(data))
-    mc2.metric("Loaded OK",       len(valid))
-    mc3.metric("Errors",          len(errors))
-    if fetched_at:
-        mc4.metric("Fetched At", _fmt_ts(fetched_at))
+        if _dsn:
+            st.caption(f"📁 {_dsn}")
 
-    if st.button("🔄 Refresh", use_container_width=False, key="darvas_refresh_btn"):
-        st.session_state.darvas_do_refresh = True
-        st.rerun()
+        mc1, mc2, mc3, mc4 = st.columns(4)
+        mc1.metric("Symbols Scanned", len(data))
+        mc2.metric("Loaded OK",       len(valid))
+        mc3.metric("Errors",          len(errors))
+        if fetched_at:
+            mc4.metric("Fetched At", _fmt_ts(fetched_at))
 
-    st.markdown("---")
+        rb1, rb2, rb3 = st.columns([1, 1, 4])
+        with rb1:
+            if st.button("🔄 Refresh", use_container_width=True, key="darvas_refresh_btn"):
+                st.session_state.darvas_do_refresh = True
+                st.rerun()
+        with rb2:
+            if st.button("💾 Save", use_container_width=True, key="darvas_save_btn"):
+                if data and st.session_state.get("user"):
+                    _u = st.session_state.user["phone_number"]
+                    _n = _dsn or "Darvas Box"
+                    _save_scan(_u, _n, data, scan_type="darvas")
+                    st.toast("✅ Saved! Data will auto-load on your next login.", icon="💾")
 
-    # ── Investment calculator ─────────────────────────────────────────────────
-    st.markdown("### 💰 Investment Calculator")
-    inv_col, _c2, _c3, _c4 = st.columns(4)
-    with inv_col:
-        invest_amt = st.number_input(
-            "💰 Amount to Invest (₹)",
-            min_value=0.0,
-            value=float(st.session_state.get("darvas_invest_amt", 10000)),
-            step=1000.0,
-            format="%.2f",
-            key="darvas_invest_input",
-        )
-        st.session_state["darvas_invest_amt"] = invest_amt
+        st.markdown("---")
 
-    gtt_amt = invest_amt / 10 if invest_amt else 0.0
+        # Investment calculator cards
+        st.markdown("### 💰 Investment Calculator")
+        inv_col, _c2, _c3, _c4 = st.columns(4)
+        with inv_col:
+            invest_amt = st.number_input(
+                "💰 Amount to Invest (₹)",
+                min_value=0.0,
+                value=float(st.session_state.get("darvas_invest_amt", 10000)),
+                step=1000.0,
+                format="%.2f",
+                key="darvas_invest_input",
+            )
+            st.session_state["darvas_invest_amt"] = invest_amt
 
-    crd1, crd2 = st.columns(2)
-    with crd1:
-        st.markdown(
-            f"""<div style="background:{card_bg};border:1px solid {card_bdr};border-radius:10px;
-                padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
-              <div style="font-size:0.75rem;color:{lbl_c};font-weight:600;text-transform:uppercase;
-                letter-spacing:0.05em;margin-bottom:0.3rem;">💰 Amount to Invest</div>
-              <div style="font-size:1.5rem;font-weight:800;color:{val_c};">₹{invest_amt:,.2f}</div>
-            </div>""",
-            unsafe_allow_html=True,
-        )
-    with crd2:
-        st.markdown(
-            f"""<div style="background:#1d4ed8;border:1px solid #3b82f6;border-radius:10px;
-                padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
-              <div style="font-size:0.75rem;color:#bfdbfe;font-weight:600;text-transform:uppercase;
-                letter-spacing:0.05em;margin-bottom:0.3rem;">🎯 GTT Amount (÷10)</div>
-              <div style="font-size:1.5rem;font-weight:800;color:#ffffff;">₹{gtt_amt:,.2f}</div>
-            </div>""",
-            unsafe_allow_html=True,
-        )
-    st.markdown("<br>", unsafe_allow_html=True)
+        gtt_amt = invest_amt / 10 if invest_amt else 0.0
 
-    # ── Results table ─────────────────────────────────────────────────────────
-    st.markdown("### 📊 Darvas Box Screener Results")
+        crd1, crd2 = st.columns(2)
+        with crd1:
+            st.markdown(
+                f"""<div style="background:{card_bg};border:1px solid {card_bdr};border-radius:10px;
+                    padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
+                  <div style="font-size:0.75rem;color:{lbl_c};font-weight:600;text-transform:uppercase;
+                    letter-spacing:0.05em;margin-bottom:0.3rem;">💰 Amount to Invest</div>
+                  <div style="font-size:1.5rem;font-weight:800;color:{val_c};">₹{invest_amt:,.2f}</div>
+                </div>""",
+                unsafe_allow_html=True,
+            )
+        with crd2:
+            st.markdown(
+                f"""<div style="background:#1d4ed8;border:1px solid #3b82f6;border-radius:10px;
+                    padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
+                  <div style="font-size:0.75rem;color:#bfdbfe;font-weight:600;text-transform:uppercase;
+                    letter-spacing:0.05em;margin-bottom:0.3rem;">🎯 GTT Amount (÷10)</div>
+                  <div style="font-size:1.5rem;font-weight:800;color:#ffffff;">₹{gtt_amt:,.2f}</div>
+                </div>""",
+                unsafe_allow_html=True,
+            )
+        st.markdown("<br>", unsafe_allow_html=True)
 
-    rows = []
-    for d in data:
-        pwh_r    = d.get("prev_week_high_rounded")
-        units    = None
-        sell_gtt = None
-        if pwh_r and pwh_r > 0 and gtt_amt > 0:
-            units = math.ceil(gtt_amt / pwh_r)
-            if units > 0:
-                sell_gtt = math.ceil((gtt_amt / units) * 1.0628)
-        rows.append({
-            "#":                 d.get("number", ""),
-            "Symbol":            d.get("symbol", ""),
-            "Company":           d.get("company_name", ""),
-            "ISIN":              d.get("company_code", ""),
-            "Current Price (₹)": d.get("current_price"),
-            "Face Value (₹)":   d.get("face_value"),
-            "Prev Close (₹)":   d.get("prev_close"),
-            "% Chg":             d.get("pct_change"),
-            "52W Low (₹)":      d.get("week52_low"),
-            "52W Low Date":     d.get("week52_low_date") or "—",
-            "52W High (₹)":     d.get("week52_high"),
-            "52W High Date":    d.get("week52_high_date") or "—",
-            "Zone":              d.get("zone", "—"),
-            "Prev Wk High (₹)": d.get("prev_week_high"),
-            "Prev Wk High Date": d.get("prev_week_high_date") or "—",
-            "Prev Wk High ₹↑":  pwh_r,
-            "GTT Amt (₹)":      round(gtt_amt, 2) if gtt_amt else None,
-            "Units":             units,
-            "Sell GTT (₹)":     sell_gtt,
-            "Error":             d.get("error") or "",
-        })
+        # Results table
+        st.markdown("### 📊 Darvas Box Screener Results")
+        rows = []
+        for d in data:
+            pwh_r    = d.get("prev_week_high_rounded")
+            units    = None
+            sell_gtt = None
+            if pwh_r and pwh_r > 0 and gtt_amt > 0:
+                units = math.ceil(gtt_amt / pwh_r)
+                if units > 0:
+                    sell_gtt = math.ceil((gtt_amt / units) * 1.0628)
+            rows.append({
+                "#":                 d.get("number", ""),
+                "Symbol":            d.get("symbol", ""),
+                "Company":           d.get("company_name", ""),
+                "ISIN":              d.get("company_code", ""),
+                "Current Price (₹)": d.get("current_price"),
+                "Face Value (₹)":   d.get("face_value"),
+                "Prev Close (₹)":   d.get("prev_close"),
+                "% Chg":             d.get("pct_change"),
+                "52W Low (₹)":      d.get("week52_low"),
+                "52W Low Date":     d.get("week52_low_date") or "—",
+                "52W High (₹)":     d.get("week52_high"),
+                "52W High Date":    d.get("week52_high_date") or "—",
+                "Zone":              d.get("zone", "—"),
+                "Prev Wk High (₹)": d.get("prev_week_high"),
+                "Prev Wk High Date": d.get("prev_week_high_date") or "—",
+                "Prev Wk High ₹↑":  pwh_r,
+                "GTT Amt (₹)":      round(gtt_amt, 2) if gtt_amt else None,
+                "Units":             units,
+                "Sell GTT (₹)":     sell_gtt,
+                "Error":             d.get("error") or "",
+            })
 
-    df_show = pd.DataFrame(rows)
+        df_show = pd.DataFrame(rows)
 
-    def _zone_color(val):
-        if "Green" in str(val):
-            return ("background-color:#166534;color:#bbf7d0;"
-                    if dark else "background-color:#dcfce7;color:#14532d;")
-        if "Red" in str(val):
-            return ("background-color:#7f1d1d;color:#fecaca;"
-                    if dark else "background-color:#fee2e2;color:#991b1b;")
-        return ""
+        def _zone_color(val):
+            if "Green" in str(val):
+                return ("background-color:#166534;color:#bbf7d0;"
+                        if dark else "background-color:#dcfce7;color:#14532d;")
+            if "Red" in str(val):
+                return ("background-color:#7f1d1d;color:#fecaca;"
+                        if dark else "background-color:#fee2e2;color:#991b1b;")
+            return ""
 
-    try:
-        styled = df_show.style.map(_zone_color, subset=["Zone"])
-    except AttributeError:
-        styled = df_show.style.applymap(_zone_color, subset=["Zone"])
-    st.dataframe(styled, use_container_width=True, hide_index=True)
+        try:
+            styled = df_show.style.map(_zone_color, subset=["Zone"])
+        except AttributeError:
+            styled = df_show.style.applymap(_zone_color, subset=["Zone"])
+        st.dataframe(styled, use_container_width=True, hide_index=True)
 
-    if errors:
-        with st.expander(f"⚠️ {len(errors)} symbol(s) with errors"):
-            for e in errors:
-                st.error(f"**{e['symbol']}**: {e.get('error', 'Unknown error')}")
+        if errors:
+            with st.expander(f"⚠️ {len(errors)} symbol(s) with errors"):
+                for e in errors:
+                    st.error(f"**{e['symbol']}**: {e.get('error', 'Unknown error')}")
 
     # ── Darvas Box Holdings ───────────────────────────────────────────────────
     st.markdown("---")
