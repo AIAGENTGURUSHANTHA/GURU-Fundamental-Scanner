@@ -10965,7 +10965,7 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
 </table></div>"""
         st.markdown(_table_html, unsafe_allow_html=True)
 
-        # Sell buttons — compact row, one per Achieved symbol
+        # Sell buttons — compact row, one per Achieved symbol (red fill)
         _achieved_rows = [r for r in _hold_rows if "Achieved" in str(r.get("Alert", ""))]
         if _achieved_rows:
             st.markdown("<div style='margin-top:8px;'></div>", unsafe_allow_html=True)
@@ -10978,17 +10978,28 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
                 _live_s = _live_prices.get(_ssym)
                 _pv_s   = _sr.get("Virtual P&L (₹)")
                 _qty_s  = max(0, int(_pv_s / _live_s)) if (_pv_s and _live_s and _live_s > 0 and _pv_s > 0) else 0
-                if _fifo_s and _sell_cols[_i].button(
-                    f"📤 Sell {_ssym}", key=f"dh_sell_{_ssym}", type="primary"
-                ):
-                    st.session_state["holdings_sell_buy_id"] = _fifo_s
-                    st.session_state["holdings_edit_id"]     = None
-                    _sk = "hfs_darvas_equity_"
-                    if _qty_s > 0:
-                        st.session_state[f"{_sk}sell_qty"]   = float(_qty_s)
-                    if _live_s and _live_s > 0:
-                        st.session_state[f"{_sk}sell_price"] = float(_live_s)
-                    st.rerun()
+                with _sell_cols[_i]:
+                    _mid = f"dh-rbs-{_ssym.replace('.', '-').replace('&', '')}"
+                    st.markdown(
+                        f'<div id="{_mid}"></div>'
+                        f'<style>[data-testid="stElementContainer"]:has(#{_mid})'
+                        f'+[data-testid="stElementContainer"] button{{'
+                        f'background:#dc2626!important;border-color:#dc2626!important;'
+                        f'color:#fff!important;}}</style>',
+                        unsafe_allow_html=True,
+                    )
+                    if _fifo_s and st.button(
+                        f"📤 Sell {_ssym}", key=f"dh_sell_{_ssym}", type="primary",
+                        width="stretch",
+                    ):
+                        st.session_state["holdings_sell_buy_id"] = _fifo_s
+                        st.session_state["holdings_edit_id"]     = None
+                        _sk = "hfs_darvas_equity_"
+                        if _qty_s > 0:
+                            st.session_state[f"{_sk}sell_qty"]   = float(_qty_s)
+                        if _live_s and _live_s > 0:
+                            st.session_state[f"{_sk}sell_price"] = float(_live_s)
+                        st.rerun()
 
 
 def _render_darvas_box() -> None:
