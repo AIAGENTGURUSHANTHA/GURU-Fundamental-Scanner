@@ -10505,16 +10505,334 @@ def _render_etf_dma_table(data: list) -> None:
 
 
 
-def render_general_strategy_screener():
-    dark = st.session_state.get("dark_mode", False)
-    lbl_c = "#94a3b8" if dark else "#64748b"
-    st.markdown("## 🧭 General Strategy Screener")
-    st.markdown(
-        f"<p style='color:{lbl_c};font-size:0.9rem;margin-bottom:1rem;'>"
-        "Custom screener — configure columns and fetch data as needed.</p>",
+def _do_darvas_fetch(symbols: list, scan_name: str) -> None:
+    """Fetch Darvas Box data for a list of NSE symbols in parallel."""
+    import threading
+    import math
+
+    slot = st.empty()
+    slot.markdown(
+        _spinner_html(f"⏳ Fetching Darvas Box data for {len(symbols)} symbol(s)…"),
         unsafe_allow_html=True,
     )
-    st.info("🚧 This screener is under construction. Columns and data-fetch logic will be added here.")
+
+    results = [None] * len(symbols)
+    done    = [0]
+    lock    = threading.Lock()
+
+    def _fmt_nse_dt_darvas(d):
+        try:
+            from datetime import datetime as _dt2
+            return _dt2.strptime(str(d), "%d-%b-%Y").strftime("%Y-%m-%d")
+        except Exception:
+            return str(d) if d else None
+
+    def _fetch_one(args):
+        idx, sym = args
+        rec = {
+            "number": idx + 1, "symbol": sym, "company_name": sym,
+            "company_code": "", "current_price": None, "face_value": None,
+            "prev_close": None, "pct_change": None,
+            "week52_low": None, "week52_low_date": None,
+            "week52_high": None, "week52_high_date": None,
+            "zone": "—",
+            "prev_week_high": None, "prev_week_high_date": None,
+            "prev_week_high_rounded": None, "error": None,
+        }
+        try:
+            # Step 1: NSE quote-equity API
+            from nsepython.rahu import _get_nse_session, headers as _nse_hdr
+            _sess = _get_nse_session()
+            for _url in (
+                f"https://www.nseindia.com/api/quote-equity?symbol={sym}&series=EQ",
+                f"https://www.nseindia.com/api/quote-equity?symbol={sym}",
+            ):
+                try:
+                    _r = _sess.get(_url, headers=_nse_hdr, timeout=10)
+                    if _r.status_code != 200:
+                        continue
+                    _j    = _r.json()
+                    _info = _j.get("info", {})
+                    _pi   = _j.get("priceInfo", {})
+                    _whl  = _pi.get("weekHighLow", {})
+                    _meta = _j.get("metadata", {})
+
+                    def _f(v):
+                        try:
+                            return round(float(str(v).replace(",", "")), 2)
+                        except Exception:
+                            return None
+
+                    rec["company_name"]     = _info.get("companyName") or _meta.get("companyName") or sym
+                    rec["company_code"]     = _info.get("isin", "")
+                    rec["current_price"]    = _f(_pi.get("lastPrice") or _meta.get("lastPrice"))
+                    rec["face_value"]       = _f(_info.get("faceVal"))
+                    rec["prev_close"]       = _f(_pi.get("previousClose"))
+                    rec["pct_change"]       = _f(_pi.get("pChange") or _meta.get("pChange"))
+                    rec["week52_high"]      = _f(_whl.get("max"))
+                    rec["week52_low"]       = _f(_whl.get("min"))
+                    rec["week52_high_date"] = _fmt_nse_dt_darvas(_whl.get("maxDate"))
+                    rec["week52_low_date"]  = _fmt_nse_dt_darvas(_whl.get("minDate"))
+
+                    _hd = rec["week52_high_date"] or ""
+                    _ld = rec["week52_low_date"]  or ""
+                    if _hd and _ld:
+                        rec["zone"] = "🟢 Green" if _ld > _hd else "🔴 Red"
+                    break
+                except Exception:
+                    continue
+
+            # Step 2: Previous week high via equity_history
+            try:
+                from nsepython import equity_history as _eq_hist
+                from datetime import date as _ddate, timedelta as _tdelta
+                _today     = _ddate.today()
+                _this_mon  = _today - _tdelta(days=_today.weekday())
+                _prev_mon  = _this_mon - _tdelta(weeks=1)
+                _prev_sun  = _this_mon - _tdelta(days=1)
+                _start_s   = (_today - _tdelta(days=14)).strftime("%d-%m-%Y")
+                _end_s     = _today.strftime("%d-%m-%Y")
+                _df = _eq_hist(sym, "EQ", _start_s, _end_s)
+                if _df is not None and not _df.empty:
+                    _df = _df.copy()
+                    _df["_dt"]   = pd.to_datetime(_df["CH_TIMESTAMP"]).dt.date
+                    _df["_high"] = pd.to_numeric(_df["CH_TRADE_HIGH_PRICE"], errors="coerce")
+                    _pw = _df[(_df["_dt"] >= _prev_mon) & (_df["_dt"] <= _prev_sun)].dropna(subset=["_high"])
+                    if not _pw.empty:
+                        _imax = _pw["_high"].idxmax()
+                        rec["prev_week_high"]         = round(float(_pw.loc[_imax, "_high"]), 2)
+                        rec["prev_week_high_date"]    = str(_pw.loc[_imax, "_dt"])
+                        rec["prev_week_high_rounded"] = math.ceil(rec["prev_week_high"])
+            except Exception:
+                pass
+
+        except Exception as exc:
+            rec["error"] = str(exc)
+
+        with lock:
+            results[idx] = rec
+            done[0] += 1
+        slot.markdown(
+            _spinner_html(f"⏳ Fetching Darvas Box data… {done[0]} / {len(symbols)}"),
+            unsafe_allow_html=True,
+        )
+
+    with ThreadPoolExecutor(max_workers=15) as _ex:
+        list(_ex.map(_fetch_one, enumerate(symbols)))
+
+    slot.empty()
+    st.session_state["darvas_data"]              = [r for r in results if r is not None]
+    st.session_state["darvas_last_fetched_at"]   = _now_ist()
+    st.session_state["darvas_last_scan_symbols"] = symbols
+    st.session_state["darvas_active_scan_name"]  = scan_name
+
+
+def _render_darvas_box() -> None:
+    """Darvas Box methodology screener tab."""
+    import math
+
+    dark     = st.session_state.get("dark_mode", False)
+    card_bg  = "#1e293b" if dark else "#f8fafc"
+    card_bdr = "#334155" if dark else "#e2e8f0"
+    lbl_c    = "#94a3b8" if dark else "#64748b"
+    val_c    = "#f1f5f9" if dark else "#0f172a"
+
+    st.markdown(
+        f"<p style='color:{lbl_c};font-size:0.9rem;margin-bottom:0.5rem;'>"
+        "Darvas Box methodology — identifies stocks near 52-week lows with "
+        "breakout potential. Upload your watchlist to screen.</p>",
+        unsafe_allow_html=True,
+    )
+
+    # ── Input tabs ────────────────────────────────────────────────────────────
+    tab_manual, tab_file = st.tabs(["📝 Enter Symbols", "📁 Upload File"])
+    symbols: list = []
+
+    with tab_manual:
+        txt = st.text_area(
+            "Stock symbols",
+            placeholder="Single stock:  RELIANCE\nMultiple:  RELIANCE, INFY, TCS\nOne per line also works",
+            height=100,
+            label_visibility="collapsed",
+            key="darvas_manual_input",
+        )
+        c1, c2 = st.columns([1, 5])
+        with c1:
+            scan_btn = st.button("🔍 Scan", type="primary", use_container_width=True, key="darvas_scan_m")
+        with c2:
+            st.caption("Use NSE symbols (equity stocks). Data fetched from NSE India.")
+        if scan_btn and txt.strip():
+            st.session_state["_darvas_pending_scan_name"] = (
+                f"Darvas Box — {_now_ist().strftime('%d %b %H:%M')}"
+            )
+            symbols = _parser.parse_text_input(txt)
+
+    with tab_file:
+        up = st.file_uploader(
+            "Upload CSV / Excel / TXT", type=["csv", "xlsx", "xls", "txt"],
+            label_visibility="collapsed", key="darvas_file_uploader",
+        )
+        c1, c2, c3 = st.columns([1, 1, 4])
+        with c1:
+            scan_f = st.button("🔍 Scan File", type="primary", use_container_width=True, key="darvas_scan_f")
+        with c2:
+            _samp = pd.DataFrame({"symbol": ["RELIANCE", "INFY", "TCS", "HDFCBANK", "WIPRO"]})
+            st.download_button(
+                "📥 Sample", _samp.to_csv(index=False).encode(),
+                "sample_darvas.csv", "text/csv", key="darvas_sample_dl",
+            )
+        with c3:
+            st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
+        if scan_f and up:
+            st.session_state["_darvas_pending_scan_name"] = up.name
+            symbols = _parser.parse_file(up)
+            if not symbols:
+                st.warning("⚠️ No valid symbols found in file.")
+
+    # ── Trigger fetch ─────────────────────────────────────────────────────────
+    if symbols:
+        scan_name = st.session_state.pop("_darvas_pending_scan_name", "Darvas Box")
+        st.markdown(
+            f"**Fetching Darvas data for {len(symbols)} symbol(s):** "
+            f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
+        )
+        _do_darvas_fetch(symbols, scan_name)
+
+    # ── Refresh trigger ───────────────────────────────────────────────────────
+    if st.session_state.get("darvas_do_refresh"):
+        st.session_state.darvas_do_refresh = False
+        syms = st.session_state.get("darvas_last_scan_symbols") or [
+            d["symbol"] for d in st.session_state.get("darvas_data", [])
+        ]
+        if syms:
+            _do_darvas_fetch(syms, st.session_state.get("darvas_active_scan_name") or "Darvas Box")
+
+    # ── Results ───────────────────────────────────────────────────────────────
+    data = st.session_state.get("darvas_data", [])
+    if not data:
+        return
+
+    fetched_at = st.session_state.get("darvas_last_fetched_at")
+    valid      = [d for d in data if not d.get("error")]
+    errors     = [d for d in data if d.get("error")]
+
+    _dsn = st.session_state.get("darvas_active_scan_name", "")
+    if _dsn:
+        st.caption(f"📁 {_dsn}")
+
+    mc1, mc2, mc3, mc4 = st.columns(4)
+    mc1.metric("Symbols Scanned", len(data))
+    mc2.metric("Loaded OK",       len(valid))
+    mc3.metric("Errors",          len(errors))
+    if fetched_at:
+        mc4.metric("Fetched At", _fmt_ts(fetched_at))
+
+    if st.button("🔄 Refresh", use_container_width=False, key="darvas_refresh_btn"):
+        st.session_state.darvas_do_refresh = True
+        st.rerun()
+
+    st.markdown("---")
+
+    # ── Investment calculator ─────────────────────────────────────────────────
+    st.markdown("### 💰 Investment Calculator")
+    inv_col, _c2, _c3, _c4 = st.columns(4)
+    with inv_col:
+        invest_amt = st.number_input(
+            "💰 Amount to Invest (₹)",
+            min_value=0.0,
+            value=float(st.session_state.get("darvas_invest_amt", 10000)),
+            step=1000.0,
+            format="%.2f",
+            key="darvas_invest_input",
+        )
+        st.session_state["darvas_invest_amt"] = invest_amt
+
+    gtt_amt = invest_amt / 10 if invest_amt else 0.0
+
+    crd1, crd2 = st.columns(2)
+    with crd1:
+        st.markdown(
+            f"""<div style="background:{card_bg};border:1px solid {card_bdr};border-radius:10px;
+                padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
+              <div style="font-size:0.75rem;color:{lbl_c};font-weight:600;text-transform:uppercase;
+                letter-spacing:0.05em;margin-bottom:0.3rem;">💰 Amount to Invest</div>
+              <div style="font-size:1.5rem;font-weight:800;color:{val_c};">₹{invest_amt:,.2f}</div>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+    with crd2:
+        st.markdown(
+            f"""<div style="background:#1d4ed8;border:1px solid #3b82f6;border-radius:10px;
+                padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
+              <div style="font-size:0.75rem;color:#bfdbfe;font-weight:600;text-transform:uppercase;
+                letter-spacing:0.05em;margin-bottom:0.3rem;">🎯 GTT Amount (÷10)</div>
+              <div style="font-size:1.5rem;font-weight:800;color:#ffffff;">₹{gtt_amt:,.2f}</div>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    # ── Results table ─────────────────────────────────────────────────────────
+    st.markdown("### 📊 Darvas Box Screener Results")
+
+    rows = []
+    for d in data:
+        pwh_r    = d.get("prev_week_high_rounded")
+        units    = None
+        sell_gtt = None
+        if pwh_r and pwh_r > 0 and gtt_amt > 0:
+            units = math.ceil(gtt_amt / pwh_r)
+            if units > 0:
+                sell_gtt = math.ceil((gtt_amt / units) * 1.0628)
+        rows.append({
+            "#":                 d.get("number", ""),
+            "Symbol":            d.get("symbol", ""),
+            "Company":           d.get("company_name", ""),
+            "ISIN":              d.get("company_code", ""),
+            "Current Price (₹)": d.get("current_price"),
+            "Face Value (₹)":   d.get("face_value"),
+            "Prev Close (₹)":   d.get("prev_close"),
+            "% Chg":             d.get("pct_change"),
+            "52W Low (₹)":      d.get("week52_low"),
+            "52W Low Date":     d.get("week52_low_date") or "—",
+            "52W High (₹)":     d.get("week52_high"),
+            "52W High Date":    d.get("week52_high_date") or "—",
+            "Zone":              d.get("zone", "—"),
+            "Prev Wk High (₹)": d.get("prev_week_high"),
+            "Prev Wk High Date": d.get("prev_week_high_date") or "—",
+            "Prev Wk High ₹↑":  pwh_r,
+            "GTT Amt (₹)":      round(gtt_amt, 2) if gtt_amt else None,
+            "Units":             units,
+            "Sell GTT (₹)":     sell_gtt,
+            "Error":             d.get("error") or "",
+        })
+
+    df_show = pd.DataFrame(rows)
+
+    def _zone_color(val):
+        if "Green" in str(val):
+            return ("background-color:#166534;color:#bbf7d0;"
+                    if dark else "background-color:#dcfce7;color:#14532d;")
+        if "Red" in str(val):
+            return ("background-color:#7f1d1d;color:#fecaca;"
+                    if dark else "background-color:#fee2e2;color:#991b1b;")
+        return ""
+
+    styled = df_show.style.applymap(_zone_color, subset=["Zone"])
+    st.dataframe(styled, use_container_width=True, hide_index=True)
+
+    if errors:
+        with st.expander(f"⚠️ {len(errors)} symbol(s) with errors"):
+            for e in errors:
+                st.error(f"**{e['symbol']}**: {e.get('error', 'Unknown error')}")
+
+
+def render_general_strategy_screener():
+    st.markdown("## 🧭 General Strategy Screener")
+    tab_darvas, = st.tabs(["📦 Darvas Box"])
+    with tab_darvas:
+        _render_darvas_box()
+
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
