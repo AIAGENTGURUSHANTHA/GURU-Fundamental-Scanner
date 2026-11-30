@@ -1237,6 +1237,16 @@ def _load_darvas_session(s: dict) -> None:
     st.session_state["darvas_active_scan_name"]  = s["scan_name"]
     st.session_state["darvas_last_fetched_at"]   = None
     st.session_state["darvas_last_scan_symbols"] = [r.get("symbol", "") for r in (raw or [])]
+    # Snap the reference date picker to match the actual trading day of the restored data
+    # so the date picker and Trading Day metric are always in sync after a page refresh.
+    _rdates = [r.get("ref_date") for r in (raw or []) if r.get("ref_date") and not r.get("error")]
+    if _rdates:
+        from collections import Counter as _C
+        from datetime import date as _d
+        try:
+            st.session_state["darvas_ref_date"] = _d.fromisoformat(_C(_rdates).most_common(1)[0][0])
+        except Exception:
+            pass
 
 
 def _do_etf_dma_fetch(symbols: list, scan_name: str, ref_date=None,
