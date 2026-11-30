@@ -7137,6 +7137,8 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
                      and (h.get("remaining_qty") or 0) > 0.0001
                      and not h.get("sell_date")]
 
+    _active_syms_op: set = set()   # symbols that still have net qty > 0
+
     if open_buy_rows:
         _op_exp = st.expander("📂 Open Positions", expanded=True)
         _op_exp.__enter__()
@@ -7165,6 +7167,9 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
             _base_inv_sym  = sum(float(h["buy_price"]) * float(h.get("buy_qty") or 0) for h in _all_buys_sym)
             _total_buy_qty = sum(float(h.get("buy_qty") or 0) for h in _all_buys_sym)
             _net_qty_sym   = _total_buy_qty - _all_sell_qty
+            if _net_qty_sym <= 0.0001:
+                continue   # fully sold — hide from Open Positions
+            _active_syms_op.add(_sym)
             _avg_bp        = (_base_inv_sym / _total_buy_qty) if _total_buy_qty > 0 else 0.0
             _rem_cost_sym  = _avg_bp * _net_qty_sym   # cost basis of remaining shares only
             _total_rem     = sum(float(x.get("remaining_qty") or x.get("buy_qty") or 0) for x in _lots_sorted)
@@ -7284,8 +7289,10 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
         st.markdown("---")
 
     # ── After-open-positions injection (optional) ─────────────────────────────
+    # Only pass lots for symbols that still have positive net qty
+    _active_open_rows = [r for r in open_buy_rows if r["symbol"] in _active_syms_op]
     if after_open_positions_fn is not None:
-        after_open_positions_fn(open_buy_rows)
+        after_open_positions_fn(_active_open_rows)
 
     # ── Main table ────────────────────────────────────────────────────────────
     _txn_exp = None
