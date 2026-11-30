@@ -10837,7 +10837,6 @@ def _render_darvas_box() -> None:
                     "#":                    d.get("number", ""),
                     "Symbol":               d.get("symbol", ""),
                     "Company":              d.get("company_name", ""),
-                    "ISIN":                 d.get("company_code", ""),
                     "Current Price (₹)":   d.get("current_price"),
                     "Prev Close (₹)":      d.get("prev_close"),
                     "% Chg":                d.get("pct_change"),
@@ -10853,7 +10852,6 @@ def _render_darvas_box() -> None:
                     "GTT Amt (₹)":         round(gtt_amt, 2) if gtt_amt else None,
                     "Units":                units,
                     "Sell GTT (₹)":        sell_gtt,
-                    "Error":                d.get("error") or "",
                 })
 
             df_show = pd.DataFrame(rows)
@@ -10867,10 +10865,18 @@ def _render_darvas_box() -> None:
                             if dark else "background-color:#fee2e2;color:#991b1b;")
                 return ""
 
+            def _pct52_color(_):
+                return ("background-color:#78350f;color:#fef08a;"
+                        if dark else "background-color:#fef9c3;color:#713f12;")
+
             try:
-                styled = df_show.style.map(_zone_color, subset=["Zone"])
+                styled = (df_show.style
+                          .map(_zone_color, subset=["Zone"])
+                          .map(_pct52_color, subset=["% from 52W Low"]))
             except AttributeError:
-                styled = df_show.style.applymap(_zone_color, subset=["Zone"])
+                styled = (df_show.style
+                          .applymap(_zone_color, subset=["Zone"])
+                          .applymap(_pct52_color, subset=["% from 52W Low"]))
             st.dataframe(styled, use_container_width=True, hide_index=True)
 
             if errors:
