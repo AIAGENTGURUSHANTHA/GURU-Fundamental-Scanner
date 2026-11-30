@@ -10890,98 +10890,135 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
             st.info("No holdings data available.")
             return
 
-        df_hold = pd.DataFrame(_hold_rows)
+        # Render as a custom per-row column layout so each row can have a Sell button
+        # Column definitions: (header label, relative width)
+        _COLS = [
+            ("Symbol",          1.3),
+            ("Company",         3.2),
+            ("Lots",            0.5),
+            ("Net Qty",         1.0),
+            ("Avg Buy (₹)",     1.2),
+            ("Base Inv (₹)",    1.4),
+            ("Curr Price (₹)", 1.3),
+            ("Curr Val (₹)",   1.3),
+            ("P&L (₹)",        1.2),
+            ("P&L (%)",        0.9),
+            ("Sell GTT (₹)",   1.2),
+            ("Alert",          1.1),
+            ("Action",         0.9),
+        ]
+        _ws = [w for _, w in _COLS]
 
-        def _pnl_color(val):
-            if val is None or (isinstance(val, float) and pd.isna(val)):
-                return ""
-            try:
-                v = float(val)
-            except (TypeError, ValueError):
-                return ""
-            if v > 0:
-                return ("background-color:#166534;color:#bbf7d0;" if dark
-                        else "background-color:#dcfce7;color:#14532d;")
-            if v < 0:
-                return ("background-color:#7f1d1d;color:#fecaca;" if dark
-                        else "background-color:#fee2e2;color:#991b1b;")
-            return ""
-
-        def _alert_color(val):
-            if val and "Achieved" in str(val):
-                return "background-color:#ea580c;color:#ffffff;font-weight:700;"
-            return ""
-
-        def _sell_gtt_color(_):
-            return "background-color:#1e40af;color:#ffffff;font-weight:600;"
-
-        try:
-            styled_hold = (df_hold.style
-                           .map(_pnl_color,      subset=["Virtual P&L (₹)", "Virtual P&L (%)"])
-                           .map(_alert_color,    subset=["Alert"])
-                           .map(_sell_gtt_color, subset=["Sell GTT (₹)"]))
-        except AttributeError:
-            styled_hold = (df_hold.style
-                           .applymap(_pnl_color,      subset=["Virtual P&L (₹)", "Virtual P&L (%)"])
-                           .applymap(_alert_color,    subset=["Alert"])
-                           .applymap(_sell_gtt_color, subset=["Sell GTT (₹)"]))
-
-        st.dataframe(
-            styled_hold, use_container_width=True, hide_index=True,
-            column_config={
-                "Avg Buy Price (₹)":   st.column_config.NumberColumn("Avg Buy Price (₹)",   format="₹%.2f"),
-                "Base Investment (₹)": st.column_config.NumberColumn("Base Investment (₹)", format="₹%.2f"),
-                "Current Price (₹)":   st.column_config.NumberColumn("Current Price (₹)",   format="₹%.2f"),
-                "Current Value (₹)":   st.column_config.NumberColumn("Current Value (₹)",   format="₹%.2f"),
-                "Virtual P&L (₹)": st.column_config.NumberColumn(
-                    "Virtual P&L (₹)", format="₹%.2f",
-                    help="Unrealised P&L = (Current Price × Net Qty) − Base Investment",
-                ),
-                "Virtual P&L (%)": st.column_config.NumberColumn(
-                    "Virtual P&L (%)", format="%.2f%%",
-                ),
-                "Sell GTT (₹)": st.column_config.NumberColumn(
-                    "Sell GTT (₹)", format="₹%.2f",
-                    help="Target sell price = Avg Buy Price × 1.0628 (6.28% profit target for GTT order)",
-                ),
-                "Alert": st.column_config.TextColumn(
-                    "Alert",
-                    help="'Achieved' (orange) = Current Price has reached the 6.28% GTT sell target",
-                ),
-            },
+        # ── Header row ────────────────────────────────────────────────────────
+        _hcols = st.columns(_ws)
+        for _ci, (_lbl, _) in enumerate(_COLS):
+            _hcols[_ci].markdown(
+                f"<div style='font-size:0.72rem;font-weight:700;color:#94a3b8;"
+                f"padding-bottom:3px;'>{_lbl}</div>",
+                unsafe_allow_html=True,
+            )
+        st.markdown(
+            "<hr style='margin:2px 0 6px;border:none;border-top:1px solid #e2e8f0;'>",
+            unsafe_allow_html=True,
         )
 
-        # ── Sell buttons — appear only when Virtual P&L% ≥ 6.28% ─────────────
-        _sell_eligible = [
-            r for r in _hold_rows
-            if r.get("Virtual P&L (%)") is not None
-            and float(r["Virtual P&L (%)"]) >= _GTT_PCT * 100
-        ]
-        if _sell_eligible:
-            st.markdown("**Sell actions** — P&L target ≥ 6.28% reached:")
-            _sc = st.columns(min(len(_sell_eligible), 4))
-            for _i, _sr in enumerate(_sell_eligible):
-                _ssym   = _sr["Symbol"]
-                _lots_s = sorted(
+        # ── Data rows ─────────────────────────────────────────────────────────
+        _cell = "font-size:0.83rem;"
+        for _idx, _hr in enumerate(_hold_rows):
+            _rc       = st.columns(_ws)
+            _achieved = "Achieved" in str(_hr.get("Alert", ""))
+            _live_s   = _live_prices.get(_hr["Symbol"])
+            _pv       = _hr.get("Virtual P&L (₹)")
+            _pv_pct   = _hr.get("Virtual P&L (%)")
+            _cp       = _hr.get("Current Price (₹)")
+            _cv       = _hr.get("Current Value (₹)")
+
+            # P&L colour tokens
+            if _pv is not None and _pv > 0:
+                _p_bg = "#dcfce7" if not dark else "rgba(20,83,45,0.4)"
+                _p_fg = "#15803d" if not dark else "#4ade80"
+            elif _pv is not None and _pv < 0:
+                _p_bg = "#fee2e2" if not dark else "rgba(69,10,10,0.4)"
+                _p_fg = "#b91c1c" if not dark else "#f87171"
+            else:
+                _p_bg = "transparent"
+                _p_fg = "#64748b"
+
+            _rc[0].markdown(
+                f"<div style='{_cell}font-weight:700;'>{_hr['Symbol']}</div>",
+                unsafe_allow_html=True)
+            _rc[1].markdown(
+                f"<div style='{_cell}color:#64748b;'>{_hr['Company']}</div>",
+                unsafe_allow_html=True)
+            _rc[2].markdown(f"<div style='{_cell}'>{_hr['Lots']}</div>", unsafe_allow_html=True)
+            _rc[3].markdown(f"<div style='{_cell}'>{_hr['Net Qty']:g}</div>", unsafe_allow_html=True)
+            _rc[4].markdown(f"<div style='{_cell}'>₹{_hr['Avg Buy Price (₹)']:,.2f}</div>", unsafe_allow_html=True)
+            _rc[5].markdown(f"<div style='{_cell}'>₹{_hr['Base Investment (₹)']:,.2f}</div>", unsafe_allow_html=True)
+            _rc[6].markdown(
+                f"<div style='{_cell}'>{'₹{:,.2f}'.format(_cp) if _cp else '—'}</div>",
+                unsafe_allow_html=True)
+            _rc[7].markdown(
+                f"<div style='{_cell}'>{'₹{:,.2f}'.format(_cv) if _cv else '—'}</div>",
+                unsafe_allow_html=True)
+
+            # P&L cells with coloured badge
+            _pnl_html = (
+                f"<span style='background:{_p_bg};color:{_p_fg};padding:1px 5px;"
+                f"border-radius:3px;font-weight:600;font-size:0.82rem;'>₹{_pv:+,.2f}</span>"
+                if _pv is not None else "<span style='color:#94a3b8;'>—</span>"
+            )
+            _pct_html = (
+                f"<span style='background:{_p_bg};color:{_p_fg};padding:1px 5px;"
+                f"border-radius:3px;font-weight:600;font-size:0.82rem;'>{_pv_pct:+.2f}%</span>"
+                if _pv_pct is not None else "<span style='color:#94a3b8;'>—</span>"
+            )
+            _rc[8].markdown(_pnl_html, unsafe_allow_html=True)
+            _rc[9].markdown(_pct_html, unsafe_allow_html=True)
+
+            # Sell GTT badge (blue)
+            _rc[10].markdown(
+                f"<span style='background:#1e40af;color:#fff;padding:1px 5px;"
+                f"border-radius:3px;font-weight:600;font-size:0.82rem;'>"
+                f"₹{_hr['Sell GTT (₹)']:,.2f}</span>",
+                unsafe_allow_html=True,
+            )
+
+            # Alert badge
+            if _achieved:
+                _rc[11].markdown(
+                    "<span style='background:#ea580c;color:#fff;padding:1px 5px;"
+                    "border-radius:3px;font-weight:700;font-size:0.82rem;'>✅ Achieved</span>",
+                    unsafe_allow_html=True,
+                )
+            else:
+                _rc[11].markdown(f"<div style='{_cell}color:#94a3b8;'>—</div>", unsafe_allow_html=True)
+
+            # Sell button — inline, only when Achieved
+            if _achieved:
+                _ssym    = _hr["Symbol"]
+                _lots_s  = sorted(
                     [x for x in open_buy_rows if x["symbol"] == _ssym],
                     key=lambda x: x.get("buy_date", ""),
                 )
-                _fifo_id_s = _lots_s[0]["id"] if _lots_s else None
-                _live_s    = _live_prices.get(_ssym)
-                with _sc[_i % 4]:
-                    if _fifo_id_s and st.button(
-                        f"📤 Sell {_ssym}",
-                        key=f"dh_sell_{_ssym}",
-                        type="primary",
-                    ):
-                        st.session_state["holdings_sell_buy_id"] = _fifo_id_s
-                        st.session_state["holdings_edit_id"]     = None
-                        _sk = "hfs_darvas_equity_"
-                        if _sr.get("Qty to Sell") and int(_sr["Qty to Sell"]) > 0:
-                            st.session_state[f"{_sk}sell_qty"]   = float(_sr["Qty to Sell"])
-                        if _live_s and _live_s > 0:
-                            st.session_state[f"{_sk}sell_price"] = float(_live_s)
-                        st.rerun()
+                _fifo_dh = _lots_s[0]["id"] if _lots_s else None
+                _qty_s   = max(0, int(_pv / _live_s)) if (_pv and _live_s and _live_s > 0 and _pv > 0) else 0
+                if _fifo_dh and _rc[12].button("📤 Sell", key=f"dh_sell_{_ssym}", type="primary"):
+                    st.session_state["holdings_sell_buy_id"] = _fifo_dh
+                    st.session_state["holdings_edit_id"]     = None
+                    _sk = "hfs_darvas_equity_"
+                    if _qty_s > 0:
+                        st.session_state[f"{_sk}sell_qty"]   = float(_qty_s)
+                    if _live_s and _live_s > 0:
+                        st.session_state[f"{_sk}sell_price"] = float(_live_s)
+                    st.rerun()
+            else:
+                _rc[12].markdown(f"<div style='{_cell}color:#94a3b8;'>—</div>", unsafe_allow_html=True)
+
+            if _idx < len(_hold_rows) - 1:
+                st.markdown(
+                    "<hr style='margin:3px 0;border:none;border-top:1px solid #f1f5f9;'>",
+                    unsafe_allow_html=True,
+                )
 
 
 def _render_darvas_box() -> None:
