@@ -10799,65 +10799,65 @@ def _render_darvas_box() -> None:
             )
         st.markdown("<br>", unsafe_allow_html=True)
 
-        # Results table
-        st.markdown("### 📊 Darvas Box Screener Results")
-        rows = []
-        for d in data:
-            pwh_r    = d.get("prev_week_high_rounded")
-            units    = None
-            sell_gtt = None
-            if pwh_r and pwh_r > 0 and gtt_amt > 0:
-                units = math.ceil(gtt_amt / pwh_r)
-                if units > 0:
-                    sell_gtt = math.ceil((gtt_amt / units) * 1.0628)
-            _cp52  = d.get("current_price")
-            _lw52  = d.get("week52_low")
-            _pct52 = (round((_cp52 - _lw52) / _lw52 * 100, 2)
-                      if _cp52 and _lw52 and _lw52 > 0 else None)
-            rows.append({
-                "#":                    d.get("number", ""),
-                "Symbol":               d.get("symbol", ""),
-                "Company":              d.get("company_name", ""),
-                "ISIN":                 d.get("company_code", ""),
-                "Current Price (₹)":   d.get("current_price"),
-                "Prev Close (₹)":      d.get("prev_close"),
-                "% Chg":                d.get("pct_change"),
-                "52W Low (₹)":         d.get("week52_low"),
-                "52W Low Date":        d.get("week52_low_date") or "—",
-                "% from 52W Low":      _pct52,
-                "52W High (₹)":        d.get("week52_high"),
-                "52W High Date":       d.get("week52_high_date") or "—",
-                "Zone":                 d.get("zone", "—"),
-                "Prev Wk High (₹)":    d.get("prev_week_high"),
-                "Prev Wk High Date":   d.get("prev_week_high_date") or "—",
-                "Prev Wk High ₹↑":    pwh_r,
-                "GTT Amt (₹)":         round(gtt_amt, 2) if gtt_amt else None,
-                "Units":                units,
-                "Sell GTT (₹)":        sell_gtt,
-                "Error":                d.get("error") or "",
-            })
+        # Results table (collapsible)
+        with st.expander(f"📊 Darvas Box Screener Results ({len(data)} stocks)", expanded=True):
+            rows = []
+            for d in data:
+                pwh_r    = d.get("prev_week_high_rounded")
+                units    = None
+                sell_gtt = None
+                if pwh_r and pwh_r > 0 and gtt_amt > 0:
+                    units = math.ceil(gtt_amt / pwh_r)
+                    if units > 0:
+                        sell_gtt = math.ceil((gtt_amt / units) * 1.0628)
+                _cp52  = d.get("current_price")
+                _lw52  = d.get("week52_low")
+                _pct52 = (round((_cp52 - _lw52) / _lw52 * 100, 2)
+                          if _cp52 and _lw52 and _lw52 > 0 else None)
+                rows.append({
+                    "#":                    d.get("number", ""),
+                    "Symbol":               d.get("symbol", ""),
+                    "Company":              d.get("company_name", ""),
+                    "ISIN":                 d.get("company_code", ""),
+                    "Current Price (₹)":   d.get("current_price"),
+                    "Prev Close (₹)":      d.get("prev_close"),
+                    "% Chg":                d.get("pct_change"),
+                    "52W Low (₹)":         d.get("week52_low"),
+                    "52W Low Date":        d.get("week52_low_date") or "—",
+                    "% from 52W Low":      _pct52,
+                    "52W High (₹)":        d.get("week52_high"),
+                    "52W High Date":       d.get("week52_high_date") or "—",
+                    "Zone":                 d.get("zone", "—"),
+                    "Prev Wk High (₹)":    d.get("prev_week_high"),
+                    "Prev Wk High Date":   d.get("prev_week_high_date") or "—",
+                    "Prev Wk High ₹↑":    pwh_r,
+                    "GTT Amt (₹)":         round(gtt_amt, 2) if gtt_amt else None,
+                    "Units":                units,
+                    "Sell GTT (₹)":        sell_gtt,
+                    "Error":                d.get("error") or "",
+                })
 
-        df_show = pd.DataFrame(rows)
+            df_show = pd.DataFrame(rows)
 
-        def _zone_color(val):
-            if "Green" in str(val):
-                return ("background-color:#166534;color:#bbf7d0;"
-                        if dark else "background-color:#dcfce7;color:#14532d;")
-            if "Red" in str(val):
-                return ("background-color:#7f1d1d;color:#fecaca;"
-                        if dark else "background-color:#fee2e2;color:#991b1b;")
-            return ""
+            def _zone_color(val):
+                if "Green" in str(val):
+                    return ("background-color:#166534;color:#bbf7d0;"
+                            if dark else "background-color:#dcfce7;color:#14532d;")
+                if "Red" in str(val):
+                    return ("background-color:#7f1d1d;color:#fecaca;"
+                            if dark else "background-color:#fee2e2;color:#991b1b;")
+                return ""
 
-        try:
-            styled = df_show.style.map(_zone_color, subset=["Zone"])
-        except AttributeError:
-            styled = df_show.style.applymap(_zone_color, subset=["Zone"])
-        st.dataframe(styled, use_container_width=True, hide_index=True)
+            try:
+                styled = df_show.style.map(_zone_color, subset=["Zone"])
+            except AttributeError:
+                styled = df_show.style.applymap(_zone_color, subset=["Zone"])
+            st.dataframe(styled, use_container_width=True, hide_index=True)
 
-        if errors:
-            with st.expander(f"⚠️ {len(errors)} symbol(s) with errors"):
-                for e in errors:
-                    st.error(f"**{e['symbol']}**: {e.get('error', 'Unknown error')}")
+            if errors:
+                with st.expander(f"⚠️ {len(errors)} symbol(s) with errors"):
+                    for e in errors:
+                        st.error(f"**{e['symbol']}**: {e.get('error', 'Unknown error')}")
 
     # ── Darvas Box Holdings ───────────────────────────────────────────────────
     st.markdown("---")
