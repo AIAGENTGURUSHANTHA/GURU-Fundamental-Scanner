@@ -10735,28 +10735,47 @@ def _render_darvas_box() -> None:
     # ── Collapsible "Darvas Box Strategy" section ─────────────────────────────
     with st.expander("📦 Darvas Box Strategy", expanded=True):
 
-        if _dsn:
-            st.caption(f"📁 {_dsn}")
+        _dsn_display = _dsn.rsplit(".", 1)[0] if _dsn and "." in _dsn else _dsn
+        if _dsn_display:
+            _dsc1, _ = st.columns([1, 2])
+            _dsc1.metric("📁 Data Source", _dsn_display)
+
+        _trading_day = (
+            fetched_at.strftime("%Y-%m-%d") if fetched_at and hasattr(fetched_at, "strftime")
+            else datetime.now(IST).strftime("%Y-%m-%d")
+        )
 
         mc1, mc2, mc3, mc4 = st.columns(4)
         mc1.metric("Symbols Scanned", len(data))
-        mc2.metric("Loaded OK",       len(valid))
-        mc3.metric("Errors",          len(errors))
+        mc2.metric("Trading Day",     _trading_day, help=f"Date when data was fetched: {_trading_day}")
+        mc3.metric("Loaded OK",       len(valid))
         if fetched_at:
-            mc4.metric("Fetched At", _fmt_ts(fetched_at))
+            mc4.metric("Last Fetched", _fmt_ts(fetched_at))
 
-        rb1, rb2, rb3 = st.columns([1, 1, 4])
+        rb1, rb2, rb3, rb4 = st.columns([1, 1, 1, 3])
         with rb1:
-            if st.button("🔄 Refresh", use_container_width=True, key="darvas_refresh_btn"):
-                st.session_state.darvas_do_refresh = True
-                st.rerun()
-        with rb2:
-            if st.button("💾 Save", use_container_width=True, key="darvas_save_btn"):
+            if st.button("💾 Save", use_container_width=True, key="darvas_save_btn",
+                         help="Save current results to your account"):
                 if data and st.session_state.get("user"):
                     _u = st.session_state.user["phone_number"]
                     _n = _dsn or "Darvas Box"
                     _save_scan(_u, _n, data, scan_type="darvas")
                     st.toast("✅ Saved! Data will auto-load on your next login.", icon="💾")
+        with rb2:
+            if st.button("🔄 Refresh", use_container_width=True, key="darvas_refresh_btn"):
+                st.session_state.darvas_do_refresh = True
+                st.rerun()
+        with rb3:
+            _live_btn("darvas", "darvas_do_refresh", "darvas_live_btn")
+        with rb4:
+            if _is_market_open():
+                st.success("🟢 **MARKET OPEN** — Live fetches real-time NSE prices.")
+            else:
+                ist_now = datetime.now(IST).strftime("%d %b %Y, %I:%M %p IST")
+                st.info(
+                    f"⏸ Market closed ({ist_now}). "
+                    "Live / Refresh fetches the latest official NSE close price."
+                )
 
         st.markdown("---")
 
