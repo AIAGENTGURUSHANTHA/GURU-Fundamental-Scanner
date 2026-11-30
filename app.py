@@ -6579,7 +6579,7 @@ def render_paiso_ka_jungle():
             _render_holdings_tab(slug)
 
 
-def _render_holdings_tab(asset_type: str) -> None:
+def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_transactions=False) -> None:
     dark        = st.session_state.get("dark_mode", False)
     user_phone  = st.session_state.user["phone_number"]
     live_prices = st.session_state.get("holdings_live_prices", {})
@@ -7268,8 +7268,17 @@ def _render_holdings_tab(asset_type: str) -> None:
 
         st.markdown("---")
 
+    # ── After-open-positions injection (optional) ─────────────────────────────
+    if after_open_positions_fn is not None:
+        after_open_positions_fn(open_buy_rows)
+
     # ── Main table ────────────────────────────────────────────────────────────
-    st.markdown("### 📋 All Transactions")
+    _txn_exp = None
+    if wrap_transactions:
+        _txn_exp = st.expander("📋 All Transactions", expanded=False)
+        _txn_exp.__enter__()
+    else:
+        st.markdown("### 📋 All Transactions")
 
     # Per-symbol aggregations for Base Investment, Avg Price, Net Qty, Booked Profit
     from collections import defaultdict as _dd
@@ -7473,6 +7482,9 @@ def _render_holdings_tab(asset_type: str) -> None:
             pass
 
     st.markdown("---")
+
+    if _txn_exp is not None:
+        _txn_exp.__exit__(None, None, None)
 
     # ── Signal Sections ───────────────────────────────────────────────────────
     computed = []
@@ -10677,6 +10689,87 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
     st.session_state["darvas_active_scan_name"]  = scan_name
 
 
+def _render_advanced_darvas_range(open_buy_rows: list) -> None:
+    """
+    'Advanced Darvas Box Range' section — shown between Open Positions and
+    All Transactions in the Darvas Box holdings tab.
+
+    For each symbol with an open BUY position, finds the most-recent BUY price,
+    computes a ±2.75% range (the Darvas Box), and cross-checks the Prev Wk High
+    from the screener results to determine whether to Accumulate.
+    """
+    dark = st.session_state.get("dark_mode", False)
+
+    # Build prev_week_high lookup from screener session state
+    _screener = st.session_state.get("darvas_data", [])
+    _pwh_map  = {d.get("symbol", ""): d.get("prev_week_high") for d in _screener if d.get("symbol")}
+
+    with st.expander("📊 Advanced Darvas Box Range", expanded=True):
+        if not open_buy_rows:
+            st.info("No open positions found. Add a BUY transaction above to see the Darvas range analysis.")
+            return
+
+        # Find most recent BUY date per symbol
+        _latest: dict = {}
+        for row in open_buy_rows:
+            sym  = row["symbol"]
+            bdate = row.get("buy_date", "")
+            if sym not in _latest or bdate > _latest[sym].get("buy_date", ""):
+                _latest[sym] = row
+
+        symbols = list(_latest.keys())
+        # Show up to 4 boxes per row
+        for chunk_start in range(0, len(symbols), 4):
+            chunk = symbols[chunk_start: chunk_start + 4]
+            cols  = st.columns(len(chunk))
+            for col, sym in zip(cols, chunk):
+                row       = _latest[sym]
+                buy_price = float(row.get("buy_price") or 0)
+                company   = row.get("company_name") or sym
+
+                if not buy_price:
+                    continue
+
+                rng_low  = round(buy_price * (1 - 0.0275), 2)
+                rng_high = round(buy_price * (1 + 0.0275), 2)
+                pwh      = _pwh_map.get(sym)
+
+                if pwh is not None:
+                    in_range   = rng_low <= pwh <= rng_high
+                    accumulate = "Not Buy" if in_range else "Buy"
+                    acc_badge  = (
+                        "<span style='color:#4ade80;font-weight:800;font-size:0.95rem;'>🟢 Buy</span>"
+                        "<br><span style='color:#bfdbfe;font-size:0.7rem;'>→ Create GTT order for Buy</span>"
+                        if not in_range else
+                        "<span style='color:#fbbf24;font-weight:800;font-size:0.95rem;'>⛔ Not Buy</span>"
+                        "<br><span style='color:#bfdbfe;font-size:0.7rem;'>→ No action needed</span>"
+                    )
+                    pwh_line = f"<div style='font-size:0.72rem;color:#bfdbfe;margin-top:0.25rem;'>Prev Wk High: ₹{pwh:,.2f}</div>"
+                else:
+                    acc_badge = "<span style='color:#94a3b8;font-size:0.85rem;'>— (run screener)</span>"
+                    pwh_line  = ""
+
+                col.markdown(
+                    f"""<div style="background:#1d4ed8;border:2px solid #3b82f6;border-radius:12px;
+                        padding:0.9rem 1rem 0.75rem;text-align:center;margin-bottom:0.5rem;">
+                      <div style="font-size:1.05rem;font-weight:800;color:#fff;letter-spacing:0.03em;">{sym}</div>
+                      <div style="font-size:0.7rem;color:#bfdbfe;margin-bottom:0.3rem;white-space:nowrap;
+                           overflow:hidden;text-overflow:ellipsis;" title="{company}">{company}</div>
+                      <div style="font-size:0.75rem;color:#bfdbfe;">Buy: ₹{buy_price:,.2f}</div>
+                      <div style="background:rgba(255,255,255,0.12);border-radius:6px;
+                           padding:0.3rem 0.5rem;margin:0.4rem 0;font-size:0.85rem;
+                           font-weight:700;color:#fff;">
+                        ₹{rng_low:,.2f} &nbsp;—&nbsp; ₹{rng_high:,.2f}
+                      </div>
+                      <div style="font-size:0.68rem;color:#93c5fd;margin-bottom:0.35rem;">±2.75% Darvas Range</div>
+                      {pwh_line}
+                      <hr style="border:none;border-top:1px solid rgba(147,197,253,0.3);margin:0.45rem 0;">
+                      {acc_badge}
+                    </div>""",
+                    unsafe_allow_html=True,
+                )
+
+
 def _render_darvas_box() -> None:
     """Darvas Box methodology screener tab."""
     import math
@@ -10890,6 +10983,17 @@ def _render_darvas_box() -> None:
 
         # Results table (collapsible)
         with st.expander(f"📊 Darvas Box Screener Results ({len(data)} stocks)", expanded=True):
+            # Build Accumulate lookup from darvas_equity holdings (open positions)
+            _acc_buy_price: dict = {}
+            if st.session_state.get("user"):
+                _acc_phone = st.session_state.user["phone_number"]
+                _acc_hlds  = db.get_holdings(_acc_phone, "darvas_equity")
+                _acc_open  = [h for h in _acc_hlds
+                              if h.get("transaction_type", "BUY") == "BUY"
+                              and (h.get("remaining_qty") or 0) > 0.0001]
+                for _ah in sorted(_acc_open, key=lambda x: x.get("buy_date", "")):
+                    _acc_buy_price[_ah["symbol"]] = float(_ah.get("buy_price") or 0)
+
             rows = []
             for d in data:
                 pwh_r    = d.get("prev_week_high_rounded")
@@ -10903,6 +11007,20 @@ def _render_darvas_box() -> None:
                 _lw52  = d.get("week52_low")
                 _pct52 = (round((_cp52 - _lw52) / _lw52 * 100, 2)
                           if _cp52 and _lw52 and _lw52 > 0 else None)
+
+                # Accumulate: check if Prev Wk High is within ±2.75% of latest buy price
+                _sym_acc = d.get("symbol", "")
+                _pwh_acc = d.get("prev_week_high")
+                _bp_acc  = _acc_buy_price.get(_sym_acc)
+                if _bp_acc and _pwh_acc:
+                    _rl = _bp_acc * (1 - 0.0275)
+                    _rh = _bp_acc * (1 + 0.0275)
+                    _accumulate = "Not Buy" if _rl <= _pwh_acc <= _rh else "Buy"
+                elif _pwh_acc:
+                    _accumulate = "Buy"   # no existing position → candidate
+                else:
+                    _accumulate = "—"
+
                 rows.append({
                     "#":                    d.get("number", ""),
                     "Symbol":               d.get("symbol", ""),
@@ -10919,6 +11037,7 @@ def _render_darvas_box() -> None:
                     "Prev Wk High (₹)":    d.get("prev_week_high"),
                     "Prev Wk High Date":   d.get("prev_week_high_date") or "—",
                     "Prev Wk High ₹↑":    pwh_r,
+                    "Accumulate":          _accumulate,
                     "GTT Amt (₹)":         round(gtt_amt, 2) if gtt_amt else None,
                     "Units":                units,
                     "Sell GTT (₹)":        sell_gtt,
@@ -10941,15 +11060,34 @@ def _render_darvas_box() -> None:
                 return ("background-color:#78350f;color:#fef08a;"
                         if dark else "background-color:#fef9c3;color:#713f12;")
 
+            def _accumulate_color(val):
+                if val == "Buy":
+                    return ("background-color:#166534;color:#bbf7d0;"
+                            if dark else "background-color:#dcfce7;color:#14532d;")
+                if val == "Not Buy":
+                    return ("background-color:#374151;color:#9ca3af;"
+                            if dark else "background-color:#f3f4f6;color:#6b7280;")
+                return ""
+
             try:
                 styled = (df_show.style
-                          .map(_zone_color, subset=["Zone"])
-                          .map(_pct52_color, subset=["% from 52W Low"]))
+                          .map(_zone_color,       subset=["Zone"])
+                          .map(_pct52_color,      subset=["% from 52W Low"])
+                          .map(_accumulate_color, subset=["Accumulate"]))
             except AttributeError:
                 styled = (df_show.style
-                          .applymap(_zone_color, subset=["Zone"])
-                          .applymap(_pct52_color, subset=["% from 52W Low"]))
-            st.dataframe(styled, use_container_width=True, hide_index=True)
+                          .applymap(_zone_color,       subset=["Zone"])
+                          .applymap(_pct52_color,      subset=["% from 52W Low"])
+                          .applymap(_accumulate_color, subset=["Accumulate"]))
+            st.dataframe(
+                styled, use_container_width=True, hide_index=True,
+                column_config={
+                    "Accumulate": st.column_config.TextColumn(
+                        "Accumulate",
+                        help="Buy = Prev Wk High outside ±2.75% range → Create GTT order | Not Buy = within range → no action",
+                    )
+                },
+            )
 
             if errors:
                 with st.expander(f"⚠️ {len(errors)} symbol(s) with errors"):
@@ -10965,7 +11103,11 @@ def _render_darvas_box() -> None:
             "transactions based on the screener recommendations above.</p>",
             unsafe_allow_html=True,
         )
-        _render_holdings_tab("darvas_equity")
+        _render_holdings_tab(
+            "darvas_equity",
+            after_open_positions_fn=_render_advanced_darvas_range,
+            wrap_transactions=True,
+        )
 
 
 def render_general_strategy_screener():
