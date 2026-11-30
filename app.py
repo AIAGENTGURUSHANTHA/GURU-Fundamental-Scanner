@@ -10507,8 +10507,7 @@ def _render_etf_dma_table(data: list) -> None:
 
 def _do_darvas_fetch(symbols: list, scan_name: str) -> None:
     """Fetch Darvas Box data for a list of NSE symbols in parallel."""
-    import threading
-    import math
+    import threading, math
 
     slot = st.empty()
     slot.markdown(
@@ -10520,12 +10519,29 @@ def _do_darvas_fetch(symbols: list, scan_name: str) -> None:
     done    = [0]
     lock    = threading.Lock()
 
+    # ── Create ONE shared NSE session in the main thread ─────────────────────
+    # Creating a session per worker floods NSE with homepage requests → rate-limit.
+    _shared_sess = None
+    _nse_hdr     = {}
+    try:
+        from nsepython.rahu import _get_nse_session, headers as _nse_headers
+        _shared_sess = _get_nse_session()
+        _nse_hdr     = _nse_headers
+    except Exception:
+        pass
+
     def _fmt_nse_dt_darvas(d):
         try:
             from datetime import datetime as _dt2
             return _dt2.strptime(str(d), "%d-%b-%Y").strftime("%Y-%m-%d")
         except Exception:
             return str(d) if d else None
+
+    def _f(v):
+        try:
+            return round(float(str(v).replace(",", "")), 2)
+        except Exception:
+            return None
 
     def _fetch_one(args):
         idx, sym = args
@@ -10540,64 +10556,94 @@ def _do_darvas_fetch(symbols: list, scan_name: str) -> None:
             "prev_week_high_rounded": None, "error": None,
         }
         try:
-            # Step 1: NSE quote-equity API
-            from nsepython.rahu import _get_nse_session, headers as _nse_hdr
-            _sess = _get_nse_session()
-            for _url in (
-                f"https://www.nseindia.com/api/quote-equity?symbol={sym}&series=EQ",
-                f"https://www.nseindia.com/api/quote-equity?symbol={sym}",
-            ):
-                try:
-                    _r = _sess.get(_url, headers=_nse_hdr, timeout=10)
-                    if _r.status_code != 200:
+            # Step 1: NSE quote-equity — use shared session (created in main thread)
+            _got_data = False
+            if _shared_sess is not None:
+                for _url in (
+                    f"https://www.nseindia.com/api/quote-equity?symbol={sym}&series=EQ",
+                    f"https://www.nseindia.com/api/quote-equity?symbol={sym}",
+                ):
+                    try:
+                        _r = _shared_sess.get(_url, headers=_nse_hdr, timeout=12)
+                        if _r.status_code != 200:
+                            continue
+                        _j    = _r.json()
+                        _info = _j.get("info", {})
+                        _pi   = _j.get("priceInfo", {})
+                        _whl  = _pi.get("weekHighLow", {})
+                        _meta = _j.get("metadata", {})
+
+                        rec["company_name"]     = (_info.get("companyName") or
+                                                   _meta.get("companyName") or sym)
+                        rec["company_code"]     = _info.get("isin", "")
+                        rec["current_price"]    = _f(_pi.get("lastPrice") or
+                                                     _meta.get("lastPrice"))
+                        rec["face_value"]       = _f(_info.get("faceVal"))
+                        rec["prev_close"]       = _f(_pi.get("previousClose"))
+                        rec["pct_change"]       = _f(_pi.get("pChange") or
+                                                     _meta.get("pChange"))
+                        rec["week52_high"]      = _f(_whl.get("max"))
+                        rec["week52_low"]       = _f(_whl.get("min"))
+                        rec["week52_high_date"] = _fmt_nse_dt_darvas(_whl.get("maxDate"))
+                        rec["week52_low_date"]  = _fmt_nse_dt_darvas(_whl.get("minDate"))
+
+                        _hd = rec["week52_high_date"] or ""
+                        _ld = rec["week52_low_date"]  or ""
+                        if _hd and _ld:
+                            rec["zone"] = "🟢 Green" if _ld > _hd else "🔴 Red"
+                        if rec["current_price"]:
+                            _got_data = True
+                        break
+                    except Exception:
                         continue
-                    _j    = _r.json()
-                    _info = _j.get("info", {})
-                    _pi   = _j.get("priceInfo", {})
+
+            # Fallback: nsepython nse_eq() if shared session failed
+            if not _got_data:
+                try:
+                    from nsepython import nse_eq as _nse_eq
+                    _d    = _nse_eq(sym)
+                    _info = _d.get("info", {})
+                    _pi   = _d.get("priceInfo", {})
                     _whl  = _pi.get("weekHighLow", {})
-                    _meta = _j.get("metadata", {})
-
-                    def _f(v):
-                        try:
-                            return round(float(str(v).replace(",", "")), 2)
-                        except Exception:
-                            return None
-
-                    rec["company_name"]     = _info.get("companyName") or _meta.get("companyName") or sym
+                    _meta = _d.get("metadata", {})
+                    rec["company_name"]     = (_info.get("companyName") or
+                                               _meta.get("companyName") or sym)
                     rec["company_code"]     = _info.get("isin", "")
-                    rec["current_price"]    = _f(_pi.get("lastPrice") or _meta.get("lastPrice"))
+                    rec["current_price"]    = _f(_pi.get("lastPrice") or
+                                                 _meta.get("lastPrice"))
                     rec["face_value"]       = _f(_info.get("faceVal"))
                     rec["prev_close"]       = _f(_pi.get("previousClose"))
-                    rec["pct_change"]       = _f(_pi.get("pChange") or _meta.get("pChange"))
+                    rec["pct_change"]       = _f(_pi.get("pChange") or
+                                                 _meta.get("pChange"))
                     rec["week52_high"]      = _f(_whl.get("max"))
                     rec["week52_low"]       = _f(_whl.get("min"))
                     rec["week52_high_date"] = _fmt_nse_dt_darvas(_whl.get("maxDate"))
                     rec["week52_low_date"]  = _fmt_nse_dt_darvas(_whl.get("minDate"))
-
                     _hd = rec["week52_high_date"] or ""
                     _ld = rec["week52_low_date"]  or ""
                     if _hd and _ld:
                         rec["zone"] = "🟢 Green" if _ld > _hd else "🔴 Red"
-                    break
                 except Exception:
-                    continue
+                    pass
 
             # Step 2: Previous week high via equity_history
             try:
                 from nsepython import equity_history as _eq_hist
                 from datetime import date as _ddate, timedelta as _tdelta
-                _today     = _ddate.today()
-                _this_mon  = _today - _tdelta(days=_today.weekday())
-                _prev_mon  = _this_mon - _tdelta(weeks=1)
-                _prev_sun  = _this_mon - _tdelta(days=1)
-                _start_s   = (_today - _tdelta(days=14)).strftime("%d-%m-%Y")
-                _end_s     = _today.strftime("%d-%m-%Y")
+                _today    = _ddate.today()
+                _this_mon = _today - _tdelta(days=_today.weekday())
+                _prev_mon = _this_mon - _tdelta(weeks=1)
+                _prev_sun = _this_mon - _tdelta(days=1)
+                _start_s  = (_today - _tdelta(days=14)).strftime("%d-%m-%Y")
+                _end_s    = _today.strftime("%d-%m-%Y")
                 _df = _eq_hist(sym, "EQ", _start_s, _end_s)
                 if _df is not None and not _df.empty:
                     _df = _df.copy()
                     _df["_dt"]   = pd.to_datetime(_df["CH_TIMESTAMP"]).dt.date
                     _df["_high"] = pd.to_numeric(_df["CH_TRADE_HIGH_PRICE"], errors="coerce")
-                    _pw = _df[(_df["_dt"] >= _prev_mon) & (_df["_dt"] <= _prev_sun)].dropna(subset=["_high"])
+                    _pw = _df[
+                        (_df["_dt"] >= _prev_mon) & (_df["_dt"] <= _prev_sun)
+                    ].dropna(subset=["_high"])
                     if not _pw.empty:
                         _imax = _pw["_high"].idxmax()
                         rec["prev_week_high"]         = round(float(_pw.loc[_imax, "_high"]), 2)
@@ -10612,9 +10658,9 @@ def _do_darvas_fetch(symbols: list, scan_name: str) -> None:
         with lock:
             results[idx] = rec
             done[0] += 1
-        # NOTE: no st calls here — background threads have no session context
+        # NOTE: no st.* calls here — background threads have no Streamlit session context
 
-    with ThreadPoolExecutor(max_workers=15) as _ex:
+    with ThreadPoolExecutor(max_workers=10) as _ex:
         futures = {_ex.submit(_fetch_one, (i, sym)): sym for i, sym in enumerate(symbols)}
         for future in as_completed(futures):
             try:
@@ -10834,6 +10880,17 @@ def _render_darvas_box() -> None:
         with st.expander(f"⚠️ {len(errors)} symbol(s) with errors"):
             for e in errors:
                 st.error(f"**{e['symbol']}**: {e.get('error', 'Unknown error')}")
+
+    # ── Darvas Box Holdings ───────────────────────────────────────────────────
+    st.markdown("---")
+    with st.expander("📂 My Darvas Box Holdings", expanded=False):
+        st.markdown(
+            "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
+            "Track your Darvas Box positions — add BUY entries and record SELL "
+            "transactions based on the screener recommendations above.</p>",
+            unsafe_allow_html=True,
+        )
+        _render_holdings_tab("darvas_equity")
 
 
 def render_general_strategy_screener():
