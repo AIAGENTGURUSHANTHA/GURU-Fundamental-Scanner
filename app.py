@@ -10855,6 +10855,8 @@ def _render_darvas_box() -> None:
                 })
 
             df_show = pd.DataFrame(rows)
+            df_show = df_show.sort_values("% from 52W Low", ascending=True, na_position="last").reset_index(drop=True)
+            df_show["#"] = range(1, len(df_show) + 1)
 
             def _zone_color(val):
                 if "Green" in str(val):
