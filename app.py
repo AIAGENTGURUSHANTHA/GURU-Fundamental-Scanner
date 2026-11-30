@@ -10976,8 +10976,7 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
                                   key=lambda x: x.get("buy_date", ""))
                 _fifo_s = _lots_s[0]["id"] if _lots_s else None
                 _live_s = _live_prices.get(_ssym)
-                _pv_s   = _sr.get("Virtual P&L (₹)")
-                _qty_s  = max(0, int(_pv_s / _live_s)) if (_pv_s and _live_s and _live_s > 0 and _pv_s > 0) else 0
+                _qty_s  = float(_sr.get("Net Qty") or 0)   # pre-fill with full net qty
                 with _sell_cols[_i]:
                     _mid = f"dh-rbs-{_ssym.replace('.', '-').replace('&', '')}"
                     st.markdown(
