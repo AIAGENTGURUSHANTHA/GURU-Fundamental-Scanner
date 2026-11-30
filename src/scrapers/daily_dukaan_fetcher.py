@@ -87,7 +87,7 @@ class DailyDukaanFetcher:
             if hist is None or hist.empty:
                 return None
             if hist.index.tz is not None:
-                hist.index = hist.index.tz_convert(None)
+                hist.index = hist.index.tz_localize(None)
             company_name = self._get_company_name(sym, ticker=t)
             return self._calc(sym, company_name, hist, ref_date, source="NSE India")
         except Exception:
@@ -129,7 +129,7 @@ class DailyDukaanFetcher:
               ref_date: date, source: str = "NSE India") -> DailyDukaanData:
         hist.index = pd.to_datetime(hist.index)
         if hist.index.tz is not None:
-            hist.index = hist.index.tz_convert(None)
+            hist.index = hist.index.tz_localize(None)
 
         hist = hist[hist.index.date <= ref_date]
         if hist.empty:

@@ -10570,7 +10570,7 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
                 return
 
             if _hist.index.tz is not None:
-                _hist.index = _hist.index.tz_convert(None)
+                _hist.index = _hist.index.tz_localize(None)
             _hist = _hist.sort_index()
 
             # Clip to ref_date

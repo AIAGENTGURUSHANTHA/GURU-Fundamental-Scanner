@@ -97,7 +97,7 @@ class EMAFetcher:
         """Calculate EMA values using pandas ewm (adjust=False = standard recursive EMA)."""
         hist.index = pd.to_datetime(hist.index)
         if hist.index.tz is not None:
-            hist.index = hist.index.tz_convert(None)
+            hist.index = hist.index.tz_localize(None)
 
         hist = hist[hist.index.date <= ref_date]
         if hist.empty:

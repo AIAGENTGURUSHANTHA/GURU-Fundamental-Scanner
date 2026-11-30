@@ -102,7 +102,7 @@ class GURUBuyFetcher:
     def _calc(sym: str, company_name: str, hist: pd.DataFrame, ref_date: date) -> GURUBuyData:
         hist.index = pd.to_datetime(hist.index)
         if hist.index.tz is not None:
-            hist.index = hist.index.tz_convert(None)
+            hist.index = hist.index.tz_localize(None)
         hist = hist[hist.index.date <= ref_date]
         if hist.empty:
             return GURUBuyData(symbol=sym, company_name=company_name,
