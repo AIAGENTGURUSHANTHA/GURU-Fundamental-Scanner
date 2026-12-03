@@ -216,13 +216,17 @@ def _init():
             else:
                 _revoke_session_token(_tok)
                 _clear_auth_cookie()   # stale token — wipe cookie to stop redirect loop
+                st.session_state["_skip_cookie_restore"] = True
                 st.query_params.clear()
         else:
             _clear_auth_cookie()       # unrecognised token — wipe cookie to stop redirect loop
+            st.session_state["_skip_cookie_restore"] = True  # block next run too (JS is async)
             st.query_params.clear()
     elif not _tok and not st.session_state.get("authenticated"):
-        # Only restore from cookie when not mid-login (otp_sent blocks JS navigation)
-        if not st.session_state.get("otp_sent"):
+        # Skip cookie restore when mid-login OR when we just cleared a stale cookie
+        # (_restore_from_cookie does a hard browser navigation that kills the Streamlit session)
+        if (not st.session_state.get("otp_sent")
+                and not st.session_state.get("_skip_cookie_restore")):
             _restore_from_cookie()
 
     # Restore last active section from URL (survives browser refresh)
@@ -2346,6 +2350,7 @@ def render_login():
                                 authenticated=True, user=user,
                                 otp_sent=False, dev_otp=None,
                             )
+                            st.session_state.pop("_skip_cookie_restore", None)  # allow fresh cookie on next logout
                             st.query_params["_s"] = _tok
                             _set_auth_cookie(_tok)   # persist across hard reloads
                             # Clean up any duplicate scan history entries on login
@@ -10870,9 +10875,10 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
             live          = _live_prices.get(sym)
 
             if live and live > 0 and net_qty > 0:
+                _rem_cost  = round(avg_bp * net_qty, 2)   # cost basis of remaining shares
                 cur_val    = round(live * net_qty, 2)
-                pnl        = round(live * net_qty - base_inv, 2)
-                pnl_pct    = round(pnl / base_inv * 100, 2) if base_inv else 0.0
+                pnl        = round(live * net_qty - _rem_cost, 2)
+                pnl_pct    = round(pnl / _rem_cost * 100, 2) if _rem_cost else 0.0
                 qty_sell   = max(0, int(pnl / live)) if pnl > 0 else 0
                 alert_val  = "✅ Achieved" if live >= sell_gtt else "—"
             else:
@@ -10888,7 +10894,7 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
                 "Lots":                len(lots),
                 "Net Qty":             round(net_qty, 4),
                 "Avg Buy Price (₹)":  round(avg_bp, 2),
-                "Base Investment (₹)": round(base_inv, 2),
+                "Base Investment (₹)": round(avg_bp * net_qty, 2),  # remaining cost basis
                 "Current Price (₹)":  round(live, 2) if live else None,
                 "Current Value (₹)":  cur_val,
                 "Virtual P&L (₹)":    pnl,
