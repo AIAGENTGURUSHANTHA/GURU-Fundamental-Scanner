@@ -95,6 +95,10 @@ LIGHT_CSS = """
     .stToggle {
         accent-color: #1f4e79;
     }
+    /* Mobile: expand login columns to full width */
+    @media (max-width: 640px) {
+        div[data-testid="column"] { min-width: 100% !important; flex: 1 1 100% !important; }
+    }
 </style>
 """
 
@@ -257,6 +261,10 @@ DARK_CSS = """
     /* Caption */
     .stCaption {
         color: #8b949e !important;
+    }
+    /* Mobile: expand login columns to full width */
+    @media (max-width: 640px) {
+        div[data-testid="column"] { min-width: 100% !important; flex: 1 1 100% !important; }
     }
 </style>
 """
