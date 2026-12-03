@@ -43,11 +43,15 @@ class AuthManager:
             )
 
         success, message, dev_otp = otp_service.send_otp(phone)
-        # Always surface the OTP code so the UI can display it,
-        # regardless of whether SMS delivery succeeded.
-        if success and not dev_otp:
+        # Always surface the generated code for UI display.
+        # If SMS succeeded but no code returned, or if SMS failed entirely,
+        # read the code from DB so the user can still log in on-screen.
+        if not dev_otp:
             _rec = db.get_latest_otp(phone)
-            dev_otp = _rec["otp_code"] if _rec else dev_otp
+            dev_otp = _rec["otp_code"] if _rec else None
+        if not success and dev_otp:
+            success = True
+            message = "SMS unavailable — use the code shown on screen."
         return success, message, dev_otp
 
     def verify_login(

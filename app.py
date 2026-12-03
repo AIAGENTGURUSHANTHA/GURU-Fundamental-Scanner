@@ -2317,13 +2317,13 @@ def render_login():
                         else:
                             st.error(f"❌ {msg}")
             else:
-                st.info(f"OTP sent to: **{st.session_state.phone_input}**")
+                st.success(f"✅ Code generated for **{st.session_state.phone_input}**")
                 if st.session_state.dev_otp:
-                    st.warning(
-                        f"🔧 **DEV MODE** — OTP: `{st.session_state.dev_otp}` "
-                        f"*(Twilio not configured)*"
+                    st.info(
+                        f"🔑 **Your Login Code: `{st.session_state.dev_otp}`**  \n"
+                        f"Enter this code below to log in."
                     )
-                otp_val = st.text_input("Enter OTP", max_chars=6, placeholder="6-digit code")
+                otp_val = st.text_input("Enter Login Code", max_chars=6, placeholder="6-digit code")
                 c1, c2 = st.columns(2)
                 with c1:
                     verify = st.form_submit_button("✅ Login", use_container_width=True, type="primary")
