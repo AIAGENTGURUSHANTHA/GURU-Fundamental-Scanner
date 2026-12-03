@@ -215,12 +215,15 @@ def _init():
                 st.session_state["user"]                       = _db_user
             else:
                 _revoke_session_token(_tok)
+                _clear_auth_cookie()   # stale token — wipe cookie to stop redirect loop
                 st.query_params.clear()
         else:
+            _clear_auth_cookie()       # unrecognised token — wipe cookie to stop redirect loop
             st.query_params.clear()
     elif not _tok and not st.session_state.get("authenticated"):
-        # No token in URL — check browser cookie and redirect if one is found
-        _restore_from_cookie()
+        # Only restore from cookie when not mid-login (otp_sent blocks JS navigation)
+        if not st.session_state.get("otp_sent"):
+            _restore_from_cookie()
 
     # Restore last active section from URL (survives browser refresh)
     _valid_sections = {
