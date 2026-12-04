@@ -10505,6 +10505,164 @@ def _render_etf_magic_sip_tab() -> None:
         else:
             st.error("Sign in before saving scan results.")
 
+    # ── Top 3 Suggestions + Best Value ETF Pick Cards ──────────────────────────
+    dark = st.session_state.get("dark_mode", False)
+    valid_sip = [row for row in data if row.get("srtv") is not None and row.get("current_price")]
+    if valid_sip:
+        ranked_srtv = sorted(valid_sip, key=lambda x: float(x.get("srtv") or 999))
+        top3_sip = ranked_srtv[:3]
+        top2_sip = ranked_srtv[:2]
+
+        if len(ranked_srtv) >= 2:
+            st.markdown("**💡 Top 3 Suggestions — Best Value ETF Picks (Most Below 124 DMA)**")
+            sug_rows = []
+            for i, row in enumerate(top3_sip):
+                _srtv = float(row.get("srtv") or 1)
+                _pct_vs_dma = round((_srtv - 1) * 100, 2)
+                sug_rows.append({
+                    "Rank":          i + 1,
+                    "% vs 124 DMA":  _pct_vs_dma,
+                    "Symbol":        row.get("symbol"),
+                    "Company":       row.get("company_code") or row.get("symbol"),
+                    "Current Price": float(row.get("current_price") or 0),
+                    "Prev Close":    float(row.get("prev_close")) if row.get("prev_close") else float("nan"),
+                    "% Day Change":  float(row.get("pct_prev_close_change")) if row.get("pct_prev_close_change") else float("nan"),
+                })
+            sdf_sip = pd.DataFrame(sug_rows)
+            for _c in ["Prev Close", "% Day Change", "Current Price", "% vs 124 DMA"]:
+                if _c in sdf_sip.columns:
+                    sdf_sip[_c] = pd.to_numeric(sdf_sip[_c], errors="coerce")
+
+            def _sip_color_pct_day(col):
+                return [
+                    f"color: {'#dc2626' if (pd.notna(v) and v < 0) else '#16a34a'}; font-weight: 700"
+                    if pd.notna(v) else ""
+                    for v in col
+                ]
+
+            styled_sdf_sip = (
+                sdf_sip.style
+                .format({
+                    "% vs 124 DMA":  "{:+.2f}%",
+                    "Current Price": "₹{:.2f}",
+                    "Prev Close":    lambda v: f"₹{v:.2f}" if pd.notna(v) else "—",
+                    "% Day Change":  lambda v: f"{v:+.2f}%" if pd.notna(v) else "—",
+                }, na_rep="—")
+                .apply(_sip_color_pct_day, subset=["% Day Change"])
+            )
+            st.dataframe(styled_sdf_sip, hide_index=True, use_container_width=True)
+
+            with st.expander("💡 Best Value ETF Pick Cards (Most Below 124 DMA)", expanded=True):
+                st.markdown(
+                    "<p style='color:gray;font-size:0.85rem;margin-bottom:0.8rem;'>"
+                    "ETFs trading furthest <b>below</b> their 124-day moving average — "
+                    "ranked by SRTV (lowest = best value), indicating the best potential for a mean-reversion bounce.</p>",
+                    unsafe_allow_html=True,
+                )
+                for _rank, _row in enumerate(top2_sip, start=1):
+                    _srtv_v  = float(_row.get("srtv") or 1)
+                    _pct_v   = round((_srtv_v - 1) * 100, 2)
+                    _dma124  = float(_row.get("dma124") or 0)
+                    _price_v = float(_row.get("current_price") or 0)
+                    _diff_v  = round(_price_v - _dma124, 2)
+                    pct_color  = "#16a34a" if _pct_v >= 0 else "#dc2626"
+                    pct_sign   = "+" if _pct_v >= 0 else ""
+                    diff_sign  = "+" if _diff_v >= 0 else ""
+                    medal      = ["🥇", "🥈"][_rank - 1]
+                    card_bg    = "#161b22" if dark else "#ffffff"
+                    border_c   = "#30363d" if dark else "#dde3ec"
+                    val_c      = "#c9d1d9" if dark else "#111827"
+                    label_c    = "#8b949e" if dark else "#6b7280"
+                    _sym_v     = _row.get("symbol", "")
+                    _comp_v    = _row.get("company_code") or _sym_v
+                    st.markdown(f"""
+                    <div style="background:{card_bg};border:1px solid {border_c};border-radius:12px;
+                                padding:0.9rem 1.2rem;margin-bottom:0.5rem;">
+                      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
+                        <div style="display:flex;align-items:center;gap:0.8rem;">
+                          <span style="font-size:1.5rem;">{medal}</span>
+                          <div>
+                            <div style="font-size:1rem;font-weight:700;color:{val_c};">{_sym_v}</div>
+                            <div style="font-size:0.8rem;color:{label_c};">{_comp_v}</div>
+                            <div style="display:flex;gap:0.35rem;margin-top:0.25rem;">
+                              <a href="https://www.tradingview.com/chart/?symbol=NSE:{_sym_v}" target="_blank"
+                                 style="font-size:0.72rem;font-weight:600;color:#2563eb;text-decoration:none;
+                                        background:rgba(37,99,235,0.08);border:1px solid #bfdbfe;
+                                        border-radius:4px;padding:0.1rem 0.4rem;">📈 TradingView</a>
+                              <a href="https://www.nseindia.com/get-quotes/equity?symbol={_sym_v}" target="_blank"
+                                 style="font-size:0.72rem;font-weight:600;color:#2563eb;text-decoration:none;
+                                        background:rgba(37,99,235,0.08);border:1px solid #bfdbfe;
+                                        border-radius:4px;padding:0.1rem 0.4rem;">🏛️ NSE</a>
+                            </div>
+                          </div>
+                        </div>
+                        <div style="text-align:right;">
+                          <div style="font-size:1.3rem;font-weight:700;color:{pct_color};">
+                            {pct_sign}{_pct_v:.2f}%
+                          </div>
+                          <div style="font-size:0.8rem;color:{label_c};">
+                            ₹{_price_v:,.2f} &nbsp;·&nbsp; 124 DMA ₹{_dma124:,.2f}
+                            &nbsp;·&nbsp; Diff {diff_sign}{_diff_v:.2f}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    """, unsafe_allow_html=True)
+
+        # ── MUST BUY card ─────────────────────────────────────────────────────
+        if ranked_srtv:
+            best_sip  = ranked_srtv[0]
+            _bs_srtv  = float(best_sip.get("srtv") or 1)
+            _bs_pct   = round((_bs_srtv - 1) * 100, 2)
+            if _bs_pct < 0:
+                _bs_price  = float(best_sip.get("current_price") or 0)
+                _bs_dma124 = float(best_sip.get("dma124") or 0)
+                _bs_diff   = round(_bs_price - _bs_dma124, 2)
+                _bs_sym    = best_sip.get("symbol", "")
+                _bs_comp   = best_sip.get("company_code") or _bs_sym
+                mb_bg     = "#052e16" if dark else "#f0fdf4"
+                mb_border = "#16a34a"
+                mb_text   = "#bbf7d0" if dark else "#14532d"
+                mb_label  = "#86efac" if dark else "#15803d"
+                st.markdown(
+                    f"""
+<div style="background:{mb_bg};border:2px solid {mb_border};border-radius:12px;
+            padding:1rem 1.4rem;margin-bottom:1rem;">
+  <div style="font-size:1.3rem;font-weight:800;color:{mb_border};margin-bottom:0.5rem;">
+    🥇 MUST BUY — Best Value ETF Pick (Most Below 124 DMA)
+  </div>
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.8rem;">
+    <div>
+      <div style="font-size:1.5rem;font-weight:800;color:{mb_border};">{_bs_sym}</div>
+      <div style="font-size:0.9rem;color:{mb_text};">{_bs_comp}</div>
+    </div>
+    <div style="text-align:right;">
+      <div style="font-size:1.6rem;font-weight:800;color:#dc2626;">{_bs_pct:+.2f}%</div>
+      <div style="font-size:0.85rem;color:{mb_label};">
+        Price ₹{_bs_price:,.2f} &nbsp;·&nbsp; 124 DMA ₹{_bs_dma124:,.2f}
+        &nbsp;·&nbsp; Diff {_bs_diff:+.2f}
+      </div>
+    </div>
+  </div>
+  <div style="display:flex;gap:0.5rem;margin-top:0.75rem;padding-top:0.65rem;border-top:1px solid {mb_border}40;">
+    <a href="https://www.tradingview.com/chart/?symbol=NSE:{_bs_sym}" target="_blank"
+       style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;font-weight:600;
+              color:{mb_border};background:rgba(255,255,255,0.4);border:1px solid {mb_border};
+              border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
+      📈 TradingView
+    </a>
+    <a href="https://www.nseindia.com/get-quotes/equity?symbol={_bs_sym}" target="_blank"
+       style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;font-weight:600;
+              color:{mb_border};background:rgba(255,255,255,0.4);border:1px solid {mb_border};
+              border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
+      🏛️ NSE
+    </a>
+  </div>
+</div>
+""",
+                    unsafe_allow_html=True,
+                )
+
     display_rows = [
         {
             "Number": row.get("number"),
