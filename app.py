@@ -10454,10 +10454,6 @@ def _render_etf_magic_sip_tab() -> None:
                 "number": row.get("number"),
                 "symbol": row.get("symbol"),
                 "company_code": row.get("company_code", ""),
-                "monthly_investment": st.session_state.get(
-                    f"etf_magic_sip_monthly_{row.get('symbol', '')}",
-                    row.get("monthly_investment", 0.0),
-                ),
             }
             for row in st.session_state.get("etf_magic_sip_data", [])
         ]
@@ -10473,56 +10469,27 @@ def _render_etf_magic_sip_tab() -> None:
     if not data:
         return
 
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2, c3 = st.columns(3)
     c1.metric("ETFs scanned", len(data))
     c2.metric("Loaded with 124 DMA", sum(row.get("dma124") is not None for row in data))
-    monthly_total = sum(
-        float(st.session_state.get(
-            f"etf_magic_sip_monthly_{row.get('symbol', '')}",
-            row.get("monthly_investment") or 0,
-        ))
-        for row in data
-    )
-    c3.metric(
-        "Monthly investment",
-        f"₹{monthly_total:,.2f}",
-    )
     fetched_at = st.session_state.get("etf_magic_sip_last_fetched_at")
-    c4.metric(
+    c3.metric(
         "Last fetched",
         fetched_at.strftime("%d %b %H:%M") if fetched_at else "Saved scan",
     )
 
     action_col, refresh_col = st.columns(2)
     with action_col:
-        save_amounts = st.button(
-            "Save scan and monthly amounts",
+        save_scan = st.button(
+            "💾 Save scan",
             key="etf_magic_sip_save",
         )
     with refresh_col:
-        if st.button("Refresh prices and 124 DMA", key="etf_magic_sip_refresh"):
+        if st.button("🔄 Refresh prices and 124 DMA", key="etf_magic_sip_refresh"):
             st.session_state.etf_magic_sip_do_refresh = True
             st.rerun()
 
-    st.markdown("#### Monthly investment cards")
-    st.caption("Set the monthly amount you plan to invest in each ETF.")
-    with st.grid("auto", min_column_width=240, gap="small"):
-        for row in data:
-            symbol = str(row.get("symbol", ""))
-            with st.container(border=True):
-                st.markdown(f"**{symbol}**")
-                st.caption(str(row.get("company_code") or "Company code unavailable"))
-                amount = st.number_input(
-                    f"Monthly investment for {symbol} (₹)",
-                    min_value=0.0,
-                    step=500.0,
-                    format="%.2f",
-                    value=float(row.get("monthly_investment") or 0),
-                    key=f"etf_magic_sip_monthly_{symbol}",
-                )
-                row["monthly_investment"] = amount
-
-    if save_amounts:
+    if save_scan:
         scan_name = (
             st.session_state.get("etf_magic_sip_active_scan_name")
             or "ETF magic SIP"
@@ -10534,7 +10501,7 @@ def _render_etf_magic_sip_tab() -> None:
                 scan_name,
                 data,
             )
-            st.success("ETF Magic SIP scan and monthly amounts saved.")
+            st.success("ETF Magic SIP scan saved.")
         else:
             st.error("Sign in before saving scan results.")
 
