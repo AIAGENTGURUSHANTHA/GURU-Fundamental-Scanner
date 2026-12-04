@@ -2378,9 +2378,26 @@ def render_sidebar():
 <style>
 section[data-testid="stSidebar"] > div:first-child { padding-top: 0.75rem !important; }
 section[data-testid="stSidebar"] .stMarkdown p { margin-bottom: 0.1rem; }
-section[data-testid="stSidebar"] .stButton > button { margin-bottom: 0.15rem; }
+section[data-testid="stSidebar"] > div > [data-testid="stVerticalBlock"] { gap: 0.55rem !important; }
+section[data-testid="stSidebar"] [data-testid="stExpander"] [data-testid="stVerticalBlock"] { gap: 2px !important; }
 section[data-testid="stSidebar"] hr { margin: 0.35rem 0 !important; }
 section[data-testid="stSidebar"] .stToggle { margin-bottom: 0.2rem; }
+/* Force left-align on all sidebar buttons */
+section[data-testid="stSidebar"] .stButton > button {
+    display: flex !important; align-items: center !important;
+    justify-content: flex-start !important; text-align: left !important;
+    padding: 0.38rem 0.75rem !important; min-height: unset !important;
+    width: 100% !important; box-shadow: none !important; transform: none !important;
+    border-radius: 0 6px 6px 0 !important;
+}
+section[data-testid="stSidebar"] .stButton > button > div,
+section[data-testid="stSidebar"] .stButton > button [data-testid="stMarkdownContainer"] {
+    display: flex !important; justify-content: flex-start !important;
+    align-items: center !important; width: 100% !important; text-align: left !important;
+}
+section[data-testid="stSidebar"] .stButton > button p {
+    text-align: left !important; margin: 0 !important; width: 100% !important;
+}
 </style>""", unsafe_allow_html=True)
 
         # Keep URL query param in sync so browser refresh restores the active section
@@ -2388,9 +2405,15 @@ section[data-testid="stSidebar"] .stToggle { margin-bottom: 0.2rem; }
         if st.query_params.get("_p", "") != _cur_section:
             st.query_params["_p"] = _cur_section
 
-        st.markdown(f"### 📊 {config.APP_NAME}")
-        st.caption(f"v{config.VERSION}")
-        st.markdown("---")
+        st.markdown(f"""
+<div class="guru-sidebar-brand">
+    <div class="brand-icon">📊</div>
+    <div class="brand-text">
+        <p class="brand-title">{config.APP_NAME}</p>
+        <p class="brand-version">v{config.VERSION}</p>
+    </div>
+</div>
+""", unsafe_allow_html=True)
         user = st.session_state.user
         st.markdown(f"**👤 {user['phone_number']}**")
         if user.get("is_admin"):
@@ -2408,16 +2431,16 @@ section[data-testid="stSidebar"] .stToggle { margin-bottom: 0.2rem; }
         if _is_neon:
             st.markdown(
                 '<div style="background:#16a34a;color:#ffffff;border-radius:0.5rem;'
-                'padding:0.55rem 0.75rem;font-weight:600;font-size:0.85rem;'
-                'text-align:center;letter-spacing:0.01em;">'
+                'padding:0.45rem 0.75rem;font-weight:600;font-size:0.82rem;'
+                'text-align:left;letter-spacing:0.01em;">'
                 '✅ &nbsp;Neon PostgreSQL</div>',
                 unsafe_allow_html=True,
             )
         else:
             st.markdown(
                 '<div style="background:#b45309;color:#ffffff;border-radius:0.5rem;'
-                'padding:0.55rem 0.75rem;font-weight:600;font-size:0.85rem;'
-                'text-align:center;letter-spacing:0.01em;">'
+                'padding:0.45rem 0.75rem;font-weight:600;font-size:0.82rem;'
+                'text-align:left;letter-spacing:0.01em;">'
                 '⚠️ &nbsp;SQLite — data not saved to cloud</div>',
                 unsafe_allow_html=True,
             )
@@ -2474,11 +2497,6 @@ section[data-testid="stSidebar"] .stToggle { margin-bottom: 0.2rem; }
             if st.button("🐢 Turtle Trading",            use_container_width=True, type=tt_type,        key="nav_tt"):
                 st.session_state.section = "turtle_trading"
                 st.rerun()
-            if user.get("is_admin"):
-                admin_type = "primary" if active == "admin" else "secondary"
-                if st.button("⚙️ Admin Panel", use_container_width=True, type=admin_type, key="nav_admin"):
-                    st.session_state.section = "admin"
-                    st.rerun()
 
         st.markdown("---")
 
@@ -2499,17 +2517,7 @@ section[data-testid="stSidebar"] .stToggle { margin-bottom: 0.2rem; }
             if st.button("🟡 Zerodha Holdings",    use_container_width=True, type=zerodha_type,   key="nav_zerodha"):
                 st.session_state.section = "zerodha_holdings"
                 st.rerun()
-            _pkj_active = active == "paiso_ka_jungle"
-            _pkj_b64 = _pkj_banner_b64()
-            if _pkj_b64:
-                _pkj_bdr = "2px solid #1f4e79" if _pkj_active else "1px solid #d0d2d6"
-                st.markdown(
-                    f'<img src="data:image/png;base64,{_pkj_b64}" '
-                    f'style="width:100%;border-radius:0.5rem 0.5rem 0 0;'
-                    f'border:{_pkj_bdr};border-bottom:none;display:block;" />',
-                    unsafe_allow_html=True,
-                )
-            pkj_type = "primary" if _pkj_active else "secondary"
+            pkj_type = "primary" if active == "paiso_ka_jungle" else "secondary"
             if st.button("🌳 Firstock Paiso Ka Jungle", use_container_width=True, type=pkj_type, key="nav_pkj"):
                 st.session_state.section = "paiso_ka_jungle"
                 st.rerun()
@@ -2518,315 +2526,321 @@ section[data-testid="stSidebar"] .stToggle { margin-bottom: 0.2rem; }
 
         # ── Scan history ─────────────────────────────────────────────────────
         if st.session_state.section == "fundamentals":
-            st.markdown("### 📂 My Scans")
-            user_phone = user["phone_number"]
-            sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="fundamentals")
-            if sessions:
-                for s in sessions:
-                    icon = "📁" if "." in s["scan_name"] else "📝"
-                    label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                    ts = s["created_at"][5:16]
-                    c_load, c_del = st.columns([5, 1])
-                    with c_load:
-                        if st.button(label, key=f"load_{s['id']}",
-                                     help=f"{s['scan_name']} — {ts}",
-                                     use_container_width=True):
-                            _load_scan_session(s)
-                            st.session_state.section = "fundamentals"
-                            st.session_state.page = "dashboard"
-                            st.rerun()
-                    with c_del:
-                        if st.button("🗑", key=f"del_{s['id']}", help="Delete"):
-                            db.delete_scan_session(s["id"], user_phone)
-                            st.rerun()
-            else:
-                _shared = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="fundamentals")
-                if _shared:
-                    st.caption("📌 Admin default data loaded automatically.")
+            with st.expander("📂 My Scans", expanded=True):
+                user_phone = user["phone_number"]
+                sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="fundamentals")
+                if sessions:
+                    for s in sessions:
+                        icon = "📁" if "." in s["scan_name"] else "📝"
+                        label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                        ts = s["created_at"][5:16]
+                        c_load, c_del = st.columns([5, 1])
+                        with c_load:
+                            if st.button(label, key=f"load_{s['id']}",
+                                         help=f"{s['scan_name']} — {ts}",
+                                         use_container_width=True):
+                                _load_scan_session(s)
+                                st.session_state.section = "fundamentals"
+                                st.session_state.page = "dashboard"
+                                st.rerun()
+                        with c_del:
+                            if st.button("🗑", key=f"del_{s['id']}", help="Delete"):
+                                db.delete_scan_session(s["id"], user_phone)
+                                st.rerun()
                 else:
-                    _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="fundamentals")
-                    if _sh:
+                    _shared = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="fundamentals")
+                    if _shared:
                         st.caption("📌 Admin default data loaded automatically.")
                     else:
-                        st.caption("No saved scans yet.")
+                        _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="fundamentals")
+                        if _sh:
+                            st.caption("📌 Admin default data loaded automatically.")
+                        else:
+                            st.caption("No saved scans yet.")
             st.markdown("---")
 
         elif st.session_state.section == "technicals":
             user_phone = user["phone_number"]
+            with st.expander("📂 My Saved Scans", expanded=True):
+                with st.expander("📊 DMA Scans", expanded=False):
+                    dma_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="dma")
+                    if dma_sessions:
+                        for s in dma_sessions:
+                            icon = "📁" if "." in s["scan_name"] else "📝"
+                            label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                            ts = s["created_at"][5:16]
+                            c_load, c_del = st.columns([5, 1])
+                            with c_load:
+                                if st.button(label, key=f"dma_load_{s['id']}",
+                                             help=f"{s['scan_name']} — {ts}",
+                                             use_container_width=True):
+                                    _load_dma_session(s)
+                                    st.rerun()
+                            with c_del:
+                                if st.button("🗑", key=f"dma_del_{s['id']}", help="Delete"):
+                                    db.delete_scan_session(s["id"], user_phone)
+                                    st.rerun()
+                    else:
+                        _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="dma")
+                        if _sh:
+                            st.caption("📌 Admin default data loaded automatically.")
+                        else:
+                            st.caption("No DMA scans saved yet.")
 
-            st.markdown("### 📊 My DMA Scans")
-            dma_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="dma")
-            if dma_sessions:
-                for s in dma_sessions:
-                    icon = "📁" if "." in s["scan_name"] else "📝"
-                    label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                    ts = s["created_at"][5:16]
-                    c_load, c_del = st.columns([5, 1])
-                    with c_load:
-                        if st.button(label, key=f"dma_load_{s['id']}",
-                                     help=f"{s['scan_name']} — {ts}",
-                                     use_container_width=True):
-                            _load_dma_session(s)
-                            st.rerun()
-                    with c_del:
-                        if st.button("🗑", key=f"dma_del_{s['id']}", help="Delete"):
-                            db.delete_scan_session(s["id"], user_phone)
-                            st.rerun()
-            else:
-                _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="dma")
-                if _sh:
-                    st.caption("📌 Admin default data loaded automatically.")
-                else:
-                    st.caption("No DMA scans saved yet.")
+                with st.expander("📈 EMA Scans", expanded=False):
+                    ema_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="ema")
+                    if ema_sessions:
+                        for s in ema_sessions:
+                            icon = "📁" if "." in s["scan_name"] else "📝"
+                            label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                            ts = s["created_at"][5:16]
+                            c_load, c_del = st.columns([5, 1])
+                            with c_load:
+                                if st.button(label, key=f"ema_load_{s['id']}",
+                                             help=f"{s['scan_name']} — {ts}",
+                                             use_container_width=True):
+                                    _load_ema_session(s)
+                                    st.rerun()
+                            with c_del:
+                                if st.button("🗑", key=f"ema_del_{s['id']}", help="Delete"):
+                                    db.delete_scan_session(s["id"], user_phone)
+                                    st.rerun()
+                    else:
+                        _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="ema")
+                        if _sh:
+                            st.caption("📌 Admin default data loaded automatically.")
+                        else:
+                            st.caption("No EMA scans saved yet.")
 
-            st.markdown("### 📈 My EMA Scans")
-            ema_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="ema")
-            if ema_sessions:
-                for s in ema_sessions:
-                    icon = "📁" if "." in s["scan_name"] else "📝"
-                    label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                    ts = s["created_at"][5:16]
-                    c_load, c_del = st.columns([5, 1])
-                    with c_load:
-                        if st.button(label, key=f"ema_load_{s['id']}",
-                                     help=f"{s['scan_name']} — {ts}",
-                                     use_container_width=True):
-                            _load_ema_session(s)
-                            st.rerun()
-                    with c_del:
-                        if st.button("🗑", key=f"ema_del_{s['id']}", help="Delete"):
-                            db.delete_scan_session(s["id"], user_phone)
-                            st.rerun()
-            else:
-                _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="ema")
-                if _sh:
-                    st.caption("📌 Admin default data loaded automatically.")
-                else:
-                    st.caption("No EMA scans saved yet.")
-            st.markdown("### 🟢 My GURU BUY Scans")
-            guru_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="guru_buy")
-            if guru_sessions:
-                for s in guru_sessions:
-                    icon = "📁" if "." in s["scan_name"] else "📝"
-                    label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                    ts = s["created_at"][5:16]
-                    c_load, c_del = st.columns([5, 1])
-                    with c_load:
-                        if st.button(label, key=f"gb_load_{s['id']}",
-                                     help=f"{s['scan_name']} — {ts}",
-                                     use_container_width=True):
-                            _load_guru_buy_session(s)
-                            st.rerun()
-                    with c_del:
-                        if st.button("🗑", key=f"gb_del_{s['id']}", help="Delete"):
-                            db.delete_scan_session(s["id"], user_phone)
-                            st.rerun()
-            else:
-                _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="guru_buy")
-                if _sh:
-                    st.caption("📌 Admin default data loaded automatically.")
-                else:
-                    st.caption("No GURU BUY scans saved yet.")
+                with st.expander("🟢 GURU BUY Scans", expanded=False):
+                    guru_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="guru_buy")
+                    if guru_sessions:
+                        for s in guru_sessions:
+                            icon = "📁" if "." in s["scan_name"] else "📝"
+                            label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                            ts = s["created_at"][5:16]
+                            c_load, c_del = st.columns([5, 1])
+                            with c_load:
+                                if st.button(label, key=f"gb_load_{s['id']}",
+                                             help=f"{s['scan_name']} — {ts}",
+                                             use_container_width=True):
+                                    _load_guru_buy_session(s)
+                                    st.rerun()
+                            with c_del:
+                                if st.button("🗑", key=f"gb_del_{s['id']}", help="Delete"):
+                                    db.delete_scan_session(s["id"], user_phone)
+                                    st.rerun()
+                    else:
+                        _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="guru_buy")
+                        if _sh:
+                            st.caption("📌 Admin default data loaded automatically.")
+                        else:
+                            st.caption("No GURU BUY scans saved yet.")
 
-            st.markdown("### 💹 My SMC Zone Scans")
-
-            # Alert badge — show if any MUST BUY stocks are in the current session
-            alert_syms = st.session_state.get("smc_alert_stocks", [])
-            if alert_syms:
-                dark = st.session_state.get("dark_mode", False)
-                badge_bg = "#052e16" if dark else "#dcfce7"
-                badge_c  = "#16a34a"
-                names = ", ".join(d.symbol for d in alert_syms)
-                st.markdown(
-                    f"<div style='background:{badge_bg};border:1px solid {badge_c};"
-                    f"border-radius:8px;padding:0.5rem 0.8rem;margin-bottom:0.5rem;"
-                    f"font-size:0.82rem;color:{badge_c};font-weight:700;'>"
-                    f"🚨 MUST BUY ({len(alert_syms)}): {names}</div>",
-                    unsafe_allow_html=True,
-                )
-            smc_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="smc")
-            if smc_sessions:
-                for s in smc_sessions:
-                    icon = "📁" if "." in s["scan_name"] else "📝"
-                    label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                    ts = s["created_at"][5:16]
-                    c_load, c_del = st.columns([5, 1])
-                    with c_load:
-                        if st.button(label, key=f"smc_load_{s['id']}",
-                                     help=f"{s['scan_name']} — {ts}",
-                                     use_container_width=True):
-                            _load_smc_session(s)
-                            st.rerun()
-                    with c_del:
-                        if st.button("🗑", key=f"smc_del_{s['id']}", help="Delete"):
-                            db.delete_scan_session(s["id"], user_phone)
-                            st.rerun()
-            else:
-                _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="smc")
-                if _sh:
-                    st.caption("📌 Admin default data loaded automatically.")
-                else:
-                    st.caption("No SMC Zone scans saved yet.")
+                with st.expander("💹 SMC Zone Scans", expanded=False):
+                    alert_syms = st.session_state.get("smc_alert_stocks", [])
+                    if alert_syms:
+                        dark = st.session_state.get("dark_mode", False)
+                        badge_bg = "#052e16" if dark else "#dcfce7"
+                        badge_c  = "#16a34a"
+                        names = ", ".join(d.symbol for d in alert_syms)
+                        st.markdown(
+                            f"<div style='background:{badge_bg};border:1px solid {badge_c};"
+                            f"border-radius:8px;padding:0.5rem 0.8rem;margin-bottom:0.5rem;"
+                            f"font-size:0.82rem;color:{badge_c};font-weight:700;'>"
+                            f"🚨 MUST BUY ({len(alert_syms)}): {names}</div>",
+                            unsafe_allow_html=True,
+                        )
+                    smc_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="smc")
+                    if smc_sessions:
+                        for s in smc_sessions:
+                            icon = "📁" if "." in s["scan_name"] else "📝"
+                            label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                            ts = s["created_at"][5:16]
+                            c_load, c_del = st.columns([5, 1])
+                            with c_load:
+                                if st.button(label, key=f"smc_load_{s['id']}",
+                                             help=f"{s['scan_name']} — {ts}",
+                                             use_container_width=True):
+                                    _load_smc_session(s)
+                                    st.rerun()
+                            with c_del:
+                                if st.button("🗑", key=f"smc_del_{s['id']}", help="Delete"):
+                                    db.delete_scan_session(s["id"], user_phone)
+                                    st.rerun()
+                    else:
+                        _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="smc")
+                        if _sh:
+                            st.caption("📌 Admin default data loaded automatically.")
+                        else:
+                            st.caption("No SMC Zone scans saved yet.")
             st.markdown("---")
 
         elif st.session_state.section == "guru_smart_business":
             user_phone = user["phone_number"]
-            st.markdown("### 🏪 My Daily Dukaan Scans")
-            dd_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="daily_dukaan")
-            if dd_sessions:
-                for s in dd_sessions:
-                    icon  = "📁" if "." in s["scan_name"] else "📝"
-                    label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                    ts    = s["created_at"][5:16]
-                    c_load, c_del = st.columns([5, 1])
-                    with c_load:
-                        if st.button(label, key=f"dd_load_{s['id']}",
-                                     help=f"{s['scan_name']} — {ts}",
-                                     use_container_width=True):
-                            _load_dd_session(s)
-                            st.rerun()
-                    with c_del:
-                        if st.button("🗑", key=f"dd_del_{s['id']}", help="Delete"):
-                            db.delete_scan_session(s["id"], user_phone)
-                            st.rerun()
-            else:
-                _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="daily_dukaan")
-                if _sh:
-                    st.caption("📌 Admin default data loaded automatically.")
-                else:
-                    st.caption("No Daily Dukaan scans saved yet.")
+            with st.expander("📂 My Saved Scans", expanded=True):
+                with st.expander("🏪 Daily Dukaan Scans", expanded=False):
+                    dd_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="daily_dukaan")
+                    if dd_sessions:
+                        for s in dd_sessions:
+                            icon  = "📁" if "." in s["scan_name"] else "📝"
+                            label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                            ts    = s["created_at"][5:16]
+                            c_load, c_del = st.columns([5, 1])
+                            with c_load:
+                                if st.button(label, key=f"dd_load_{s['id']}",
+                                             help=f"{s['scan_name']} — {ts}",
+                                             use_container_width=True):
+                                    _load_dd_session(s)
+                                    st.rerun()
+                            with c_del:
+                                if st.button("🗑", key=f"dd_del_{s['id']}", help="Delete"):
+                                    db.delete_scan_session(s["id"], user_phone)
+                                    st.rerun()
+                    else:
+                        _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="daily_dukaan")
+                        if _sh:
+                            st.caption("📌 Admin default data loaded automatically.")
+                        else:
+                            st.caption("No Daily Dukaan scans saved yet.")
 
-            st.markdown("### 🌱 My Life Long ETF Scans")
-            ll_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="ll_etf")
-            if ll_sessions:
-                for s in ll_sessions:
-                    icon  = "📁" if "." in s["scan_name"] else "📝"
-                    label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                    ts    = s["created_at"][5:16]
-                    c_load, c_del = st.columns([5, 1])
-                    with c_load:
-                        if st.button(label, key=f"ll_load_{s['id']}",
-                                     help=f"{s['scan_name']} — {ts}",
-                                     use_container_width=True):
-                            _load_ll_etf_session(s)
-                            st.rerun()
-                    with c_del:
-                        if st.button("🗑", key=f"ll_del_{s['id']}", help="Delete"):
-                            db.delete_scan_session(s["id"], user_phone)
-                            st.rerun()
-            else:
-                _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="ll_etf")
-                if _sh:
-                    st.caption("📌 Admin default data loaded automatically.")
-                else:
-                    st.caption("No Life Long ETF scans saved yet.")
+                with st.expander("🌱 Life Long ETF Scans", expanded=False):
+                    ll_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="ll_etf")
+                    if ll_sessions:
+                        for s in ll_sessions:
+                            icon  = "📁" if "." in s["scan_name"] else "📝"
+                            label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                            ts    = s["created_at"][5:16]
+                            c_load, c_del = st.columns([5, 1])
+                            with c_load:
+                                if st.button(label, key=f"ll_load_{s['id']}",
+                                             help=f"{s['scan_name']} — {ts}",
+                                             use_container_width=True):
+                                    _load_ll_etf_session(s)
+                                    st.rerun()
+                            with c_del:
+                                if st.button("🗑", key=f"ll_del_{s['id']}", help="Delete"):
+                                    db.delete_scan_session(s["id"], user_phone)
+                                    st.rerun()
+                    else:
+                        _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="ll_etf")
+                        if _sh:
+                            st.caption("📌 Admin default data loaded automatically.")
+                        else:
+                            st.caption("No Life Long ETF scans saved yet.")
 
-            st.markdown("### 🌳 My Eshwarana Fruit Forest Scans")
-            eff_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="eff")
-            if eff_sessions:
-                for s in eff_sessions:
-                    icon  = "📁" if "." in s["scan_name"] else "📝"
-                    label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                    ts    = s["created_at"][5:16]
-                    c_load, c_del = st.columns([5, 1])
-                    with c_load:
-                        if st.button(label, key=f"eff_load_{s['id']}",
-                                     help=f"{s['scan_name']} — {ts}",
-                                     use_container_width=True):
-                            _load_eff_session(s)
-                            st.rerun()
-                    with c_del:
-                        if st.button("🗑", key=f"eff_del_{s['id']}", help="Delete"):
-                            db.delete_scan_session(s["id"], user_phone)
-                            st.rerun()
-            else:
-                _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="eff")
-                if _sh:
-                    st.caption("📌 Admin default data loaded automatically.")
-                else:
-                    st.caption("No Eshwarana Fruit Forest scans saved yet.")
+                with st.expander("🌳 Eshwarana Fruit Forest Scans", expanded=False):
+                    eff_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="eff")
+                    if eff_sessions:
+                        for s in eff_sessions:
+                            icon  = "📁" if "." in s["scan_name"] else "📝"
+                            label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                            ts    = s["created_at"][5:16]
+                            c_load, c_del = st.columns([5, 1])
+                            with c_load:
+                                if st.button(label, key=f"eff_load_{s['id']}",
+                                             help=f"{s['scan_name']} — {ts}",
+                                             use_container_width=True):
+                                    _load_eff_session(s)
+                                    st.rerun()
+                            with c_del:
+                                if st.button("🗑", key=f"eff_del_{s['id']}", help="Delete"):
+                                    db.delete_scan_session(s["id"], user_phone)
+                                    st.rerun()
+                    else:
+                        _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="eff")
+                        if _sh:
+                            st.caption("📌 Admin default data loaded automatically.")
+                        else:
+                            st.caption("No Eshwarana Fruit Forest scans saved yet.")
             st.markdown("---")
 
         elif st.session_state.section == "etf_strategy":
             user_phone = user["phone_number"]
-            st.markdown("### 📊 My 20DMA ETF Scans")
-            etf_dma_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="etf_dma")
-            if etf_dma_sessions:
-                for s in etf_dma_sessions:
-                    icon  = "📁" if "." in s["scan_name"] else "📝"
-                    label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                    ts    = s["created_at"][5:16]
-                    c_load, c_del = st.columns([5, 1])
-                    with c_load:
-                        if st.button(label, key=f"etf_dma_load_{s['id']}",
-                                     help=f"{s['scan_name']} — {ts}",
-                                     use_container_width=True):
-                            _load_etf_dma_session(s)
-                            st.rerun()
-                    with c_del:
-                        if st.button("🗑", key=f"etf_dma_del_{s['id']}", help="Delete"):
-                            db.delete_scan_session(s["id"], user_phone)
-                            st.rerun()
-            else:
-                _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="etf_dma")
-                if _sh:
-                    st.caption("📌 Admin default data loaded automatically.")
+            with st.expander("📂 My 20DMA ETF Scans", expanded=True):
+                etf_dma_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="etf_dma")
+                if etf_dma_sessions:
+                    for s in etf_dma_sessions:
+                        icon  = "📁" if "." in s["scan_name"] else "📝"
+                        label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                        ts    = s["created_at"][5:16]
+                        c_load, c_del = st.columns([5, 1])
+                        with c_load:
+                            if st.button(label, key=f"etf_dma_load_{s['id']}",
+                                         help=f"{s['scan_name']} — {ts}",
+                                         use_container_width=True):
+                                _load_etf_dma_session(s)
+                                st.rerun()
+                        with c_del:
+                            if st.button("🗑", key=f"etf_dma_del_{s['id']}", help="Delete"):
+                                db.delete_scan_session(s["id"], user_phone)
+                                st.rerun()
                 else:
-                    st.caption("No 20DMA ETF scans saved yet.")
+                    _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="etf_dma")
+                    if _sh:
+                        st.caption("📌 Admin default data loaded automatically.")
+                    else:
+                        st.caption("No 20DMA ETF scans saved yet.")
             st.markdown("---")
 
         elif st.session_state.section == "rsi_screener":
             user_phone = user["phone_number"]
-            st.markdown("### 📉 My Stock RSI Scans")
-            rsi_s_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="rsi_stock")
-            if rsi_s_sessions:
-                for s in rsi_s_sessions:
-                    icon  = "📁" if "." in s["scan_name"] else "📝"
-                    label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                    ts    = s["created_at"][5:16]
-                    c_load, c_del = st.columns([5, 1])
-                    with c_load:
-                        if st.button(label, key=f"rsi_s_load_{s['id']}",
-                                     help=f"{s['scan_name']} — {ts}",
-                                     use_container_width=True):
-                            _load_rsi_session(s, "rsi_stock")
-                            st.rerun()
-                    with c_del:
-                        if st.button("🗑", key=f"rsi_s_del_{s['id']}", help="Delete"):
-                            db.delete_scan_session(s["id"], user_phone)
-                            st.rerun()
-            else:
-                _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="rsi_stock")
-                if _sh:
-                    st.caption("📌 Admin default data loaded automatically.")
-                else:
-                    st.caption("No Stock RSI scans saved yet.")
+            with st.expander("📂 My Saved Scans", expanded=True):
+                with st.expander("📉 Stock RSI Scans", expanded=False):
+                    rsi_s_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="rsi_stock")
+                    if rsi_s_sessions:
+                        for s in rsi_s_sessions:
+                            icon  = "📁" if "." in s["scan_name"] else "📝"
+                            label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                            ts    = s["created_at"][5:16]
+                            c_load, c_del = st.columns([5, 1])
+                            with c_load:
+                                if st.button(label, key=f"rsi_s_load_{s['id']}",
+                                             help=f"{s['scan_name']} — {ts}",
+                                             use_container_width=True):
+                                    _load_rsi_session(s, "rsi_stock")
+                                    st.rerun()
+                            with c_del:
+                                if st.button("🗑", key=f"rsi_s_del_{s['id']}", help="Delete"):
+                                    db.delete_scan_session(s["id"], user_phone)
+                                    st.rerun()
+                    else:
+                        _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="rsi_stock")
+                        if _sh:
+                            st.caption("📌 Admin default data loaded automatically.")
+                        else:
+                            st.caption("No Stock RSI scans saved yet.")
 
-            st.markdown("### 📉 My ETF RSI Scans")
-            rsi_e_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="rsi_etf")
-            if rsi_e_sessions:
-                for s in rsi_e_sessions:
-                    icon  = "📁" if "." in s["scan_name"] else "📝"
-                    label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                    ts    = s["created_at"][5:16]
-                    c_load, c_del = st.columns([5, 1])
-                    with c_load:
-                        if st.button(label, key=f"rsi_e_load_{s['id']}",
-                                     help=f"{s['scan_name']} — {ts}",
-                                     use_container_width=True):
-                            _load_rsi_session(s, "rsi_etf")
-                            st.rerun()
-                    with c_del:
-                        if st.button("🗑", key=f"rsi_e_del_{s['id']}", help="Delete"):
-                            db.delete_scan_session(s["id"], user_phone)
-                            st.rerun()
-            else:
-                _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="rsi_etf")
-                if _sh:
-                    st.caption("📌 Admin default data loaded automatically.")
-                else:
-                    st.caption("No ETF RSI scans saved yet.")
+                with st.expander("📉 ETF RSI Scans", expanded=False):
+                    rsi_e_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="rsi_etf")
+                    if rsi_e_sessions:
+                        for s in rsi_e_sessions:
+                            icon  = "📁" if "." in s["scan_name"] else "📝"
+                            label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                            ts    = s["created_at"][5:16]
+                            c_load, c_del = st.columns([5, 1])
+                            with c_load:
+                                if st.button(label, key=f"rsi_e_load_{s['id']}",
+                                             help=f"{s['scan_name']} — {ts}",
+                                             use_container_width=True):
+                                    _load_rsi_session(s, "rsi_etf")
+                                    st.rerun()
+                            with c_del:
+                                if st.button("🗑", key=f"rsi_e_del_{s['id']}", help="Delete"):
+                                    db.delete_scan_session(s["id"], user_phone)
+                                    st.rerun()
+                    else:
+                        _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="rsi_etf")
+                        if _sh:
+                            st.caption("📌 Admin default data loaded automatically.")
+                        else:
+                            st.caption("No ETF RSI scans saved yet.")
             st.markdown("---")
+
+        if user.get("is_admin"):
+            if st.button("⚙️ Admin Panel", use_container_width=True, type="primary", key="nav_admin"):
+                st.session_state.section = "admin"
+                st.rerun()
 
         if st.button("🚪 Logout", use_container_width=True):
             _tok = st.query_params.get("_s", "")
@@ -11345,6 +11359,42 @@ def render_general_strategy_screener():
 
 
 
+# ── Page banner ───────────────────────────────────────────────────────────────
+
+_SECTION_INFO = {
+    "fundamentals":        ("📊 Fundamentals Scanner",        "Fundamental analysis from Screener.in",                     ["Screener.in", "NSE", "BSE"]),
+    "technicals":          ("📈 Technical Analysis",          "DMA · EMA · GURU BUY · SMC Premium/Discount · ETF",        ["DMA", "EMA", "SMC", "ETF"]),
+    "guru_smart_business": ("🏪 GURU Smart Business",         "Smart money concepts and business screening",               ["SMC", "Live NSE"]),
+    "etf_strategy":        ("📊 ALL ETF Strategy",            "NSE listed ETF live data and analysis",                     ["NSE Live", "ETF"]),
+    "rsi_screener":        ("📉 RSI Screener",                "Relative Strength Index based stock screening",             ["RSI", "Momentum"]),
+    "base_price_screener": ("📐 Post RD Screener",            "Base price screener for stocks post RD events",             ["Base Price"]),
+    "turtle_trading":      ("🐢 Turtle Trading",              "Turtle trading strategy breakout screening",                ["Breakout", "Turtle"]),
+    "general_strategy":    ("🧭 General Strategy Screener",   "Darvas Box and general market strategy screening",          ["Darvas", "Pattern"]),
+    "my_holdings":         ("💼 My Holdings",                 "Portfolio holdings and P&L overview",                       ["Portfolio", "P&L"]),
+    "firstok_holdings":    ("🟢 Firstok Holdings",            "Firstok brokerage portfolio and P&L",                       ["Firstok", "Portfolio"]),
+    "definedge_holdings":  ("📊 Definedge Holdings",          "Definedge brokerage portfolio and P&L",                    ["Definedge", "Portfolio"]),
+    "dhan_holdings":       ("💫 Dhan Holdings",               "Dhan brokerage portfolio and P&L",                          ["Dhan", "Portfolio"]),
+    "zerodha_holdings":    ("🟡 Zerodha Holdings",            "Zerodha brokerage portfolio and P&L",                       ["Zerodha", "Portfolio"]),
+    "paiso_ka_jungle":     ("🌳 Firstock Paiso Ka Jungle",    "Firstock brokerage portfolio overview",                     ["Firstock", "Portfolio"]),
+    "admin":               ("⚙️ Admin Panel",                 "User management and system administration",                 ["Admin"]),
+}
+
+
+def _render_page_banner():
+    section = st.session_state.get("section", "fundamentals")
+    title, desc, badges = _SECTION_INFO.get(section, ("📊 GURU Scanner", "", []))
+    badges_html = "".join(f'<span class="guru-banner-badge">{b}</span>' for b in badges)
+    st.markdown(f"""
+<div class="guru-page-banner">
+    <div class="guru-banner-left">
+        <span class="banner-breadcrumb">GURU Scanner /</span>
+        <span class="banner-title">&nbsp;{title}</span>
+    </div>
+    <div class="guru-banner-right">{badges_html}</div>
+</div>
+""", unsafe_allow_html=True)
+
+
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 _init()
@@ -11354,6 +11404,7 @@ if not st.session_state.authenticated:
     render_login()
 else:
     render_sidebar()
+    _render_page_banner()
     section = st.session_state.section
     if section == "fundamentals":
         render_dashboard()

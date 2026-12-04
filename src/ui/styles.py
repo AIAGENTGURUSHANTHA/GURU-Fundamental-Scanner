@@ -1,270 +1,814 @@
 LIGHT_CSS = """
 <style>
-    /* ── Light Theme ──────────────────────────────────────────────────────── */
+    /* ── SAP-inspired Design Tokens (Light) ───────────────────────────── */
+    :root {
+        --sap-blue:        #0070f2;
+        --sap-blue-dark:   #005abf;
+        --sap-blue-bg:     rgba(0, 112, 242, 0.08);
+        --sap-blue-bg2:    rgba(0, 112, 242, 0.14);
+        --sap-brand-dark:  #1a2733;
+        --sap-bg:          #f5f7fa;
+        --sap-surface:     #ffffff;
+        --sap-border:      #d4dae4;
+        --sap-green:       #107e3e;
+        --sap-green-bg:    rgba(16, 126, 62, 0.10);
+        --sap-amber:       #c87400;
+        --sap-amber-bg:    rgba(200, 116, 0, 0.10);
+        --sap-red:         #bb0000;
+        --sap-red-bg:      rgba(187, 0, 0, 0.08);
+        --sap-purple:      #6914d0;
+        --sap-purple-bg:   rgba(105, 20, 208, 0.08);
+        --sap-text:        #32363a;
+        --sap-muted:       #6a7a8c;
+        --sap-shadow:      0 2px 10px rgba(0, 0, 0, 0.07);
+        --sap-radius:      10px;
+    }
+
+    /* ── App Background ─────────────────────────────────────────────────── */
     .stApp {
-        background-color: #f8f9fa;
+        background-color: var(--sap-bg);
     }
+
+    /* ── Sidebar ────────────────────────────────────────────────────────── */
     .stSidebar {
-        background-color: #ffffff !important;
-        border-right: 1px solid #e0e4ea;
+        background-color: var(--sap-surface) !important;
+        border-right: 1px solid var(--sap-border) !important;
     }
+
+    /* Main sidebar sections — give breathing room between them */
+    section[data-testid="stSidebar"] > div > [data-testid="stVerticalBlock"] {
+        gap: 0.55rem !important;
+    }
+    /* Nav items inside expanders — tight list, no wasted vertical space */
+    section[data-testid="stSidebar"] [data-testid="stExpander"] [data-testid="stVerticalBlock"] {
+        gap: 2px !important;
+    }
+    section[data-testid="stSidebar"] [data-testid="stExpander"] .element-container {
+        margin-bottom: 0 !important;
+        margin-top: 0 !important;
+    }
+
+    /* ── All sidebar buttons: left-align, compact, no box decoration ───── */
+    section[data-testid="stSidebar"] .stButton > button {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: flex-start !important;
+        text-align: left !important;
+        padding: 0.38rem 0.75rem !important;
+        min-height: unset !important;
+        height: auto !important;
+        width: 100% !important;
+        border-radius: 0 6px 6px 0 !important;
+        box-shadow: none !important;
+        transform: none !important;
+        transition: background 0.12s ease, border-color 0.12s ease !important;
+    }
+    /* Inner markdown container inside button */
+    section[data-testid="stSidebar"] .stButton > button [data-testid="stMarkdownContainer"] {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: flex-start !important;
+        width: 100% !important;
+        text-align: left !important;
+    }
+    section[data-testid="stSidebar"] .stButton > button [data-testid="stMarkdownContainer"] p {
+        text-align: left !important;
+        margin: 0 !important;
+        line-height: 1.4 !important;
+    }
+
+    /* Active (primary) nav button */
+    section[data-testid="stSidebar"] button[data-testid="baseButton-primary"],
+    section[data-testid="stSidebar"] .stButton > button[kind="primary"] {
+        background: var(--sap-blue-bg) !important;
+        color: var(--sap-blue) !important;
+        border: none !important;
+        border-left: 3px solid var(--sap-blue) !important;
+        font-weight: 700 !important;
+    }
+    section[data-testid="stSidebar"] button[data-testid="baseButton-primary"]:hover,
+    section[data-testid="stSidebar"] .stButton > button[kind="primary"]:hover {
+        background: var(--sap-blue-bg2) !important;
+    }
+
+    /* Inactive (secondary) nav button */
+    section[data-testid="stSidebar"] button[data-testid="baseButton-secondary"],
+    section[data-testid="stSidebar"] .stButton > button:not([kind="primary"]) {
+        background: transparent !important;
+        color: var(--sap-text) !important;
+        border: none !important;
+        border-left: 3px solid transparent !important;
+        font-weight: 400 !important;
+    }
+    section[data-testid="stSidebar"] button[data-testid="baseButton-secondary"]:hover,
+    section[data-testid="stSidebar"] .stButton > button:not([kind="primary"]):hover {
+        background: var(--sap-blue-bg) !important;
+        border-left-color: rgba(0, 112, 242, 0.4) !important;
+        color: var(--sap-blue) !important;
+    }
+
+    /* ── Sidebar expander section headers */
+    section[data-testid="stSidebar"] [data-testid="stExpander"] {
+        border: none !important;
+        background: transparent !important;
+    }
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary {
+        font-size: 0.75rem !important;
+        font-weight: 700 !important;
+        color: var(--sap-muted) !important;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        padding: 0.3rem 0 !important;
+    }
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary:hover {
+        color: var(--sap-blue) !important;
+    }
+
+    /* Scan type sub-labels inside expanders */
+    .guru-scan-label {
+        font-size: 0.68rem;
+        font-weight: 700;
+        color: var(--sap-muted);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        padding: 0.5rem 0.5rem 0.15rem;
+        margin-top: 0.1rem;
+        border-top: 1px solid var(--sap-border);
+        display: block;
+    }
+    .guru-scan-label:first-of-type,
+    .guru-scan-label-first {
+        border-top: none;
+        padding-top: 0.15rem;
+    }
+
+    /* ── Typography ─────────────────────────────────────────────────────── */
     h1, h2, h3, h4 {
-        color: #1f4e79;
+        color: var(--sap-brand-dark);
     }
-    /* Primary buttons */
+
+    /* ── Primary buttons (outside sidebar) ──────────────────────────────── */
     .stButton > button[kind="primary"],
     button[data-testid="baseButton-primary"] {
-        background: linear-gradient(135deg, #1f4e79 0%, #2e86ab 100%);
-        color: white;
-        border: none;
-        border-radius: 8px;
-        font-weight: 600;
-        transition: all 0.2s ease;
+        background: var(--sap-blue) !important;
+        color: white !important;
+        border: none !important;
+        border-radius: 6px !important;
+        font-weight: 600 !important;
+        transition: background 0.15s ease, box-shadow 0.15s ease !important;
     }
     .stButton > button[kind="primary"]:hover,
     button[data-testid="baseButton-primary"]:hover {
-        background: linear-gradient(135deg, #163a5f 0%, #1f6e94 100%);
+        background: var(--sap-blue-dark) !important;
+        box-shadow: 0 4px 14px rgba(0, 112, 242, 0.3) !important;
         transform: translateY(-1px);
-        box-shadow: 0 4px 12px rgba(31,78,121,0.3);
     }
+
     /* Secondary buttons */
     .stButton > button:not([kind="primary"]) {
-        border-radius: 8px;
-        border: 1px solid #c8d0da;
+        border-radius: 6px !important;
+        border: 1px solid var(--sap-border) !important;
+        color: var(--sap-text) !important;
     }
-    /* Inputs */
+
+    /* ── Inputs ──────────────────────────────────────────────────────────── */
     .stTextInput > div > div > input,
     .stTextArea > div > div > textarea {
-        border-radius: 8px;
-        border: 1px solid #c8d0da;
-        background-color: #ffffff;
+        border-radius: 6px !important;
+        border: 1px solid var(--sap-border) !important;
+        background-color: var(--sap-surface) !important;
     }
     .stTextInput > div > div > input:focus,
     .stTextArea > div > div > textarea:focus {
-        border-color: #1f4e79;
-        box-shadow: 0 0 0 2px rgba(31,78,121,0.12);
+        border-color: var(--sap-blue) !important;
+        box-shadow: 0 0 0 2px var(--sap-blue-bg) !important;
     }
-    /* Metric cards */
+
+    /* ── Metric cards ───────────────────────────────────────────────────── */
     div[data-testid="stMetric"] {
-        background: #ffffff;
-        border-radius: 12px;
+        background: var(--sap-surface);
+        border-radius: var(--sap-radius);
         padding: 1rem 1.25rem;
-        box-shadow: 0 2px 8px rgba(0,0,0,0.07);
-        border: 1px solid #e0e4ea;
+        box-shadow: var(--sap-shadow);
+        border: 1px solid var(--sap-border);
+        border-top: 3px solid var(--sap-blue);
     }
     div[data-testid="stMetricValue"] {
-        color: #1f4e79 !important;
+        color: var(--sap-blue) !important;
         font-weight: 700;
     }
-    /* DataFrame */
+    div[data-testid="stMetricLabel"] {
+        color: var(--sap-muted) !important;
+        font-size: 0.78rem !important;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+    }
+
+    /* ── DataFrame ──────────────────────────────────────────────────────── */
     .stDataFrame {
         border-radius: 8px;
         overflow: hidden;
-        box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+        box-shadow: var(--sap-shadow);
     }
-    /* Tabs */
+
+    /* ── Tabs — SAP card-tab style ──────────────────────────────────────── */
+    .stTabs [data-baseweb="tab-list"] {
+        background: transparent !important;
+        border-bottom: 2px solid var(--sap-border) !important;
+        gap: 3px !important;
+        padding-bottom: 0 !important;
+    }
     .stTabs [data-baseweb="tab"] {
-        font-weight: 600;
-        color: #666;
+        background: #eef2f7 !important;
+        border-radius: 8px 8px 0 0 !important;
+        padding: 7px 18px !important;
+        font-size: 0.83rem !important;
+        font-weight: 600 !important;
+        color: var(--sap-muted) !important;
+        border: 1px solid var(--sap-border) !important;
+        border-bottom: 2px solid var(--sap-border) !important;
+        margin-bottom: -2px !important;
+        transition: all 0.15s ease !important;
+    }
+    .stTabs [data-baseweb="tab"]:hover {
+        background: var(--sap-blue-bg) !important;
+        color: var(--sap-blue) !important;
+        border-color: rgba(0, 112, 242, 0.4) !important;
     }
     .stTabs [data-baseweb="tab"][aria-selected="true"] {
-        color: #1f4e79;
-        border-bottom-color: #1f4e79;
+        background: var(--sap-surface) !important;
+        color: var(--sap-blue) !important;
+        border-color: var(--sap-border) !important;
+        border-bottom-color: var(--sap-surface) !important;
+        border-top: 2px solid var(--sap-blue) !important;
     }
-    /* Alerts */
-    .stAlert { border-radius: 8px; }
-    /* Download buttons */
+    .stTabs [data-baseweb="tab-highlight"],
+    .stTabs [data-baseweb="tab-border"] {
+        display: none !important;
+    }
+
+    /* ── Alerts ─────────────────────────────────────────────────────────── */
+    .stAlert { border-radius: 8px !important; }
+
+    /* ── Download buttons ───────────────────────────────────────────────── */
     .stDownloadButton > button {
-        border-radius: 8px;
-        border: 1px solid #c8d0da;
+        border-radius: 6px !important;
+        border: 1px solid var(--sap-border) !important;
+        font-weight: 500;
     }
-    /* File uploader */
+
+    /* ── File uploader ──────────────────────────────────────────────────── */
     .stFileUploader {
-        border-radius: 8px;
+        border-radius: 8px !important;
     }
-    /* Progress bar */
+
+    /* ── Progress bar ───────────────────────────────────────────────────── */
     .stProgress > div > div {
-        background-color: #1f4e79;
+        background-color: var(--sap-blue) !important;
     }
-    /* Selectbox */
+
+    /* ── Selectbox ──────────────────────────────────────────────────────── */
     .stSelectbox > div > div {
-        border-radius: 8px;
-        border: 1px solid #c8d0da;
+        border-radius: 6px !important;
+        border: 1px solid var(--sap-border) !important;
     }
-    /* Toggle */
+
+    /* ── Toggle ─────────────────────────────────────────────────────────── */
     .stToggle {
-        accent-color: #1f4e79;
+        accent-color: var(--sap-blue);
     }
-    /* Mobile: expand login columns to full width */
+
+    /* ── Badge pills ────────────────────────────────────────────────────── */
+    .guru-badge {
+        display: inline-block;
+        padding: 2px 9px;
+        border-radius: 20px;
+        font-size: 0.74rem;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+    }
+    .guru-badge-green  { background: var(--sap-green-bg);  color: var(--sap-green);  }
+    .guru-badge-amber  { background: var(--sap-amber-bg);  color: var(--sap-amber);  }
+    .guru-badge-red    { background: var(--sap-red-bg);    color: var(--sap-red);    }
+    .guru-badge-blue   { background: var(--sap-blue-bg);   color: var(--sap-blue);   }
+    .guru-badge-purple { background: var(--sap-purple-bg); color: var(--sap-purple); }
+
+    /* ── Page banner ────────────────────────────────────────────────────── */
+    .guru-page-banner {
+        background: linear-gradient(135deg, #0070f2 0%, #005abf 55%, #1a2733 100%);
+        border-radius: var(--sap-radius);
+        padding: 0.8rem 1.4rem;
+        margin-bottom: 1.1rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+    .guru-banner-left {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+    }
+    .guru-banner-left .banner-breadcrumb {
+        font-size: 0.75rem;
+        color: rgba(255,255,255,0.65);
+        font-weight: 400;
+    }
+    .guru-banner-left .banner-title {
+        font-size: 1.05rem;
+        font-weight: 700;
+        color: white !important;
+    }
+    .guru-banner-right {
+        display: flex;
+        gap: 5px;
+        flex-wrap: wrap;
+        align-items: center;
+    }
+    .guru-banner-badge {
+        background: rgba(255,255,255,0.18);
+        color: white;
+        padding: 2px 10px;
+        border-radius: 20px;
+        font-size: 0.72rem;
+        font-weight: 600;
+        border: 1px solid rgba(255,255,255,0.28);
+        white-space: nowrap;
+    }
+
+    /* ── Sidebar brand header ───────────────────────────────────────────── */
+    .guru-sidebar-brand {
+        background: linear-gradient(135deg, #0070f2, #1a2733);
+        border-radius: 8px;
+        padding: 0.7rem 0.9rem;
+        margin-bottom: 0.4rem;
+        color: white;
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+    }
+    .guru-sidebar-brand .brand-icon {
+        font-size: 1.5rem;
+        line-height: 1;
+    }
+    .guru-sidebar-brand .brand-text .brand-title {
+        font-size: 0.88rem;
+        font-weight: 700;
+        color: white !important;
+        margin: 0;
+        line-height: 1.25;
+    }
+    .guru-sidebar-brand .brand-text .brand-version {
+        font-size: 0.68rem;
+        color: rgba(255,255,255,0.65);
+        margin: 0;
+    }
+
+    /* ── Mobile ─────────────────────────────────────────────────────────── */
     @media (max-width: 640px) {
         div[data-testid="column"] { min-width: 100% !important; flex: 1 1 100% !important; }
+        .guru-page-banner { flex-direction: column; align-items: flex-start; }
     }
 </style>
 """
 
 DARK_CSS = """
 <style>
-    /* ── Dark Theme ───────────────────────────────────────────────────────── */
-    .stApp {
-        background-color: #0d1117 !important;
-        color: #c9d1d9 !important;
+    /* ── SAP-inspired Design Tokens (Dark) ─────────────────────────────── */
+    :root {
+        --sap-blue:        #388bfd;
+        --sap-blue-dark:   #1f6feb;
+        --sap-blue-bg:     rgba(56, 139, 253, 0.12);
+        --sap-blue-bg2:    rgba(56, 139, 253, 0.20);
+        --sap-brand-dark:  #c9d1d9;
+        --sap-bg:          #0d1117;
+        --sap-surface:     #161b22;
+        --sap-border:      #30363d;
+        --sap-green:       #3fb950;
+        --sap-green-bg:    rgba(63, 185, 80, 0.12);
+        --sap-amber:       #d29922;
+        --sap-amber-bg:    rgba(210, 153, 34, 0.12);
+        --sap-red:         #f85149;
+        --sap-red-bg:      rgba(248, 81, 73, 0.12);
+        --sap-purple:      #bc8cff;
+        --sap-purple-bg:   rgba(188, 140, 255, 0.12);
+        --sap-text:        #c9d1d9;
+        --sap-muted:       #8b949e;
+        --sap-shadow:      0 2px 10px rgba(0, 0, 0, 0.3);
+        --sap-radius:      10px;
     }
+
+    /* ── App Background ─────────────────────────────────────────────────── */
+    .stApp {
+        background-color: var(--sap-bg) !important;
+        color: var(--sap-text) !important;
+    }
+
+    /* ── Sidebar ────────────────────────────────────────────────────────── */
     .stSidebar {
-        background-color: #161b22 !important;
-        border-right: 1px solid #30363d !important;
+        background-color: var(--sap-surface) !important;
+        border-right: 1px solid var(--sap-border) !important;
     }
     .stSidebar * {
-        color: #c9d1d9 !important;
+        color: var(--sap-text) !important;
     }
+
+    /* Main sidebar sections — give breathing room between them */
+    section[data-testid="stSidebar"] > div > [data-testid="stVerticalBlock"] {
+        gap: 0.55rem !important;
+    }
+    /* Nav items inside expanders — tight list, no wasted vertical space */
+    section[data-testid="stSidebar"] [data-testid="stExpander"] [data-testid="stVerticalBlock"] {
+        gap: 2px !important;
+    }
+    section[data-testid="stSidebar"] [data-testid="stExpander"] .element-container {
+        margin-bottom: 0 !important;
+        margin-top: 0 !important;
+    }
+
+    /* ── All sidebar buttons: left-align, compact, no box decoration ───── */
+    section[data-testid="stSidebar"] .stButton > button {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: flex-start !important;
+        text-align: left !important;
+        padding: 0.38rem 0.75rem !important;
+        min-height: unset !important;
+        height: auto !important;
+        width: 100% !important;
+        border-radius: 0 6px 6px 0 !important;
+        box-shadow: none !important;
+        transform: none !important;
+        transition: background 0.12s ease, border-color 0.12s ease !important;
+    }
+    /* Inner markdown container inside button */
+    section[data-testid="stSidebar"] .stButton > button [data-testid="stMarkdownContainer"] {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: flex-start !important;
+        width: 100% !important;
+        text-align: left !important;
+    }
+    section[data-testid="stSidebar"] .stButton > button [data-testid="stMarkdownContainer"] p {
+        text-align: left !important;
+        margin: 0 !important;
+        line-height: 1.4 !important;
+    }
+
+    /* Active (primary) nav button */
+    section[data-testid="stSidebar"] button[data-testid="baseButton-primary"],
+    section[data-testid="stSidebar"] .stButton > button[kind="primary"] {
+        background: var(--sap-blue-bg) !important;
+        color: var(--sap-blue) !important;
+        border: none !important;
+        border-left: 3px solid var(--sap-blue) !important;
+        font-weight: 700 !important;
+    }
+    section[data-testid="stSidebar"] button[data-testid="baseButton-primary"]:hover,
+    section[data-testid="stSidebar"] .stButton > button[kind="primary"]:hover {
+        background: var(--sap-blue-bg2) !important;
+    }
+
+    /* Inactive (secondary) nav button */
+    section[data-testid="stSidebar"] button[data-testid="baseButton-secondary"],
+    section[data-testid="stSidebar"] .stButton > button:not([kind="primary"]) {
+        background: transparent !important;
+        color: var(--sap-text) !important;
+        border: none !important;
+        border-left: 3px solid transparent !important;
+        font-weight: 400 !important;
+    }
+    section[data-testid="stSidebar"] button[data-testid="baseButton-secondary"]:hover,
+    section[data-testid="stSidebar"] .stButton > button:not([kind="primary"]):hover {
+        background: var(--sap-blue-bg) !important;
+        border-left-color: rgba(56, 139, 253, 0.5) !important;
+        color: var(--sap-blue) !important;
+    }
+
+    /* ── Sidebar expander section headers */
+    section[data-testid="stSidebar"] [data-testid="stExpander"] {
+        border: none !important;
+        background: transparent !important;
+    }
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary {
+        font-size: 0.75rem !important;
+        font-weight: 700 !important;
+        color: var(--sap-muted) !important;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        padding: 0.3rem 0 !important;
+    }
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary:hover {
+        color: var(--sap-blue) !important;
+    }
+
+    /* Scan type sub-labels inside expanders */
+    .guru-scan-label {
+        font-size: 0.68rem;
+        font-weight: 700;
+        color: var(--sap-muted);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        padding: 0.5rem 0.5rem 0.15rem;
+        margin-top: 0.1rem;
+        border-top: 1px solid var(--sap-border);
+        display: block;
+    }
+    .guru-scan-label:first-of-type,
+    .guru-scan-label-first {
+        border-top: none;
+        padding-top: 0.15rem;
+    }
+
+    /* ── Typography ─────────────────────────────────────────────────────── */
     h1, h2, h3, h4 {
-        color: #58a6ff !important;
+        color: var(--sap-blue) !important;
     }
     p, span, label, .stMarkdown {
-        color: #c9d1d9 !important;
+        color: var(--sap-text) !important;
     }
-    /* Primary buttons */
+
+    /* ── Primary buttons (outside sidebar) ──────────────────────────────── */
     .stButton > button[kind="primary"],
     button[data-testid="baseButton-primary"] {
-        background: linear-gradient(135deg, #1f6feb 0%, #388bfd 100%) !important;
+        background: linear-gradient(135deg, var(--sap-blue-dark) 0%, var(--sap-blue) 100%) !important;
         color: white !important;
         border: none !important;
-        border-radius: 8px;
-        font-weight: 600;
-        transition: all 0.2s ease;
+        border-radius: 6px !important;
+        font-weight: 600 !important;
     }
-    .stButton > button[kind="primary"]:hover {
+    .stButton > button[kind="primary"]:hover,
+    button[data-testid="baseButton-primary"]:hover {
         background: linear-gradient(135deg, #1158c7 0%, #2a7ae8 100%) !important;
+        box-shadow: 0 4px 14px rgba(31, 111, 235, 0.4) !important;
         transform: translateY(-1px);
-        box-shadow: 0 4px 12px rgba(31,111,235,0.4);
     }
-    /* All buttons */
+
+    /* All buttons dark mode */
     .stButton > button {
-        background-color: #21262d !important;
-        color: #c9d1d9 !important;
-        border: 1px solid #30363d !important;
-        border-radius: 8px;
+        background-color: var(--sap-surface) !important;
+        color: var(--sap-text) !important;
+        border: 1px solid var(--sap-border) !important;
+        border-radius: 6px !important;
     }
-    /* Inputs */
+
+    /* ── Inputs ──────────────────────────────────────────────────────────── */
     .stTextInput > div > div > input {
-        background-color: #161b22 !important;
-        color: #c9d1d9 !important;
-        border: 1px solid #30363d !important;
-        border-radius: 8px;
+        background-color: var(--sap-surface) !important;
+        color: var(--sap-text) !important;
+        border: 1px solid var(--sap-border) !important;
+        border-radius: 6px !important;
     }
     .stTextArea > div > div > textarea {
-        background-color: #161b22 !important;
-        color: #c9d1d9 !important;
-        border: 1px solid #30363d !important;
-        border-radius: 8px;
+        background-color: var(--sap-surface) !important;
+        color: var(--sap-text) !important;
+        border: 1px solid var(--sap-border) !important;
+        border-radius: 6px !important;
     }
     .stTextInput > div > div > input:focus,
     .stTextArea > div > div > textarea:focus {
-        border-color: #58a6ff !important;
-        box-shadow: 0 0 0 2px rgba(88,166,255,0.15) !important;
+        border-color: var(--sap-blue) !important;
+        box-shadow: 0 0 0 2px var(--sap-blue-bg) !important;
     }
-    /* Selectbox */
+
+    /* ── Selectbox ──────────────────────────────────────────────────────── */
     .stSelectbox > div > div {
-        background-color: #161b22 !important;
-        color: #c9d1d9 !important;
-        border: 1px solid #30363d !important;
-        border-radius: 8px;
+        background-color: var(--sap-surface) !important;
+        color: var(--sap-text) !important;
+        border: 1px solid var(--sap-border) !important;
+        border-radius: 6px !important;
     }
-    /* Metric cards */
+
+    /* ── Metric cards ───────────────────────────────────────────────────── */
     div[data-testid="stMetric"] {
-        background-color: #161b22 !important;
-        border-radius: 12px !important;
+        background-color: var(--sap-surface) !important;
+        border-radius: var(--sap-radius) !important;
         padding: 1rem 1.25rem !important;
-        border: 1px solid #30363d !important;
+        border: 1px solid var(--sap-border) !important;
+        border-top: 3px solid var(--sap-blue) !important;
     }
     div[data-testid="stMetric"] * {
-        color: #c9d1d9 !important;
+        color: var(--sap-text) !important;
     }
     div[data-testid="stMetricValue"] {
-        color: #58a6ff !important;
+        color: var(--sap-blue) !important;
         font-weight: 700 !important;
     }
-    /* DataFrame */
+    div[data-testid="stMetricLabel"] {
+        color: var(--sap-muted) !important;
+        font-size: 0.78rem !important;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+    }
+
+    /* ── DataFrame ──────────────────────────────────────────────────────── */
     .stDataFrame {
-        background-color: #161b22 !important;
+        background-color: var(--sap-surface) !important;
         border-radius: 8px;
     }
-    /* Tabs */
+
+    /* ── Tabs — dark SAP card-tab style ─────────────────────────────────── */
+    .stTabs [data-baseweb="tab-list"] {
+        background: transparent !important;
+        border-bottom: 2px solid var(--sap-border) !important;
+        gap: 3px !important;
+        padding-bottom: 0 !important;
+    }
     .stTabs [data-baseweb="tab"] {
-        color: #8b949e !important;
-        font-weight: 600;
+        background: var(--sap-surface) !important;
+        border-radius: 8px 8px 0 0 !important;
+        padding: 7px 18px !important;
+        font-size: 0.83rem !important;
+        font-weight: 600 !important;
+        color: var(--sap-muted) !important;
+        border: 1px solid var(--sap-border) !important;
+        border-bottom: 2px solid var(--sap-border) !important;
+        margin-bottom: -2px !important;
+        transition: all 0.15s ease !important;
+    }
+    .stTabs [data-baseweb="tab"]:hover {
+        background: var(--sap-blue-bg) !important;
+        color: var(--sap-blue) !important;
+        border-color: rgba(56, 139, 253, 0.4) !important;
     }
     .stTabs [data-baseweb="tab"][aria-selected="true"] {
-        color: #58a6ff !important;
+        background: var(--sap-bg) !important;
+        color: var(--sap-blue) !important;
+        border-color: var(--sap-border) !important;
+        border-bottom-color: var(--sap-bg) !important;
+        border-top: 2px solid var(--sap-blue) !important;
+    }
+    .stTabs [data-baseweb="tab-highlight"],
+    .stTabs [data-baseweb="tab-border"] {
+        display: none !important;
     }
     .stTabs [data-baseweb="tab-list"] {
-        background-color: #161b22 !important;
-        border-bottom: 1px solid #30363d !important;
+        background-color: var(--sap-bg) !important;
     }
-    /* Alerts */
+
+    /* ── Alerts ─────────────────────────────────────────────────────────── */
     .stAlert {
         border-radius: 8px !important;
-        background-color: #161b22 !important;
-        border: 1px solid #30363d !important;
+        background-color: var(--sap-surface) !important;
+        border: 1px solid var(--sap-border) !important;
     }
     div[data-testid="stNotificationContentSuccess"] {
-        background-color: #1a3a1a !important;
+        background-color: rgba(16, 126, 62, 0.15) !important;
     }
     div[data-testid="stNotificationContentError"] {
-        background-color: #3a1a1a !important;
+        background-color: rgba(187, 0, 0, 0.15) !important;
     }
     div[data-testid="stNotificationContentWarning"] {
-        background-color: #2d2305 !important;
+        background-color: rgba(200, 116, 0, 0.15) !important;
     }
     div[data-testid="stNotificationContentInfo"] {
-        background-color: #0d2137 !important;
+        background-color: rgba(56, 139, 253, 0.12) !important;
     }
-    /* Checkboxes & Radios */
+
+    /* ── Checkboxes & Radios ────────────────────────────────────────────── */
     .stCheckbox span,
     .stRadio span {
-        color: #c9d1d9 !important;
+        color: var(--sap-text) !important;
     }
-    /* File uploader */
+
+    /* ── File uploader ──────────────────────────────────────────────────── */
     .stFileUploader {
-        background-color: #161b22 !important;
-        border: 1px dashed #30363d !important;
+        background-color: var(--sap-surface) !important;
+        border: 1px dashed var(--sap-border) !important;
         border-radius: 8px !important;
     }
     .stFileUploader * {
-        color: #c9d1d9 !important;
+        color: var(--sap-text) !important;
     }
-    /* Progress bar */
+
+    /* ── Progress bar ───────────────────────────────────────────────────── */
     .stProgress > div > div {
-        background-color: #1f6feb !important;
+        background-color: var(--sap-blue) !important;
     }
-    /* Download button */
+
+    /* ── Download button ────────────────────────────────────────────────── */
     .stDownloadButton > button {
-        background-color: #21262d !important;
-        color: #58a6ff !important;
-        border: 1px solid #30363d !important;
-        border-radius: 8px;
+        background-color: var(--sap-surface) !important;
+        color: var(--sap-blue) !important;
+        border: 1px solid var(--sap-border) !important;
+        border-radius: 6px !important;
     }
-    /* HR */
+
+    /* ── HR ─────────────────────────────────────────────────────────────── */
     hr {
-        border-color: #30363d !important;
+        border-color: var(--sap-border) !important;
     }
-    /* Form elements background */
+
+    /* ── Form elements ──────────────────────────────────────────────────── */
     .stForm {
-        background-color: #161b22 !important;
-        border: 1px solid #30363d !important;
+        background-color: var(--sap-surface) !important;
+        border: 1px solid var(--sap-border) !important;
         border-radius: 12px;
         padding: 1.5rem;
     }
-    /* Toggle */
+
+    /* ── Toggle ─────────────────────────────────────────────────────────── */
     .stToggle {
-        accent-color: #58a6ff;
+        accent-color: var(--sap-blue);
     }
-    /* Caption */
+
+    /* ── Caption ────────────────────────────────────────────────────────── */
     .stCaption {
-        color: #8b949e !important;
+        color: var(--sap-muted) !important;
     }
-    /* Mobile: expand login columns to full width */
+
+    /* ── Badge pills ────────────────────────────────────────────────────── */
+    .guru-badge {
+        display: inline-block;
+        padding: 2px 9px;
+        border-radius: 20px;
+        font-size: 0.74rem;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+    }
+    .guru-badge-green  { background: var(--sap-green-bg);  color: var(--sap-green);  }
+    .guru-badge-amber  { background: var(--sap-amber-bg);  color: var(--sap-amber);  }
+    .guru-badge-red    { background: var(--sap-red-bg);    color: var(--sap-red);    }
+    .guru-badge-blue   { background: var(--sap-blue-bg);   color: var(--sap-blue);   }
+    .guru-badge-purple { background: var(--sap-purple-bg); color: var(--sap-purple); }
+
+    /* ── Page banner ────────────────────────────────────────────────────── */
+    .guru-page-banner {
+        background: linear-gradient(135deg, #1f6feb 0%, #163a5f 55%, #0d1117 100%);
+        border-radius: var(--sap-radius);
+        padding: 0.8rem 1.4rem;
+        margin-bottom: 1.1rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+    .guru-banner-left {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+    }
+    .guru-banner-left .banner-breadcrumb {
+        font-size: 0.75rem;
+        color: rgba(255,255,255,0.55);
+        font-weight: 400;
+    }
+    .guru-banner-left .banner-title {
+        font-size: 1.05rem;
+        font-weight: 700;
+        color: white !important;
+    }
+    .guru-banner-right {
+        display: flex;
+        gap: 5px;
+        flex-wrap: wrap;
+        align-items: center;
+    }
+    .guru-banner-badge {
+        background: rgba(255,255,255,0.14);
+        color: rgba(255,255,255,0.9);
+        padding: 2px 10px;
+        border-radius: 20px;
+        font-size: 0.72rem;
+        font-weight: 600;
+        border: 1px solid rgba(255,255,255,0.22);
+        white-space: nowrap;
+    }
+
+    /* ── Sidebar brand header ───────────────────────────────────────────── */
+    .guru-sidebar-brand {
+        background: linear-gradient(135deg, #1f6feb, #0d1117);
+        border-radius: 8px;
+        padding: 0.7rem 0.9rem;
+        margin-bottom: 0.4rem;
+        color: white;
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+    }
+    .guru-sidebar-brand .brand-icon {
+        font-size: 1.5rem;
+        line-height: 1;
+    }
+    .guru-sidebar-brand .brand-text .brand-title {
+        font-size: 0.88rem;
+        font-weight: 700;
+        color: white !important;
+        margin: 0;
+        line-height: 1.25;
+    }
+    .guru-sidebar-brand .brand-text .brand-version {
+        font-size: 0.68rem;
+        color: rgba(255,255,255,0.6);
+        margin: 0;
+    }
+
+    /* ── Mobile ─────────────────────────────────────────────────────────── */
     @media (max-width: 640px) {
         div[data-testid="column"] { min-width: 100% !important; flex: 1 1 100% !important; }
+        .guru-page-banner { flex-direction: column; align-items: flex-start; }
     }
 </style>
 """
