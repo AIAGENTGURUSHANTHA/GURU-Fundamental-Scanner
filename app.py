@@ -5972,7 +5972,7 @@ def _holding_pnl(h: dict, live_prices: dict) -> tuple:
         sell_qty   = float(h.get("sell_qty") or h.get("buy_qty") or 0)
         sell_price = float(h.get("sell_price") or 0)
         invested   = buy_price * sell_qty
-        pnl_amt    = round((sell_price - buy_price) * sell_qty, 2)  # Actual booked profit (not gross proceeds)
+        pnl_amt    = round(sell_price * sell_qty, 2)  # Booked Profit = full sell proceeds (base investment stays unchanged)
         pnl_pct    = round(((sell_price - buy_price) / buy_price * 100) if buy_price else 0, 2)
         try:
             d1   = _date.fromisoformat(h["buy_date"])
@@ -5987,7 +5987,7 @@ def _holding_pnl(h: dict, live_prices: dict) -> tuple:
         s_qty    = float(h["sell_qty"])
         invested = buy_price * s_qty
         sell_val = float(h["sell_price"]) * s_qty
-        pnl_amt  = round(sell_val - invested, 2)                                                   # actual profit (sell proceeds − cost)
+        pnl_amt  = round(sell_val, 2)                                                      # Booked Profit = full sell proceeds
         pnl_pct  = round(((float(h["sell_price"]) - buy_price) / buy_price * 100) if buy_price else 0, 2)
         try:
             d1   = _date.fromisoformat(h["buy_date"])
@@ -6710,9 +6710,9 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
         base_investment = sum(cost for cost, _qty in _sn_buy.values())
         _remaining_cost = sum(_sn_rc.values())
         _avg_bp_map     = {_s: _c / _q for _s, (_c, _q) in _sn_buy.items() if _q > 0}
-        # Booked Profit = (sell_price − avg_buy_price) × sell_qty  [net realised profit]
+        # Booked Profit = full sell proceeds (base investment stays locked at gross, so proceeds = booked profit)
         total_booked_pnl = sum(
-            (float(h.get("sell_price") or 0) - _avg_bp_map.get(h["symbol"], 0))
+            float(h.get("sell_price") or 0)
             * float(h.get("sell_qty") or h.get("buy_qty") or 0)
             for h in sell_rows
         )
