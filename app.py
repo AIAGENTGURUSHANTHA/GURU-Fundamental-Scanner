@@ -7585,7 +7585,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
             "P&L (₹)":         pnl_amt   if t_type == "BUY"  else None,
             "P&L %":           pnl_pct   if t_type == "BUY"  else None,
             "Booked Profit (₹)": pnl_amt if t_type == "SELL" else None,
-            "Total Booked Profit (₹)": _ss["booked_profit"] if t_type == "SELL" else None,
+            "Total Booked Profit (₹)": _ss["booked_profit"] if t_type == "SELL" else 0.0,
             "Days":            days                       if t_type == "BUY"  else None,
             "Sell Date":       h.get("sell_date") or "—",
             "Sell Price (₹)":  h.get("sell_price"),
