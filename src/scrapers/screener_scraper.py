@@ -154,6 +154,7 @@ class ScreenerScraper(BaseScraper):
 
             self._extract_name(soup, data)
             self._extract_company_links(soup, data)
+            self._extract_sector(soup, data)
             self._extract_top_ratios(soup, data)
             self._extract_price_meta(soup, data)
             self._extract_ratios_table(soup, data)
@@ -200,6 +201,37 @@ class ScreenerScraper(BaseScraper):
             data["bse_code"] = m_bse.group(1)
         if m_nse:
             data["nse_code"] = m_nse.group(1)
+
+    def _extract_sector(self, soup: BeautifulSoup, data: dict) -> None:
+        """Extract sector/industry from screener.in company page."""
+        top = (
+            soup.find("section", id="company-top")
+            or soup.find("div", id="company-top")
+            or soup.find("div", class_=re.compile(r"company[-_]top", re.I))
+            or soup.body
+        )
+        if not top:
+            return
+        _skip = {"bse", "nse", "nifty", "export", "chart", "login", "peers", "compare",
+                 "concall", "annual", "quarterly", "share"}
+        for a in top.find_all("a", href=True):
+            href = str(a.get("href", ""))
+            text = a.get_text(strip=True)
+            if not text or not (2 < len(text) < 60):
+                continue
+            if any(s in text.lower() for s in _skip):
+                continue
+            if "/screens/" in href or "/industry/" in href or "/sector/" in href:
+                data["sector"] = text
+                return
+        # Fallback: data-* attributes
+        for attr in ("data-industry", "data-sector"):
+            tag = soup.find(True, attrs={attr: True})
+            if tag:
+                val = tag.get(attr, "").strip()
+                if val:
+                    data["sector"] = val
+                    return
 
     def _extract_top_ratios(self, soup: BeautifulSoup, data: dict) -> None:
         # Scan every container that holds name/number span pairs —
@@ -498,6 +530,12 @@ class ScreenerScraper(BaseScraper):
             if ebitda and ebitda > 0 and mcap_cr and mcap_cr > 0:
                 ev = mcap_cr + borrowings_cr
                 data["ev_ebitda"] = round(ev / ebitda, 1)
+
+        # ── Enterprise Value (Cr) = Market Cap + Borrowings ──────────────────
+        _mcap_cr  = data.get("market_cap_cr")
+        _borr_cr  = data.get("borrowings_cr") or 0
+        if _mcap_cr:
+            data["enterprise_value_cr"] = round(_mcap_cr + _borr_cr, 2)
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 

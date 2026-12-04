@@ -1282,105 +1282,70 @@ def _load_ltha_session(s: dict) -> None:
 
 
 def _do_ltha_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
-    """Fetch price data for Long Term Holding Stocks Analysis via yfinance."""
+    """Fetch LTHA fundamental data from Screener.in."""
     import threading
+    from src.scrapers.screener_scraper import ScreenerScraper
 
     slot = st.empty()
     slot.markdown(
-        _spinner_html(f"⏳ Fetching data for {len(symbols)} symbol(s)…"),
+        _spinner_html(f"⏳ Fetching data from Screener.in for {len(symbols)} symbol(s)…"),
         unsafe_allow_html=True,
     )
 
+    scraper = ScreenerScraper()
+    scraper._ensure_session()   # authenticate once before parallel fetch
+
     results = [None] * len(symbols)
-    done    = [0]
     lock    = threading.Lock()
 
     def _fetch_one(args):
         idx, sym = args
         rec = {
             "number": idx + 1, "symbol": sym, "company_name": sym,
-            "current_price": None, "prev_close": None, "pct_change": None,
+            "sector": None, "current_price": None,
+            "market_cap_cr": None, "book_value": None,
+            "roe": None, "ronw": None, "pledged_pct": None,
+            "eps": None, "enterprise_value_cr": None,
+            "revenue_cr": None, "nsps": None,
+            "pb_ratio": None, "stock_pe": None,
+            "pronw": None, "pnsps": None, "ltvi": None,
             "ref_date": None, "error": None,
         }
         try:
-            import yfinance as yf
-            from datetime import date as _d, timedelta as _td
-
-            _t = yf.Ticker(f"{sym}.NS")
-
-            if ref_date is not None:
-                _end   = ref_date if isinstance(ref_date, _d) else _d.fromisoformat(str(ref_date))
-                _start = _end - _td(days=10)
-                _hist  = _t.history(start=str(_start), end=str(_end + _td(days=1)),
-                                    interval="1d", auto_adjust=True)
+            data = scraper.fetch_company_data(sym)
+            if data is None:
+                rec["error"] = f"No data found for {sym} on Screener.in"
             else:
-                _hist = _t.history(period="5d", interval="1d", auto_adjust=True)
-
-            if _hist is None or _hist.empty:
-                rec["error"] = "No data from NSE/Yahoo Finance"
-                with lock:
-                    results[idx] = rec
-                    done[0] += 1
-                return
-
-            if _hist.index.tz is not None:
-                _hist.index = _hist.index.tz_localize(None)
-            _hist = _hist.sort_index()
-
-            if ref_date is not None:
-                _clip = ref_date if isinstance(ref_date, _d) else _d.fromisoformat(str(ref_date))
-                _hist = _hist[_hist.index.date <= _clip]
-                if _hist.empty:
-                    rec["error"] = f"No trading data on or before {ref_date}"
-                    with lock:
-                        results[idx] = rec
-                        done[0] += 1
-                    return
-
-            if len(_hist) >= 1:
-                rec["ref_date"] = str(_hist.index[-1].date())
-
-            if ref_date is not None:
-                _cp = float(_hist["Close"].iloc[-1]) if len(_hist) >= 1 else None
-                _pc = float(_hist["Close"].iloc[-2]) if len(_hist) >= 2 else None
-            else:
-                _fi = _t.fast_info
-                _cp = None
-                _pc = None
-                try:
-                    _cp = float(getattr(_fi, "last_price",     None) or 0) or None
-                    _pc = float(getattr(_fi, "previous_close", None) or 0) or None
-                except Exception:
-                    pass
-                if not _cp and len(_hist) >= 1:
-                    _cp = float(_hist["Close"].iloc[-1])
-                if not _pc and len(_hist) >= 2:
-                    _pc = float(_hist["Close"].iloc[-2])
-
-            rec["current_price"] = round(float(_cp), 2) if _cp else None
-            rec["prev_close"]    = round(float(_pc), 2) if _pc else None
-            if rec["current_price"] and rec["prev_close"] and rec["prev_close"] > 0:
-                rec["pct_change"] = round(
-                    (rec["current_price"] - rec["prev_close"]) / rec["prev_close"] * 100, 2
-                )
-
-            # Try to get company name
-            try:
-                _info = _t.fast_info
-                _cn   = getattr(_info, "company_name", None) or getattr(_info, "name", None)
-                if _cn:
-                    rec["company_name"] = str(_cn)
-            except Exception:
-                pass
-
+                rec["company_name"]       = data.get("company_name") or sym
+                rec["sector"]             = data.get("sector")
+                rec["current_price"]      = data.get("current_price")
+                rec["market_cap_cr"]      = data.get("market_cap_cr")
+                rec["book_value"]         = data.get("book_value")
+                rec["roe"]                = data.get("roe")
+                rec["ronw"]               = data.get("ronw") or data.get("roe")
+                rec["pledged_pct"]        = data.get("pledged_pct")
+                rec["eps"]                = data.get("eps") or data.get("eps_ttm")
+                rec["enterprise_value_cr"]= data.get("enterprise_value_cr")
+                rec["revenue_cr"]         = data.get("revenue_cr")
+                rec["nsps"]               = data.get("nsps")
+                rec["pb_ratio"]           = data.get("pb_ratio")
+                rec["stock_pe"]           = data.get("stock_pe")
+                rec["pronw"]              = data.get("pronw")
+                rec["pnsps"]              = data.get("pnsps")
+                # LTVI = P/B + P/E + PRONW + PNSPS
+                _pb    = rec["pb_ratio"]  or 0
+                _pe    = rec["stock_pe"]  or 0
+                _pronw = rec["pronw"]     or 0
+                _pnsps = rec["pnsps"]     or 0
+                if any([rec["pb_ratio"], rec["stock_pe"], rec["pronw"], rec["pnsps"]]):
+                    rec["ltvi"] = round(_pb + _pe + _pronw + _pnsps, 2)
         except Exception as exc:
             rec["error"] = str(exc)
 
         with lock:
             results[idx] = rec
-            done[0] += 1
 
-    with ThreadPoolExecutor(max_workers=20) as ex:
+    with ThreadPoolExecutor(max_workers=8) as ex:
         list(ex.map(_fetch_one, enumerate(symbols)))
 
     slot.empty()
@@ -12249,40 +12214,71 @@ def render_ltha() -> None:
         # ── Table ─────────────────────────────────────────────────────────────
         rows = []
         for d in data:
-            _pct = d.get("pct_change")
-            _pct_str = (
-                f"{'▲' if _pct >= 0 else '▼'} {abs(_pct):.2f}%"
-                if _pct is not None else "—"
-            )
+            _pb    = d.get("pb_ratio")
+            _pe    = d.get("stock_pe")
+            _pronw = d.get("pronw")
+            _pnsps = d.get("pnsps")
+            _ltvi  = d.get("ltvi")
             rows.append({
-                "#":             d.get("number"),
-                "Symbol":        d.get("symbol"),
-                "Company Name":  d.get("company_name") or d.get("symbol"),
-                "Current Price": d.get("current_price"),
-                "Prev Close":    d.get("prev_close"),
-                "% Change":      _pct_str,
-                "_pct_raw":      _pct,
+                "#":                    d.get("number"),
+                "Symbol":               d.get("symbol"),
+                "Company Name":         d.get("company_name") or d.get("symbol"),
+                "Sector":               d.get("sector") or "—",
+                "Current Price (₹)":    d.get("current_price"),
+                "Market Cap (Cr)":      d.get("market_cap_cr"),
+                "Book Value (₹)":       d.get("book_value"),
+                "ROE / RONW %":         d.get("ronw") or d.get("roe"),
+                "Pledged %":            d.get("pledged_pct"),
+                "EPS (₹)":              d.get("eps"),
+                "Enterprise Value (Cr)":d.get("enterprise_value_cr"),
+                "Sales (Cr)":           d.get("revenue_cr"),
+                "NSPS (₹)":             d.get("nsps"),
+                "RONW %":               d.get("ronw"),
+                "P/B":                  _pb,
+                "P/E":                  _pe,
+                "PRONW":                _pronw,
+                "PNSPS":                _pnsps,
+                "LTVI":                 _ltvi,
             })
 
         df_ltha = pd.DataFrame(rows)
-        for _col in ("Current Price", "Prev Close"):
+        _num_cols = [
+            "Current Price (₹)", "Market Cap (Cr)", "Book Value (₹)", "ROE / RONW %",
+            "Pledged %", "EPS (₹)", "Enterprise Value (Cr)", "Sales (Cr)", "NSPS (₹)",
+            "RONW %", "P/B", "P/E", "PRONW", "PNSPS", "LTVI",
+        ]
+        for _col in _num_cols:
             if _col in df_ltha.columns:
                 df_ltha[_col] = pd.to_numeric(df_ltha[_col], errors="coerce")
 
-        def _ltha_pct_style(val):
-            if isinstance(val, str) and val.startswith("▲"):
-                return "color: #16a34a; font-weight: 700"
-            if isinstance(val, str) and val.startswith("▼"):
-                return "color: #dc2626; font-weight: 700"
-            return ""
+        # Sort: LTVI ascending first, then Market Cap descending
+        df_ltha = df_ltha.sort_values(
+            ["LTVI", "Market Cap (Cr)"],
+            ascending=[True, False],
+            na_position="last",
+        ).reset_index(drop=True)
+
+        def _ltha_num_fmt(v):
+            return f"{v:,.2f}" if pd.notna(v) else "—"
 
         styled_ltha = (
-            df_ltha.drop(columns=["_pct_raw"], errors="ignore")
-            .style
-            .map(_ltha_pct_style, subset=["% Change"])
+            df_ltha.style
             .format({
-                "Current Price": lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
-                "Prev Close":    lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
+                "Current Price (₹)":     lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
+                "Market Cap (Cr)":        _ltha_num_fmt,
+                "Book Value (₹)":         lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
+                "ROE / RONW %":           lambda v: f"{v:.2f}%" if pd.notna(v) else "—",
+                "Pledged %":              lambda v: f"{v:.2f}%" if pd.notna(v) else "—",
+                "EPS (₹)":                lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
+                "Enterprise Value (Cr)":  _ltha_num_fmt,
+                "Sales (Cr)":             _ltha_num_fmt,
+                "NSPS (₹)":               lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
+                "RONW %":                 lambda v: f"{v:.2f}%" if pd.notna(v) else "—",
+                "P/B":                    _ltha_num_fmt,
+                "P/E":                    _ltha_num_fmt,
+                "PRONW":                  _ltha_num_fmt,
+                "PNSPS":                  _ltha_num_fmt,
+                "LTVI":                   _ltha_num_fmt,
             }, na_rep="—")
         )
         st.dataframe(styled_ltha, hide_index=True, use_container_width=True)
@@ -12297,7 +12293,7 @@ def render_ltha() -> None:
 
 _SECTION_INFO = {
     "fundamentals":        ("📊 Fundamentals Scanner",        "Fundamental analysis from Screener.in",                     ["Screener.in", "NSE", "BSE"]),
-    "ltha":                ("📈 Long Term Holding Stocks Analysis", "Long-term stock analysis with price data via NSE/Yahoo Finance", ["NSE", "YFinance", "Long Term"]),
+    "ltha":                ("📈 Long Term Holding Stocks Analysis", "Fundamental analysis via Screener.in — LTVI ranking", ["Screener.in", "Long Term"]),
     "technicals":          ("📈 Technical Analysis",          "DMA · EMA · GURU BUY · SMC Premium/Discount · ETF",        ["DMA", "EMA", "SMC", "ETF"]),
     "guru_smart_business": ("🏪 GURU Smart Business",         "Smart money concepts and business screening",               ["SMC", "Live NSE"]),
     "etf_strategy":        ("📊 ALL ETF Strategy",            "NSE listed ETF live data and analysis",                     ["NSE Live", "ETF"]),
