@@ -7199,8 +7199,8 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
             _pnl_op = 0.0
             if _live and _net_qty_sym > 0:
                 _cur_val_op = _live * _net_qty_sym
-                _pnl_op     = _cur_val_op - _base_inv_sym   # current remaining value vs original total buy cost
-                _pnl_pct_op = (_pnl_op / _base_inv_sym * 100) if _base_inv_sym else 0
+                _pnl_op     = _cur_val_op - _rem_cost_sym   # current remaining value vs cost basis of remaining shares only
+                _pnl_pct_op = (_pnl_op / _rem_cost_sym * 100) if _rem_cost_sym else 0
                 bg_col = _g if _pnl_op >= 0 else _r
                 fc_col = _gc if _pnl_op >= 0 else _rc
                 pnl_label     = f"₹{_pnl_op:+,.2f} ({_pnl_pct_op:+.2f}%)"
@@ -7258,7 +7258,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
             with oc4:
                 st.markdown(
                     f"<div style='font-size:0.82rem;color:#64748b;'>Base Investment</div>"
-                    f"<div style='font-weight:600;'>₹{_base_inv_sym:,.2f}</div>",
+                    f"<div style='font-weight:600;'>₹{_rem_cost_sym:,.2f}</div>",
                     unsafe_allow_html=True,
                 )
             with oc5:
