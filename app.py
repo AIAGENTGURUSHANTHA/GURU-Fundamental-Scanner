@@ -6722,10 +6722,10 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
             if _lv and _nq > 0:
                 cur_val_open += _lv * _nq
                 priced_cnt   += 1
-        # Unrealized P&L (remaining shares only) — used for metric strip / Profit Alert / QTY to Sell
-        _unrealized_pnl = cur_val_open - _remaining_cost
-        # Virtual P&L = current value of remaining shares vs their cost basis (not total historical)
-        virt_pnl_total  = cur_val_open - _remaining_cost
+        # Unrealized P&L vs gross base investment (gross never changes after sells)
+        _unrealized_pnl = cur_val_open - base_investment
+        # Virtual P&L = current value of remaining shares vs original total investment
+        virt_pnl_total  = cur_val_open - base_investment
         has_prices     = priced_cnt > 0
 
         # Card styling
@@ -6737,7 +6737,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
             bg_c  = ("rgba(20,83,45,0.35)" if pos else "rgba(69,10,10,0.35)") if dark else \
                     ("rgba(220,252,231,0.7)" if pos else "rgba(254,226,226,0.7)")
             txt_c = ("#4ade80" if pos else "#f87171") if dark else ("#15803d" if pos else "#b91c1c")
-            pct   = (virt_pnl_total / _remaining_cost * 100) if _remaining_cost else 0
+            pct   = (virt_pnl_total / base_investment * 100) if base_investment else 0
             pnl_str = f"₹{virt_pnl_total:+,.2f} &nbsp; ({pct:+.2f}%)"
             price_note = f"{priced_cnt} of {len(open_buy)} positions priced"
         else:
@@ -6760,7 +6760,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
   </div>
   <div style="text-align:center;">
     <div style="font-size:0.76rem;color:{lbl_c};">Base Investment</div>
-    <div style="font-size:1.1rem;font-weight:700;">₹{_remaining_cost:,.2f}</div>
+    <div style="font-size:1.1rem;font-weight:700;">₹{base_investment:,.2f}</div>
   </div>
   <div style="text-align:center;">
     <div style="font-size:0.76rem;color:{lbl_c};">Current Value</div>
@@ -6774,7 +6774,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
 
         # Metric strip — booked profit + optional orange alert
         # _avg_bp_map and total_booked_pnl already computed above
-        total_invested    = _remaining_cost  # cost basis of shares still held
+        total_invested    = base_investment  # gross original investment, never reduced by sells
         cur_val_sum = cur_val_open   # already computed with correct net qty
         virt_cnt    = priced_cnt
         virt_pnl    = virt_pnl_total  # same formula as top card: cur_val_remaining − base_investment
@@ -7199,8 +7199,8 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
             _pnl_op = 0.0
             if _live and _net_qty_sym > 0:
                 _cur_val_op = _live * _net_qty_sym
-                _pnl_op     = _cur_val_op - _rem_cost_sym   # current remaining value vs cost basis of remaining shares only
-                _pnl_pct_op = (_pnl_op / _rem_cost_sym * 100) if _rem_cost_sym else 0
+                _pnl_op     = _cur_val_op - _base_inv_sym   # current remaining value vs original total buy cost
+                _pnl_pct_op = (_pnl_op / _base_inv_sym * 100) if _base_inv_sym else 0
                 bg_col = _g if _pnl_op >= 0 else _r
                 fc_col = _gc if _pnl_op >= 0 else _rc
                 pnl_label     = f"₹{_pnl_op:+,.2f} ({_pnl_pct_op:+.2f}%)"
@@ -7258,7 +7258,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
             with oc4:
                 st.markdown(
                     f"<div style='font-size:0.82rem;color:#64748b;'>Base Investment</div>"
-                    f"<div style='font-weight:600;'>₹{_rem_cost_sym:,.2f}</div>",
+                    f"<div style='font-weight:600;'>₹{_base_inv_sym:,.2f}</div>",
                     unsafe_allow_html=True,
                 )
             with oc5:
@@ -10889,10 +10889,9 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
             live          = _live_prices.get(sym)
 
             if live and live > 0 and net_qty > 0:
-                _rem_cost  = round(avg_bp * net_qty, 2)   # cost basis of remaining shares
                 cur_val    = round(live * net_qty, 2)
-                pnl        = round(live * net_qty - _rem_cost, 2)
-                pnl_pct    = round(pnl / _rem_cost * 100, 2) if _rem_cost else 0.0
+                pnl        = round(cur_val - base_inv, 2)
+                pnl_pct    = round(pnl / base_inv * 100, 2) if base_inv else 0.0
                 qty_sell   = max(0, int(pnl / live)) if pnl > 0 else 0
                 alert_val  = "✅ Achieved" if live >= sell_gtt else "—"
             else:
@@ -10908,7 +10907,7 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
                 "Lots":                len(lots),
                 "Net Qty":             round(net_qty, 4),
                 "Avg Buy Price (₹)":  round(avg_bp, 2),
-                "Base Investment (₹)": round(avg_bp * net_qty, 2),  # remaining cost basis
+                "Base Investment (₹)": round(base_inv, 2),  # gross original investment
                 "Current Price (₹)":  round(live, 2) if live else None,
                 "Current Value (₹)":  cur_val,
                 "Virtual P&L (₹)":    pnl,
