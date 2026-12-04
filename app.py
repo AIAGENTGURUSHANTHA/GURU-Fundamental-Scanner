@@ -361,6 +361,13 @@ def _init():
         "darvas_do_refresh": False,
         "darvas_active_scan_name": None,
         "darvas_ref_date": None,
+        # Long Term Holding Stocks Analysis
+        "ltha_data": [],
+        "ltha_last_fetched_at": None,
+        "ltha_last_scan_symbols": [],
+        "ltha_do_refresh": False,
+        "ltha_active_scan_name": None,
+        "ltha_ref_date": None,
         # My Holdings
         "holdings_active_tab": "equity",
         "holdings_edit_id": None,
@@ -1256,6 +1263,132 @@ def _load_darvas_session(s: dict) -> None:
             pass
     # Clear auto-fetch cache so new symbols get fresh prices
     st.session_state.pop("darvas_holdings_live_prices", None)
+
+
+def _load_ltha_session(s: dict) -> None:
+    raw = json.loads(s["results_json"])
+    st.session_state["ltha_data"]              = raw if isinstance(raw, list) else []
+    st.session_state["ltha_active_scan_name"]  = s["scan_name"]
+    st.session_state["ltha_last_fetched_at"]   = None
+    st.session_state["ltha_last_scan_symbols"] = [r.get("symbol", "") for r in (raw or [])]
+    _rdates = [r.get("ref_date") for r in (raw or []) if r.get("ref_date") and not r.get("error")]
+    if _rdates:
+        from collections import Counter as _C
+        from datetime import date as _d
+        try:
+            st.session_state["ltha_ref_date"] = _d.fromisoformat(_C(_rdates).most_common(1)[0][0])
+        except Exception:
+            pass
+
+
+def _do_ltha_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
+    """Fetch price data for Long Term Holding Stocks Analysis via yfinance."""
+    import threading
+
+    slot = st.empty()
+    slot.markdown(
+        _spinner_html(f"⏳ Fetching data for {len(symbols)} symbol(s)…"),
+        unsafe_allow_html=True,
+    )
+
+    results = [None] * len(symbols)
+    done    = [0]
+    lock    = threading.Lock()
+
+    def _fetch_one(args):
+        idx, sym = args
+        rec = {
+            "number": idx + 1, "symbol": sym, "company_name": sym,
+            "current_price": None, "prev_close": None, "pct_change": None,
+            "ref_date": None, "error": None,
+        }
+        try:
+            import yfinance as yf
+            from datetime import date as _d, timedelta as _td
+
+            _t = yf.Ticker(f"{sym}.NS")
+
+            if ref_date is not None:
+                _end   = ref_date if isinstance(ref_date, _d) else _d.fromisoformat(str(ref_date))
+                _start = _end - _td(days=10)
+                _hist  = _t.history(start=str(_start), end=str(_end + _td(days=1)),
+                                    interval="1d", auto_adjust=True)
+            else:
+                _hist = _t.history(period="5d", interval="1d", auto_adjust=True)
+
+            if _hist is None or _hist.empty:
+                rec["error"] = "No data from NSE/Yahoo Finance"
+                with lock:
+                    results[idx] = rec
+                    done[0] += 1
+                return
+
+            if _hist.index.tz is not None:
+                _hist.index = _hist.index.tz_localize(None)
+            _hist = _hist.sort_index()
+
+            if ref_date is not None:
+                _clip = ref_date if isinstance(ref_date, _d) else _d.fromisoformat(str(ref_date))
+                _hist = _hist[_hist.index.date <= _clip]
+                if _hist.empty:
+                    rec["error"] = f"No trading data on or before {ref_date}"
+                    with lock:
+                        results[idx] = rec
+                        done[0] += 1
+                    return
+
+            if len(_hist) >= 1:
+                rec["ref_date"] = str(_hist.index[-1].date())
+
+            if ref_date is not None:
+                _cp = float(_hist["Close"].iloc[-1]) if len(_hist) >= 1 else None
+                _pc = float(_hist["Close"].iloc[-2]) if len(_hist) >= 2 else None
+            else:
+                _fi = _t.fast_info
+                _cp = None
+                _pc = None
+                try:
+                    _cp = float(getattr(_fi, "last_price",     None) or 0) or None
+                    _pc = float(getattr(_fi, "previous_close", None) or 0) or None
+                except Exception:
+                    pass
+                if not _cp and len(_hist) >= 1:
+                    _cp = float(_hist["Close"].iloc[-1])
+                if not _pc and len(_hist) >= 2:
+                    _pc = float(_hist["Close"].iloc[-2])
+
+            rec["current_price"] = round(float(_cp), 2) if _cp else None
+            rec["prev_close"]    = round(float(_pc), 2) if _pc else None
+            if rec["current_price"] and rec["prev_close"] and rec["prev_close"] > 0:
+                rec["pct_change"] = round(
+                    (rec["current_price"] - rec["prev_close"]) / rec["prev_close"] * 100, 2
+                )
+
+            # Try to get company name
+            try:
+                _info = _t.fast_info
+                _cn   = getattr(_info, "company_name", None) or getattr(_info, "name", None)
+                if _cn:
+                    rec["company_name"] = str(_cn)
+            except Exception:
+                pass
+
+        except Exception as exc:
+            rec["error"] = str(exc)
+
+        with lock:
+            results[idx] = rec
+            done[0] += 1
+
+    with ThreadPoolExecutor(max_workers=20) as ex:
+        list(ex.map(_fetch_one, enumerate(symbols)))
+
+    slot.empty()
+    final = [r for r in results if r is not None]
+    st.session_state["ltha_data"]              = final
+    st.session_state["ltha_last_fetched_at"]   = datetime.now(IST)
+    st.session_state["ltha_last_scan_symbols"] = symbols
+    st.session_state["ltha_active_scan_name"]  = scan_name
 
 
 def _do_etf_dma_fetch(symbols: list, scan_name: str, ref_date=None,
@@ -2450,6 +2583,7 @@ section[data-testid="stSidebar"] .stButton > button p {
         active = st.session_state.section
 
         fund_type     = "primary" if active == "fundamentals"          else "secondary"
+        ltha_type     = "primary" if active == "ltha"                   else "secondary"
         tech_type     = "primary" if active == "technicals"             else "secondary"
         gsb_type      = "primary" if active == "guru_smart_business"    else "secondary"
         bps_type      = "primary" if active == "base_price_screener"    else "secondary"
@@ -2484,6 +2618,9 @@ section[data-testid="stSidebar"] .stButton > button p {
                 st.rerun()
             if st.button("🏪 GURU SMART BUSINESS",       use_container_width=True, type=gsb_type,       key="nav_gsb"):
                 st.session_state.section = "guru_smart_business"
+                st.rerun()
+            if st.button("📈 Long Term Holding Stocks Analysis", use_container_width=True, type=ltha_type, key="nav_ltha"):
+                st.session_state.section = "ltha"
                 st.rerun()
             if st.button("📐 Post RD Screener",          use_container_width=True, type=bps_type,       key="nav_bps"):
                 st.session_state.section = "base_price_screener"
@@ -2557,6 +2694,31 @@ section[data-testid="stSidebar"] .stButton > button p {
                             st.caption("📌 Admin default data loaded automatically.")
                         else:
                             st.caption("No saved scans yet.")
+            st.markdown("---")
+
+        elif st.session_state.section == "ltha":
+            user_phone = user["phone_number"]
+            with st.expander("📂 My LTHA Scans", expanded=True):
+                ltha_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="ltha")
+                if ltha_sessions:
+                    for s in ltha_sessions:
+                        icon = "📁" if "." in s["scan_name"] else "📝"
+                        label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                        ts = s["created_at"][5:16]
+                        c_load, c_del = st.columns([5, 1])
+                        with c_load:
+                            if st.button(label, key=f"ltha_load_{s['id']}",
+                                         help=f"{s['scan_name']} — {ts}",
+                                         use_container_width=True):
+                                _load_ltha_session(s)
+                                st.session_state.section = "ltha"
+                                st.rerun()
+                        with c_del:
+                            if st.button("🗑", key=f"ltha_del_{s['id']}", help="Delete"):
+                                db.delete_scan_session(s["id"], user_phone)
+                                st.rerun()
+                else:
+                    st.caption("No LTHA scans saved yet.")
             st.markdown("---")
 
         elif st.session_state.section == "technicals":
@@ -11917,10 +12079,225 @@ def render_general_strategy_screener():
 
 
 
+# ── Long Term Holding Stocks Analysis ────────────────────────────────────────
+
+def render_ltha() -> None:
+    """Long Term Holding Stocks Analysis — price data with reference date."""
+    from datetime import date as _date_cls
+    from collections import Counter as _Ctr
+
+    dark    = st.session_state.get("dark_mode", False)
+    lbl_c   = "#94a3b8" if dark else "#64748b"
+
+    _auto_restore_scan("ltha_data", _load_ltha_session, "ltha")
+
+    st.markdown("## 📈 Long Term Holding Stocks Analysis")
+    st.markdown(
+        f"<p style='color:{lbl_c};font-size:0.9rem;margin-bottom:0.5rem;'>"
+        "Long-term stock price analysis with reference date support. "
+        "Data fetched via NSE / Yahoo Finance.</p>",
+        unsafe_allow_html=True,
+    )
+
+    # ── Reference date ────────────────────────────────────────────────────────
+    today = _date_cls.today()
+    if st.session_state.pop("_live_pending_ltha", False):
+        st.session_state["ltha_date_picker"] = today
+    dcol1, dcol2 = st.columns([2, 5])
+    with dcol1:
+        saved_date   = st.session_state.get("ltha_ref_date") or today
+        ref_date_val = st.date_input(
+            "Reference Date",
+            value=saved_date,
+            max_value=today,
+            help="Data is fetched as of this date. Weekends / market holidays automatically fall back to the previous available trading day.",
+            key="ltha_date_picker",
+        )
+        st.session_state.ltha_ref_date = ref_date_val
+    with dcol2:
+        st.markdown(
+            "<p style='color:gray;font-size:0.85rem;margin-top:1.9rem;'>"
+            "If the selected date falls on a weekend or NSE holiday, the previous available trading day is used automatically.</p>",
+            unsafe_allow_html=True,
+        )
+
+    st.markdown("---")
+
+    # ── Input tabs ────────────────────────────────────────────────────────────
+    tab_manual, tab_file = st.tabs(["📝 Enter Symbols", "📁 Upload File"])
+    symbols: list = []
+
+    with tab_manual:
+        txt = st.text_area(
+            "Stock symbols",
+            placeholder="Single stock:  RELIANCE\nMultiple:  RELIANCE, INFY, TCS\nOne per line also works",
+            height=100,
+            label_visibility="collapsed",
+            key="ltha_manual_input",
+        )
+        c1, c2 = st.columns([1, 5])
+        with c1:
+            scan_btn = st.button("🔍 Scan", type="primary", use_container_width=True, key="ltha_scan_m")
+        with c2:
+            st.caption("Use NSE symbols (equity stocks). Data fetched via NSE/Yahoo Finance.")
+        if scan_btn and txt.strip():
+            st.session_state["_ltha_pending_scan_name"] = (
+                f"LTHA — {_now_ist().strftime('%d %b %H:%M')}"
+            )
+            symbols = _parser.parse_text_input(txt)
+
+    with tab_file:
+        up = st.file_uploader(
+            "Upload CSV / Excel / TXT", type=["csv", "xlsx", "xls", "txt"],
+            label_visibility="collapsed", key="ltha_file_uploader",
+        )
+        c1, c2, c3 = st.columns([1, 1, 4])
+        with c1:
+            scan_f = st.button("🔍 Scan File", type="primary", use_container_width=True, key="ltha_scan_f")
+        with c2:
+            _samp = pd.DataFrame({"symbol": ["RELIANCE", "INFY", "TCS", "HDFCBANK", "WIPRO"]})
+            st.download_button(
+                "📥 Sample", _samp.to_csv(index=False).encode(),
+                "sample_ltha.csv", "text/csv", key="ltha_sample_dl",
+            )
+        with c3:
+            st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
+        if scan_f and up:
+            st.session_state["_ltha_pending_scan_name"] = up.name
+            symbols = _parser.parse_file(up)
+            if not symbols:
+                st.warning("⚠️ No valid symbols found in file.")
+
+    # ── Trigger fetch ─────────────────────────────────────────────────────────
+    if symbols:
+        scan_name = st.session_state.pop("_ltha_pending_scan_name", "LTHA Scan")
+        st.markdown(
+            f"**Fetching data for {len(symbols)} symbol(s):** "
+            f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
+        )
+        _do_ltha_fetch(symbols, scan_name, ref_date=ref_date_val)
+
+    # ── Refresh trigger ───────────────────────────────────────────────────────
+    if st.session_state.get("ltha_do_refresh"):
+        st.session_state.ltha_do_refresh = False
+        syms = st.session_state.get("ltha_last_scan_symbols") or [
+            d["symbol"] for d in st.session_state.get("ltha_data", [])
+        ]
+        if syms:
+            _do_ltha_fetch(syms, st.session_state.get("ltha_active_scan_name") or "LTHA Scan",
+                           ref_date=ref_date_val)
+
+    # ── Results ───────────────────────────────────────────────────────────────
+    data = st.session_state.get("ltha_data", [])
+    if not data:
+        return
+
+    fetched_at = st.session_state.get("ltha_last_fetched_at")
+    valid      = [d for d in data if not d.get("error")]
+    errors     = [d for d in data if d.get("error")]
+    _lsn       = st.session_state.get("ltha_active_scan_name", "")
+
+    with st.expander("📈 Long Term Holding Stocks Analysis", expanded=True):
+        _lsn_display = _lsn.rsplit(".", 1)[0] if _lsn and "." in _lsn else _lsn
+        if _lsn_display:
+            _lsc1, _ = st.columns([1, 2])
+            _lsc1.metric("📁 Data Source", _lsn_display)
+
+        _l_dates = [d.get("ref_date") for d in data if d.get("ref_date") and not d.get("error")]
+        if _l_dates:
+            _trading_day = _Ctr(_l_dates).most_common(1)[0][0]
+        else:
+            _trading_day = (
+                fetched_at.strftime("%Y-%m-%d") if fetched_at and hasattr(fetched_at, "strftime")
+                else datetime.now(IST).strftime("%Y-%m-%d")
+            )
+
+        mc1, mc2, mc3, mc4 = st.columns(4)
+        mc1.metric("Symbols Scanned", len(data))
+        mc2.metric("Trading Day",     _trading_day, help=f"Last actual trading date in data: {_trading_day}")
+        mc3.metric("Loaded OK",       len(valid))
+        if fetched_at:
+            mc4.metric("Last Fetched", _fmt_ts(fetched_at))
+
+        rb1, rb2, rb3, rb4 = st.columns([1, 1, 1, 3])
+        with rb1:
+            if st.button("💾 Save", use_container_width=True, key="ltha_save_btn",
+                         help="Save current results to your account"):
+                if data and st.session_state.get("user"):
+                    _u = st.session_state.user["phone_number"]
+                    _n = _lsn or "LTHA Scan"
+                    _save_scan(_u, _n, data, scan_type="ltha")
+                    st.toast("✅ Saved! Data will auto-load on your next login.", icon="💾")
+        with rb2:
+            if st.button("🔄 Refresh", use_container_width=True, key="ltha_refresh_btn"):
+                st.session_state.ltha_do_refresh = True
+                st.rerun()
+        with rb3:
+            _live_btn("ltha", "ltha_do_refresh", "ltha_live_btn")
+        with rb4:
+            if _is_market_open():
+                st.success("🟢 **MARKET OPEN** — Live fetches real-time NSE prices.")
+            else:
+                ist_now = datetime.now(IST).strftime("%d %b %Y, %I:%M %p IST")
+                st.info(
+                    f"⏸ Market closed ({ist_now}). "
+                    "Live / Refresh fetches the latest official NSE close price."
+                )
+
+        st.markdown("---")
+
+        # ── Table ─────────────────────────────────────────────────────────────
+        rows = []
+        for d in data:
+            _pct = d.get("pct_change")
+            _pct_str = (
+                f"{'▲' if _pct >= 0 else '▼'} {abs(_pct):.2f}%"
+                if _pct is not None else "—"
+            )
+            rows.append({
+                "#":             d.get("number"),
+                "Symbol":        d.get("symbol"),
+                "Company Name":  d.get("company_name") or d.get("symbol"),
+                "Current Price": d.get("current_price"),
+                "Prev Close":    d.get("prev_close"),
+                "% Change":      _pct_str,
+                "_pct_raw":      _pct,
+            })
+
+        df_ltha = pd.DataFrame(rows)
+        for _col in ("Current Price", "Prev Close"):
+            if _col in df_ltha.columns:
+                df_ltha[_col] = pd.to_numeric(df_ltha[_col], errors="coerce")
+
+        def _ltha_pct_style(val):
+            if isinstance(val, str) and val.startswith("▲"):
+                return "color: #16a34a; font-weight: 700"
+            if isinstance(val, str) and val.startswith("▼"):
+                return "color: #dc2626; font-weight: 700"
+            return ""
+
+        styled_ltha = (
+            df_ltha.drop(columns=["_pct_raw"], errors="ignore")
+            .style
+            .map(_ltha_pct_style, subset=["% Change"])
+            .format({
+                "Current Price": lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
+                "Prev Close":    lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
+            }, na_rep="—")
+        )
+        st.dataframe(styled_ltha, hide_index=True, use_container_width=True)
+
+    if errors:
+        with st.expander(f"⚠️ {len(errors)} symbol(s) with errors"):
+            for d in errors:
+                st.warning(f"{d.get('symbol')}: {d.get('error')}")
+
+
 # ── Page banner ───────────────────────────────────────────────────────────────
 
 _SECTION_INFO = {
     "fundamentals":        ("📊 Fundamentals Scanner",        "Fundamental analysis from Screener.in",                     ["Screener.in", "NSE", "BSE"]),
+    "ltha":                ("📈 Long Term Holding Stocks Analysis", "Long-term stock analysis with price data via NSE/Yahoo Finance", ["NSE", "YFinance", "Long Term"]),
     "technicals":          ("📈 Technical Analysis",          "DMA · EMA · GURU BUY · SMC Premium/Discount · ETF",        ["DMA", "EMA", "SMC", "ETF"]),
     "guru_smart_business": ("🏪 GURU Smart Business",         "Smart money concepts and business screening",               ["SMC", "Live NSE"]),
     "etf_strategy":        ("📊 ALL ETF Strategy",            "NSE listed ETF live data and analysis",                     ["NSE Live", "ETF"]),
@@ -11966,6 +12343,8 @@ else:
     section = st.session_state.section
     if section == "fundamentals":
         render_dashboard()
+    elif section == "ltha":
+        render_ltha()
     elif section == "technicals":
         render_technicals()
     elif section == "general_strategy":
