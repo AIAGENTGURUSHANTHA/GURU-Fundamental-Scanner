@@ -7235,7 +7235,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
                 _free_label     = "Refresh for price"
                 _sell_qty_color = "#64748b"
 
-            oc1, oc2, oc3, oc4, oc5, oc6, oc7, oc8, oc9 = st.columns([2, 2, 1, 2, 2, 2, 2, 2, 1])
+            oc1, oc2, oc3, oc4, oc5, oc6, oc7, oc8, oc9 = st.columns([2, 2, 2, 1, 2, 2, 2, 2, 1])
             with oc1:
                 st.markdown(
                     f"<div style='font-weight:700;font-size:1rem;'>{_sym}</div>"
@@ -7251,27 +7251,27 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
                 )
             with oc3:
                 st.markdown(
+                    f"<div style='font-size:0.82rem;color:#64748b;'>Current Price</div>"
+                    f"<div style='font-weight:600;'>{cur_price_str}</div>",
+                    unsafe_allow_html=True,
+                )
+            with oc4:
+                st.markdown(
                     f"<div style='font-size:0.82rem;color:#64748b;'>Net Qty</div>"
                     f"<div style='font-weight:600;'>{_net_qty_sym:,.4g}</div>",
                     unsafe_allow_html=True,
                 )
-            with oc4:
+            with oc5:
                 st.markdown(
                     f"<div style='font-size:0.82rem;color:#64748b;'>Base Investment</div>"
                     f"<div style='font-weight:600;'>₹{_base_inv_sym:,.2f}</div>",
                     unsafe_allow_html=True,
                 )
-            with oc5:
+            with oc6:
                 _cur_val_str = f"₹{_cur_val_op:,.2f}" if _live else "—"
                 st.markdown(
                     f"<div style='font-size:0.82rem;color:#64748b;'>Current Value</div>"
                     f"<div style='font-weight:600;'>{_cur_val_str}</div>",
-                    unsafe_allow_html=True,
-                )
-            with oc6:
-                st.markdown(
-                    f"<div style='font-size:0.82rem;color:#64748b;'>Current Price</div>"
-                    f"<div style='font-weight:600;'>{cur_price_str}</div>",
                     unsafe_allow_html=True,
                 )
             with oc7:
