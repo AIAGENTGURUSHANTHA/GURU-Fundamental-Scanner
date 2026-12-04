@@ -7235,7 +7235,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
                 _free_label     = "Refresh for price"
                 _sell_qty_color = "#64748b"
 
-            oc1, oc2, oc3, oc4, oc5, oc6, oc7, oc8 = st.columns([2, 2, 1, 2, 2, 2, 2, 1])
+            oc1, oc2, oc3, oc4, oc5, oc6, oc7, oc8, oc9 = st.columns([2, 2, 1, 2, 2, 2, 2, 2, 1])
             with oc1:
                 st.markdown(
                     f"<div style='font-weight:700;font-size:1rem;'>{_sym}</div>"
@@ -7262,26 +7262,33 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
                     unsafe_allow_html=True,
                 )
             with oc5:
+                _cur_val_str = f"₹{_cur_val_op:,.2f}" if _live else "—"
+                st.markdown(
+                    f"<div style='font-size:0.82rem;color:#64748b;'>Current Value</div>"
+                    f"<div style='font-weight:600;'>{_cur_val_str}</div>",
+                    unsafe_allow_html=True,
+                )
+            with oc6:
                 st.markdown(
                     f"<div style='font-size:0.82rem;color:#64748b;'>Current Price</div>"
                     f"<div style='font-weight:600;'>{cur_price_str}</div>",
                     unsafe_allow_html=True,
                 )
-            with oc6:
+            with oc7:
                 st.markdown(
                     f"<div style='font-size:0.82rem;color:#64748b;'>Virtual P&L</div>"
                     f"<div style='font-weight:700;color:{fc_col};background:{bg_col};"
                     f"padding:2px 6px;border-radius:4px;display:inline-block;'>{pnl_label}</div>",
                     unsafe_allow_html=True,
                 )
-            with oc7:
+            with oc8:
                 st.markdown(
                     f"<div style='font-size:0.82rem;color:#64748b;'>Qty to Sell to Book Profit</div>"
                     f"<div style='font-weight:700;color:{_sell_qty_color};font-size:1rem;'>{_sell_qty_label}</div>"
                     f"<div style='font-size:0.72rem;color:#64748b;'>{_free_label}</div>",
                     unsafe_allow_html=True,
                 )
-            with oc8:
+            with oc9:
                 if _sell_qty_needed > 0:
                     _mid = f"rbs-{_sym.replace('.', '-').replace('&', '')}-{asset_type}"
                     st.markdown(
