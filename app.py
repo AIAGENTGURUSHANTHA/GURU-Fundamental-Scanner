@@ -6159,7 +6159,7 @@ _THRESHOLD = 3.14   # P&L% above this → Red card; below → Green card
 def _holding_pnl(h: dict, live_prices: dict) -> tuple:
     """Return (pnl_amount, pnl_pct, holding_days, is_open, effective_price).
 
-    For SELL rows: realized P&L = (sell_price − buy_price) × sell_qty.
+    For SELL rows: realized P&L = sell_price × sell_qty (full gross proceeds; base investment stays locked).
     For open BUY rows: virtual P&L = (live_price − buy_price) × remaining_qty.
     For legacy closed BUY rows (sell_date filled on the buy row): realized P&L.
     """
