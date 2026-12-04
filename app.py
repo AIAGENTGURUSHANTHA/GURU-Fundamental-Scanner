@@ -10681,6 +10681,7 @@ def _render_etf_magic_sip_tab() -> None:
         "SRTV",
     ):
         table[column] = pd.to_numeric(table[column], errors="coerce")
+    table = table.sort_values("SRTV", ascending=True, na_position="last").reset_index(drop=True)
     styled_table = table.style.map(srtv_text_style, subset=["SRTV"])
     st.dataframe(
         styled_table,
