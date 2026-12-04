@@ -7550,7 +7550,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
             _sym_stats[_sym]["sell_qty"]      += _sqt
             _avg_bp_txn = (_sym_stats[_sym]["buy_cost"] / _sym_stats[_sym]["buy_qty"]
                            ) if _sym_stats[_sym]["buy_qty"] > 0 else 0.0
-            _sym_stats[_sym]["booked_profit"] += round((_spx - _avg_bp_txn) * _sqt, 2)
+            _sym_stats[_sym]["booked_profit"] += round(_spx * _sqt, 2)
 
     rows = []
     for h in holdings:
@@ -7585,7 +7585,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
             "P&L (₹)":         pnl_amt   if t_type == "BUY"  else None,
             "P&L %":           pnl_pct   if t_type == "BUY"  else None,
             "Booked Profit (₹)": pnl_amt if t_type == "SELL" else None,
-            "Total Booked Profit (₹)": _ss["booked_profit"],
+            "Total Booked Profit (₹)": _ss["booked_profit"] if t_type == "SELL" else None,
             "Days":            days                       if t_type == "BUY"  else None,
             "Sell Date":       h.get("sell_date") or "—",
             "Sell Price (₹)":  h.get("sell_price"),
