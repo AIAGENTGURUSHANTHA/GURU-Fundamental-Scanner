@@ -10510,13 +10510,13 @@ def _render_etf_magic_sip_tab() -> None:
     valid_sip = [row for row in data if row.get("srtv") is not None and row.get("current_price")]
     if valid_sip:
         ranked_srtv = sorted(valid_sip, key=lambda x: float(x.get("srtv") or 999))
-        top3_sip = ranked_srtv[:3]
-        top2_sip = ranked_srtv[:2]
+        top5_sip = ranked_srtv[:5]
+        top3_sip_cards = ranked_srtv[:3]
 
         if len(ranked_srtv) >= 2:
-            st.markdown("**💡 Top 3 Suggestions — Best Value ETF Picks (Most Below 124 DMA)**")
+            st.markdown("**💡 Top 5 Suggestions — Best Value ETF Picks (Most Below 124 DMA)**")
             sug_rows = []
-            for i, row in enumerate(top3_sip):
+            for i, row in enumerate(top5_sip):
                 sug_rows.append({
                     "Rank":          i + 1,
                     "SRTV":          float(row.get("srtv") or 0),
@@ -10557,16 +10557,14 @@ def _render_etf_magic_sip_tab() -> None:
                     "ranked by SRTV (lowest = best value), indicating the best potential for a mean-reversion bounce.</p>",
                     unsafe_allow_html=True,
                 )
-                for _rank, _row in enumerate(top2_sip, start=1):
+                for _rank, _row in enumerate(top3_sip_cards, start=1):
                     _srtv_v  = float(_row.get("srtv") or 1)
-                    _pct_v   = round((_srtv_v - 1) * 100, 2)
                     _dma124  = float(_row.get("dma124") or 0)
                     _price_v = float(_row.get("current_price") or 0)
                     _diff_v  = round(_price_v - _dma124, 2)
-                    pct_color  = "#16a34a" if _pct_v >= 0 else "#dc2626"
-                    pct_sign   = "+" if _pct_v >= 0 else ""
+                    srtv_color = "#16a34a" if _srtv_v < 1 else "#dc2626"
                     diff_sign  = "+" if _diff_v >= 0 else ""
-                    medal      = ["🥇", "🥈"][_rank - 1]
+                    medal      = ["🥇", "🥈", "🥉"][_rank - 1]
                     card_bg    = "#161b22" if dark else "#ffffff"
                     border_c   = "#30363d" if dark else "#dde3ec"
                     val_c      = "#c9d1d9" if dark else "#111827"
@@ -10595,8 +10593,8 @@ def _render_etf_magic_sip_tab() -> None:
                           </div>
                         </div>
                         <div style="text-align:right;">
-                          <div style="font-size:1.3rem;font-weight:700;color:{pct_color};">
-                            {pct_sign}{_pct_v:.2f}%
+                          <div style="font-size:1.3rem;font-weight:700;color:{srtv_color};">
+                            SRTV {_srtv_v:.4f}
                           </div>
                           <div style="font-size:0.8rem;color:{label_c};">
                             ₹{_price_v:,.2f} &nbsp;·&nbsp; 124 DMA ₹{_dma124:,.2f}
@@ -10635,7 +10633,7 @@ def _render_etf_magic_sip_tab() -> None:
       <div style="font-size:0.9rem;color:{mb_text};">{_bs_comp}</div>
     </div>
     <div style="text-align:right;">
-      <div style="font-size:1.6rem;font-weight:800;color:#dc2626;">{_bs_pct:+.2f}%</div>
+      <div style="font-size:1.6rem;font-weight:800;color:#dc2626;">SRTV {_bs_srtv:.4f}</div>
       <div style="font-size:0.85rem;color:{mb_label};">
         Price ₹{_bs_price:,.2f} &nbsp;·&nbsp; 124 DMA ₹{_bs_dma124:,.2f}
         &nbsp;·&nbsp; Diff {_bs_diff:+.2f}
