@@ -10517,11 +10517,9 @@ def _render_etf_magic_sip_tab() -> None:
             st.markdown("**💡 Top 3 Suggestions — Best Value ETF Picks (Most Below 124 DMA)**")
             sug_rows = []
             for i, row in enumerate(top3_sip):
-                _srtv = float(row.get("srtv") or 1)
-                _pct_vs_dma = round((_srtv - 1) * 100, 2)
                 sug_rows.append({
                     "Rank":          i + 1,
-                    "% vs 124 DMA":  _pct_vs_dma,
+                    "SRTV":          float(row.get("srtv") or 0),
                     "Symbol":        row.get("symbol"),
                     "Company":       row.get("company_code") or row.get("symbol"),
                     "Current Price": float(row.get("current_price") or 0),
@@ -10529,7 +10527,7 @@ def _render_etf_magic_sip_tab() -> None:
                     "% Day Change":  float(row.get("pct_prev_close_change")) if row.get("pct_prev_close_change") else float("nan"),
                 })
             sdf_sip = pd.DataFrame(sug_rows)
-            for _c in ["Prev Close", "% Day Change", "Current Price", "% vs 124 DMA"]:
+            for _c in ["Prev Close", "% Day Change", "Current Price", "SRTV"]:
                 if _c in sdf_sip.columns:
                     sdf_sip[_c] = pd.to_numeric(sdf_sip[_c], errors="coerce")
 
@@ -10543,7 +10541,7 @@ def _render_etf_magic_sip_tab() -> None:
             styled_sdf_sip = (
                 sdf_sip.style
                 .format({
-                    "% vs 124 DMA":  "{:+.2f}%",
+                    "SRTV":          "{:.4f}",
                     "Current Price": "₹{:.2f}",
                     "Prev Close":    lambda v: f"₹{v:.2f}" if pd.notna(v) else "—",
                     "% Day Change":  lambda v: f"{v:+.2f}%" if pd.notna(v) else "—",
