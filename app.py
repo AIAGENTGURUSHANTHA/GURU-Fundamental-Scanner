@@ -2757,6 +2757,43 @@ section[data-testid="stSidebar"] .stButton > button p {
 
         elif st.session_state.section == "etf_strategy":
             user_phone = user["phone_number"]
+            with st.expander("📂 My ETF magic SIP scans", expanded=False):
+                etf_magic_sip_sessions = db.get_scan_sessions(
+                    user_phone, limit=15, scan_type="etf_magic_sip"
+                )
+                if etf_magic_sip_sessions:
+                    for s in etf_magic_sip_sessions:
+                        icon = "📁" if "." in s["scan_name"] else "📝"
+                        label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                        ts = s["created_at"][5:16]
+                        c_load, c_del = st.columns([5, 1])
+                        with c_load:
+                            if st.button(
+                                label,
+                                key=f"etf_magic_sip_load_{s['id']}",
+                                help=f"{s['scan_name']} — {ts}",
+                                use_container_width=True,
+                            ):
+                                _load_etf_magic_sip_session(s)
+                                st.rerun()
+                        with c_del:
+                            if st.button(
+                                "🗑",
+                                key=f"etf_magic_sip_del_{s['id']}",
+                                help="Delete",
+                            ):
+                                db.delete_scan_session(s["id"], user_phone)
+                                st.rerun()
+                else:
+                    shared_sessions = db.get_scan_sessions(
+                        _SHARED_PHONE, limit=1, scan_type="etf_magic_sip"
+                    )
+                    st.caption(
+                        "📌 Admin default data loaded automatically."
+                        if shared_sessions
+                        else "No ETF Magic SIP scans saved yet."
+                    )
+            st.markdown("---")
             with st.expander("📂 My 20DMA ETF Scans", expanded=True):
                 etf_dma_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="etf_dma")
                 if etf_dma_sessions:
@@ -10146,9 +10183,402 @@ def render_admin():
 # ── ALL ETF STRATEGY ──────────────────────────────────────────────────────────
 
 def render_etf_strategy():
-    tab_etf_dma, = st.tabs(["📊 20DMA ETF SHOP DAILY"])
+    tab_etf_dma, tab_etf_magic_sip = st.tabs(
+        ["📊 20DMA ETF SHOP DAILY", "✨ ETF magic SIP"]
+    )
     with tab_etf_dma:
         _render_etf_dma_tab()
+    with tab_etf_magic_sip:
+        _render_etf_magic_sip_tab()
+
+
+def _load_etf_magic_sip_session(session: dict) -> None:
+    raw = json.loads(session["results_json"])
+    results = raw if isinstance(raw, list) else []
+    st.session_state.etf_magic_sip_data = results
+    st.session_state.etf_magic_sip_active_scan_name = session["scan_name"]
+    st.session_state.etf_magic_sip_last_fetched_at = None
+    for row in results:
+        symbol = row.get("symbol")
+        if symbol:
+            st.session_state[f"etf_magic_sip_monthly_{symbol}"] = float(
+                row.get("monthly_investment") or 0
+            )
+
+
+def _save_etf_magic_sip_scan(user_phone: str, scan_name: str, results: list) -> None:
+    """Keep SIP amounts private while sharing the admin's default scan data."""
+    scan_type = "etf_magic_sip"
+    db.save_scan_session(user_phone, scan_name, results, scan_type=scan_type)
+    if st.session_state.get("user", {}).get("is_admin"):
+        shared_results = [
+            {**row, "monthly_investment": 0.0}
+            for row in results
+        ]
+        db.save_scan_session(
+            _SHARED_PHONE,
+            _SHARED_SCAN_NAME,
+            shared_results,
+            scan_type=scan_type,
+        )
+
+
+def _do_etf_magic_sip_fetch(records: list, scan_name: str,
+                            save_to_history: bool = True) -> None:
+    import math
+
+    from src.data.etf_magic_sip import calculate_srtv, sort_etf_magic_sip_rows
+    from src.scrapers.etf_magic_sip_fetcher import ETFMagicSIPFetcher
+
+    symbols = [str(record["symbol"]).strip().upper() for record in records]
+    symbols = list(dict.fromkeys(symbol for symbol in symbols if symbol))
+    records_by_symbol = {str(record["symbol"]).strip().upper(): record for record in records}
+    fetcher = ETFMagicSIPFetcher()
+    fetched: dict[str, dict] = {}
+    progress = st.empty()
+    progress.progress(0, text=f"Loading 124-day NSE history for {len(symbols)} ETF(s)…")
+
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(symbols)))) as executor:
+        futures = {
+            executor.submit(
+                fetcher.fetch,
+                symbol,
+                date.today(),
+                str(records_by_symbol[symbol].get("company_code") or ""),
+            ): symbol
+            for symbol in symbols
+        }
+        for completed, future in enumerate(as_completed(futures), start=1):
+            symbol = futures[future]
+            try:
+                fetched[symbol] = future.result()
+            except Exception as exc:
+                fetched[symbol] = {
+                    "symbol": symbol,
+                    "dma124": None,
+                    "history_close": None,
+                    "history_prev_close": None,
+                    "company_code": str(
+                        records_by_symbol[symbol].get("company_code") or ""
+                    ),
+                    "history_source": "",
+                    "ref_date": "",
+                    "error": f"History fetch failed: {exc}",
+                }
+            progress.progress(
+                completed / len(symbols),
+                text=f"Loading 124-day NSE history… {completed} / {len(symbols)}",
+            )
+    progress.empty()
+
+    try:
+        nse_prices = _fetch_nse_live_prices_bulk(symbols)
+    except Exception as exc:
+        nse_prices = {}
+        st.warning(f"Could not load live NSE quotes: {exc}")
+
+    results = []
+    for symbol in symbols:
+        source_row = records_by_symbol[symbol]
+        history_row = fetched[symbol]
+        quote = nse_prices.get(symbol) or {}
+        history_close = history_row.get("history_close")
+        try:
+            quote_price = float(quote.get("price"))
+            nse_price = (
+                round(quote_price, 2)
+                if math.isfinite(quote_price) and quote_price > 0
+                else None
+            )
+        except (TypeError, ValueError):
+            nse_price = None
+        try:
+            current_price = float(nse_price or history_close)
+            current_price = (
+                round(current_price, 2)
+                if math.isfinite(current_price) and current_price > 0
+                else None
+            )
+        except (TypeError, ValueError):
+            current_price = None
+        try:
+            prev_close = float(quote.get("prev_close") or history_row.get("history_prev_close"))
+            prev_close = (
+                round(prev_close, 2)
+                if math.isfinite(prev_close) and prev_close > 0
+                else None
+            )
+        except (TypeError, ValueError):
+            prev_close = None
+        errors = []
+        if history_row.get("error"):
+            errors.append(history_row["error"])
+        if current_price is None:
+            errors.append("No current NSE price or historical close is available.")
+
+        pct_change = (
+            round((current_price - prev_close) / prev_close * 100, 2)
+            if current_price is not None and prev_close is not None and prev_close > 0
+            else None
+        )
+        srtv = calculate_srtv(current_price, history_row.get("dma124"))
+        results.append({
+            "number": source_row.get("number") or len(results) + 1,
+            "symbol": symbol,
+            "company_code": (
+                str(source_row.get("company_code") or "").strip()
+                or history_row.get("company_code", "")
+            ),
+            "current_price": current_price,
+            "prev_close": prev_close,
+            "pct_prev_close_change": pct_change,
+            "dma124": history_row.get("dma124"),
+            "srtv": srtv,
+            "monthly_investment": float(source_row.get("monthly_investment") or 0),
+            "ref_date": history_row.get("ref_date", ""),
+            "history_source": history_row.get("history_source", ""),
+            "price_source": (
+                "NSE quote" if nse_price is not None
+                else history_row.get("history_source", "Unavailable")
+            ),
+            "nse_live_time": quote.get("time", ""),
+            "error": "; ".join(errors) or None,
+        })
+
+    results = sort_etf_magic_sip_rows(results)
+    st.session_state.etf_magic_sip_data = results
+    st.session_state.etf_magic_sip_last_fetched_at = _now_ist()
+    st.session_state.etf_magic_sip_active_scan_name = scan_name
+
+    if save_to_history:
+        user = st.session_state.get("user")
+        if user:
+            _save_etf_magic_sip_scan(
+                user["phone_number"],
+                scan_name,
+                results,
+            )
+        else:
+            st.warning("Sign in to save ETF Magic SIP scan history.")
+
+
+def _render_etf_magic_sip_tab() -> None:
+    from src.data.etf_magic_sip import (
+        make_etf_magic_sip_rows,
+        parse_etf_magic_sip_upload,
+        srtv_text_style,
+    )
+
+    _auto_restore_scan(
+        "etf_magic_sip_data",
+        _load_etf_magic_sip_session,
+        "etf_magic_sip",
+    )
+    st.markdown(
+        "Scan your ETF watchlist against its 124-session average. "
+        "SRTV is current price ÷ 124 DMA; lower values appear first."
+    )
+    st.caption(
+        "NSE prices and history are used where available; Yahoo Finance is the "
+        "historical fallback. Green: SRTV < 1.00 · Red: SRTV > 1.20."
+    )
+
+    manual_tab, file_tab = st.tabs(["Enter symbols", "Upload Excel / file"])
+    scan_records: list[dict] = []
+    with manual_tab:
+        text = st.text_area(
+            "ETF symbols",
+            placeholder="NIFTYBEES, BANKBEES, GOLDBEES",
+            height=100,
+            key="etf_magic_sip_manual_input",
+        )
+        scan_manual = st.button(
+            "Scan symbols",
+            type="primary",
+            key="etf_magic_sip_scan_manual",
+        )
+        if scan_manual and text.strip():
+            scan_records = make_etf_magic_sip_rows(_parser.parse_text_input(text))
+            if scan_records:
+                st.session_state["_etf_magic_sip_pending_name"] = (
+                    f"ETF magic SIP — {_now_ist().strftime('%d %b %H:%M')}"
+                )
+            else:
+                st.warning("No valid ETF symbols were found.")
+
+    with file_tab:
+        uploaded_file = st.file_uploader(
+            "Upload Excel, CSV, or TXT",
+            type=["xlsx", "xls", "csv", "txt"],
+            key="etf_magic_sip_file_uploader",
+        )
+        upload_col, sample_col = st.columns([1, 1])
+        with upload_col:
+            scan_file = st.button(
+                "Scan uploaded file",
+                type="primary",
+                key="etf_magic_sip_scan_file",
+            )
+        with sample_col:
+            sample = pd.DataFrame({
+                "Number": [1, 2, 3],
+                "Symbol": ["NIFTYBEES", "BANKBEES", "GOLDBEES"],
+                "Company Code": ["", "", ""],
+            })
+            st.download_button(
+                "Download sample",
+                sample.to_csv(index=False).encode(),
+                "etf_magic_sip_sample.csv",
+                "text/csv",
+                key="etf_magic_sip_sample_download",
+            )
+        st.caption(
+            "Use Number, Symbol, and Company Code columns. Existing company "
+            "codes are kept; NSE ISIN is used when the code is missing."
+        )
+        if scan_file and uploaded_file is not None:
+            try:
+                scan_records = parse_etf_magic_sip_upload(uploaded_file)
+                st.session_state["_etf_magic_sip_pending_name"] = uploaded_file.name
+            except ValueError as exc:
+                st.error(str(exc))
+
+    if scan_records:
+        scan_name = st.session_state.pop(
+            "_etf_magic_sip_pending_name", "ETF magic SIP"
+        )
+        _do_etf_magic_sip_fetch(scan_records, scan_name, save_to_history=True)
+    elif st.session_state.pop("etf_magic_sip_do_refresh", False):
+        records = [
+            {
+                "number": row.get("number"),
+                "symbol": row.get("symbol"),
+                "company_code": row.get("company_code", ""),
+                "monthly_investment": st.session_state.get(
+                    f"etf_magic_sip_monthly_{row.get('symbol', '')}",
+                    row.get("monthly_investment", 0.0),
+                ),
+            }
+            for row in st.session_state.get("etf_magic_sip_data", [])
+        ]
+        if records:
+            _do_etf_magic_sip_fetch(
+                records,
+                st.session_state.get("etf_magic_sip_active_scan_name")
+                or "ETF magic SIP refresh",
+                save_to_history=True,
+            )
+
+    data = st.session_state.get("etf_magic_sip_data", [])
+    if not data:
+        return
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("ETFs scanned", len(data))
+    c2.metric("Loaded with 124 DMA", sum(row.get("dma124") is not None for row in data))
+    monthly_total = sum(
+        float(st.session_state.get(
+            f"etf_magic_sip_monthly_{row.get('symbol', '')}",
+            row.get("monthly_investment") or 0,
+        ))
+        for row in data
+    )
+    c3.metric(
+        "Monthly investment",
+        f"₹{monthly_total:,.2f}",
+    )
+    fetched_at = st.session_state.get("etf_magic_sip_last_fetched_at")
+    c4.metric(
+        "Last fetched",
+        fetched_at.strftime("%d %b %H:%M") if fetched_at else "Saved scan",
+    )
+
+    action_col, refresh_col = st.columns(2)
+    with action_col:
+        save_amounts = st.button(
+            "Save scan and monthly amounts",
+            key="etf_magic_sip_save",
+        )
+    with refresh_col:
+        if st.button("Refresh prices and 124 DMA", key="etf_magic_sip_refresh"):
+            st.session_state.etf_magic_sip_do_refresh = True
+            st.rerun()
+
+    st.markdown("#### Monthly investment cards")
+    st.caption("Set the monthly amount you plan to invest in each ETF.")
+    with st.grid("auto", min_column_width=240, gap="small"):
+        for row in data:
+            symbol = str(row.get("symbol", ""))
+            with st.container(border=True):
+                st.markdown(f"**{symbol}**")
+                st.caption(str(row.get("company_code") or "Company code unavailable"))
+                amount = st.number_input(
+                    f"Monthly investment for {symbol} (₹)",
+                    min_value=0.0,
+                    step=500.0,
+                    format="%.2f",
+                    value=float(row.get("monthly_investment") or 0),
+                    key=f"etf_magic_sip_monthly_{symbol}",
+                )
+                row["monthly_investment"] = amount
+
+    if save_amounts:
+        scan_name = (
+            st.session_state.get("etf_magic_sip_active_scan_name")
+            or "ETF magic SIP"
+        )
+        user = st.session_state.get("user")
+        if user:
+            _save_etf_magic_sip_scan(
+                user["phone_number"],
+                scan_name,
+                data,
+            )
+            st.success("ETF Magic SIP scan and monthly amounts saved.")
+        else:
+            st.error("Sign in before saving scan results.")
+
+    display_rows = [
+        {
+            "Number": row.get("number"),
+            "Symbol": row.get("symbol"),
+            "Company code": row.get("company_code") or "—",
+            "Current price": row.get("current_price"),
+            "Previous close": row.get("prev_close"),
+            "% prev close change": row.get("pct_prev_close_change"),
+            "124 DMA price": row.get("dma124"),
+            "SRTV": row.get("srtv"),
+        }
+        for row in data
+    ]
+    table = pd.DataFrame(display_rows)
+    for column in (
+        "Current price",
+        "Previous close",
+        "% prev close change",
+        "124 DMA price",
+        "SRTV",
+    ):
+        table[column] = pd.to_numeric(table[column], errors="coerce")
+    styled_table = table.style.map(srtv_text_style, subset=["SRTV"])
+    st.dataframe(
+        styled_table,
+        column_config={
+            "Current price": st.column_config.NumberColumn(format="₹%.2f"),
+            "Previous close": st.column_config.NumberColumn(format="₹%.2f"),
+            "% prev close change": st.column_config.NumberColumn(format="%.2f%%"),
+            "124 DMA price": st.column_config.NumberColumn(format="₹%.2f"),
+            "SRTV": st.column_config.NumberColumn(format="%.2f"),
+        },
+        hide_index=True,
+        alt="ETF Magic SIP scan ranked by current price divided by 124-day average",
+    )
+
+    errors = [row for row in data if row.get("error")]
+    if errors:
+        with st.expander(f"{len(errors)} ETF(s) need attention"):
+            for row in errors:
+                st.warning(f"{row.get('symbol')}: {row['error']}")
 
 
 def _render_etf_dma_tab():

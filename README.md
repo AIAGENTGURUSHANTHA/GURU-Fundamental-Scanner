@@ -6,6 +6,7 @@ A comprehensive stock and ETF analysis platform for Indian markets (NSE).
 
 - Fundamental stock screening (screener.in data)
 - Technical analysis — DMA, EMA, RSI, SMC zones
+- ETF Magic SIP — rank uploaded NSE ETF watchlists by price-to-124 DMA and set monthly investment amounts
 - Base Price Screener (3-yr / 5-yr SMA)
 - GURU SMART BUSINESS screener
 - Turtle Trading screener
