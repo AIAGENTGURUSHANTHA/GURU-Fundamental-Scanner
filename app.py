@@ -298,6 +298,7 @@ def _init():
         "etf_dma_do_refresh": False,
         "etf_dma_active_scan_name": None,
         "etf_dma_ref_date": None,
+        "etf_dma_52w_data": {},        # {symbol: {week52_high, week52_low, week52_high_date, week52_low_date}}
         # ETF Analysis
         "etf_live_data": [],          # List[ETFLiveData] from NSE API
         "etf_live_fetched_at": None,
@@ -1366,6 +1367,55 @@ def _do_ltha_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
     st.session_state["ltha_active_scan_name"]  = scan_name
 
 
+def _fetch_nse_52w_bulk(symbols: list) -> dict:
+    """
+    Fetch 52-week High/Low with dates from NSE API for given symbols.
+    Returns {symbol: {week52_high, week52_low, week52_high_date, week52_low_date}}.
+    """
+    import threading as _thr52
+    _lock52 = _thr52.Lock()
+    _w52: dict = {}
+
+    def _fmt_dt52(d):
+        try:
+            from datetime import datetime as _dt2
+            return _dt2.strptime(str(d), "%d-%b-%Y").strftime("%Y-%m-%d")
+        except Exception:
+            return str(d) if d else None
+
+    try:
+        from nsepython.rahu import _get_nse_session, headers as _nse_hdr52
+        _sess52 = _get_nse_session()
+
+        def _fetch_one52(sym: str) -> None:
+            for _url in (
+                f"https://www.nseindia.com/api/quote-equity?symbol={sym}&series=EQ",
+                f"https://www.nseindia.com/api/quote-equity?symbol={sym}",
+            ):
+                try:
+                    _resp = _sess52.get(_url, headers=_nse_hdr52, timeout=8)
+                    if _resp.status_code == 200:
+                        _whl = (_resp.json().get("priceInfo") or {}).get("weekHighLow") or {}
+                        _h, _l = _whl.get("max"), _whl.get("min")
+                        if _h and _l:
+                            with _lock52:
+                                _w52[sym] = {
+                                    "week52_high":      round(float(str(_h).replace(",", "")), 2),
+                                    "week52_low":       round(float(str(_l).replace(",", "")), 2),
+                                    "week52_high_date": _fmt_dt52(_whl.get("maxDate")),
+                                    "week52_low_date":  _fmt_dt52(_whl.get("minDate")),
+                                }
+                            return
+                except Exception:
+                    pass
+
+        with ThreadPoolExecutor(max_workers=20) as _ex52b:
+            list(_ex52b.map(_fetch_one52, symbols))
+    except Exception:
+        pass
+    return _w52
+
+
 def _do_etf_dma_fetch(symbols: list, scan_name: str, ref_date=None,
                       save_to_history: bool = False) -> None:
     """
@@ -1474,6 +1524,21 @@ def _do_etf_dma_fetch(symbols: list, scan_name: str, ref_date=None,
     except Exception as exc:
         nse_slot.empty()
         st.warning(f"⚠️ Could not fetch NSE prices: {exc}")
+
+    # ── Step 3: 52W High/Low for top 20 from NSE API ─────────────────────────
+    _valid_etf = [r for r in results if not r.error and r.pct_vs_dma20 is not None]
+    _top20_syms = [r.symbol for r in sorted(_valid_etf, key=lambda x: x.pct_vs_dma20)[:20]]
+    if _top20_syms:
+        _w52_slot = st.empty()
+        _w52_slot.markdown(
+            _spinner_html(f"📡 Fetching 52W High/Low from NSE for top {len(_top20_syms)} ETFs…"),
+            unsafe_allow_html=True,
+        )
+        _w52_map = _fetch_nse_52w_bulk(_top20_syms)
+        _w52_slot.empty()
+        st.session_state.etf_dma_52w_data = _w52_map
+    else:
+        st.session_state.etf_dma_52w_data = {}
 
     st.session_state.etf_dma_data              = results
     st.session_state.etf_dma_last_fetched_at   = _now_ist()
@@ -11075,6 +11140,82 @@ def _render_etf_dma_table(data: list) -> None:
                 )
         except Exception:
             pass
+
+    # ── Top 20 ETF 52-Week Analysis — NSE Data ───────────────────────────────
+    _w52_map_r = st.session_state.get("etf_dma_52w_data", {})
+    _ranked_all = sorted(
+        [d for d in valid if d.pct_vs_dma20 is not None],
+        key=lambda x: x.pct_vs_dma20,
+    )
+    top20 = _ranked_all[:20]
+    if top20:
+        st.markdown("**📊 Top 20 ETF Analysis — 52-Week High/Low & Zone (NSE Data)**")
+        _t20_rows = []
+        for _i, _d in enumerate(top20, start=1):
+            _w52  = _w52_map_r.get(_d.symbol, {})
+            _w52h = _w52.get("week52_high")
+            _w52l = _w52.get("week52_low")
+            _w52hd = _w52.get("week52_high_date") or "—"
+            _w52ld = _w52.get("week52_low_date")  or "—"
+            _pct_chg = (
+                round((_d.current_price - _d.prev_close) / _d.prev_close * 100, 2)
+                if (_d.current_price and _d.prev_close and _d.prev_close > 0) else None
+            )
+            if _w52ld != "—" and _w52hd != "—":
+                _zone = "🟢 Green" if _w52ld >= _w52hd else "🔴 Red"
+            else:
+                _zone = "—"
+            _t20_rows.append({
+                "Rank":           _i,
+                "Symbol":         _d.symbol,
+                "Company Name":   _d.company_name or _d.symbol,
+                "Current Price":  _d.current_price,
+                "Prev Close":     _d.prev_close,
+                "% Day Change":   _pct_chg,
+                "52W Low (₹)":    _w52l,
+                "52W Low Date":   _w52ld,
+                "52W High (₹)":   _w52h,
+                "52W High Date":  _w52hd,
+                "Zone":           _zone,
+            })
+
+        _df20 = pd.DataFrame(_t20_rows)
+        for _col in ["Current Price", "Prev Close", "% Day Change", "52W Low (₹)", "52W High (₹)"]:
+            if _col in _df20.columns:
+                _df20[_col] = pd.to_numeric(_df20[_col], errors="coerce")
+
+        def _t20_pct_color(col):
+            return [
+                f"color: {'#dc2626' if (pd.notna(v) and v < 0) else '#16a34a'}; font-weight: 700"
+                if pd.notna(v) else ""
+                for v in col
+            ]
+
+        def _t20_zone_color(col):
+            _out = []
+            for v in col:
+                if "Green" in str(v):
+                    _out.append("color: #16a34a; font-weight: 700")
+                elif "Red" in str(v):
+                    _out.append("color: #dc2626; font-weight: 700")
+                else:
+                    _out.append("")
+            return _out
+
+        _styled20 = (
+            _df20.style
+            .format({
+                "Current Price": lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
+                "Prev Close":    lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
+                "% Day Change":  lambda v: f"{v:+.2f}%" if pd.notna(v) else "—",
+                "52W Low (₹)":   lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
+                "52W High (₹)":  lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
+            }, na_rep="—")
+            .apply(_t20_pct_color, subset=["% Day Change"])
+            .apply(_t20_zone_color, subset=["Zone"])
+        )
+        st.dataframe(_styled20, hide_index=True, use_container_width=True)
+        st.markdown("---")
 
     # ── Suggestions — top 3 table + collapsible best-pick cards ────────────────
     ranked = sorted(
