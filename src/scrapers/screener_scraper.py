@@ -204,6 +204,20 @@ class ScreenerScraper(BaseScraper):
 
     def _extract_sector(self, soup: BeautifulSoup, data: dict) -> None:
         """Extract sector/industry from screener.in company page."""
+        # Primary: peers section has structured Broad Industry / Industry labels
+        peers_sec = soup.find(id="peers")
+        if peers_sec:
+            a_broad = peers_sec.find("a", title="Broad Industry")
+            if a_broad:
+                data["sector"] = a_broad.get_text(strip=True)
+                return
+            # Fallback to Industry label if Broad Industry not present
+            a_ind = peers_sec.find("a", title="Industry")
+            if a_ind:
+                data["sector"] = a_ind.get_text(strip=True)
+                return
+
+        # Secondary: scan company-top section for /screens/, /industry/, /sector/ links
         top = (
             soup.find("section", id="company-top")
             or soup.find("div", id="company-top")
@@ -274,8 +288,14 @@ class ScreenerScraper(BaseScraper):
                         if l: data["low_52w"]  = l
                 elif "stock p/e" in name or name.strip() == "p/e":
                     data["stock_pe"] = num
-                elif "book value" in name:
+                elif "price to earning" in name:
+                    if "stock_pe" not in data:
+                        data["stock_pe"] = num
+                elif "book value" in name and "price" not in name:
+                    # Exclude "price to book value" — that's pb_ratio, not book_value
                     data["book_value"] = num
+                elif "p/b" in name or "price to book" in name:
+                    data["pb_ratio"] = num
                 elif "dividend yield" in name:
                     data["dividend_yield"] = num
                 elif "roce" in name:
@@ -284,14 +304,21 @@ class ScreenerScraper(BaseScraper):
                     data["roe"] = num
                 elif "face value" in name:
                     data["face_value"] = num
-                elif "p/b" in name or "price to book" in name:
-                    data["pb_ratio"] = num
                 elif "eps" in name and "growth" not in name:
                     data["eps"] = num
                 elif "peg" in name:
                     data["peg_ratio"] = num
                 elif "ev/ebitda" in name or "evebitda" in name or ("ev" in name and "ebitda" in name):
                     data["ev_ebitda"] = num
+                elif name.strip() == "nsps":
+                    data["nsps"] = num
+                elif name.strip() == "pnsps":
+                    data["pnsps"] = num
+                elif name.strip() == "pronw":
+                    data["pronw"] = num
+                elif "pledged percentage" in name or "pledged %" in name:
+                    if "pledged_pct" not in data:
+                        data["pledged_pct"] = num
 
     def _extract_price_meta(self, soup: BeautifulSoup, data: dict) -> None:
         # Price change %
@@ -478,21 +505,21 @@ class ScreenerScraper(BaseScraper):
             data["ronw"] = roe
             ronw = roe
 
-        # PRONW = Price / RONW_pct
-        if price and ronw and ronw > 0:
+        # PRONW = Price / RONW_pct (only if not directly scraped from HTML)
+        if price and ronw and ronw > 0 and "pronw" not in data:
             data["pronw"] = round(price / ronw, 2)
 
         # P/S via Market Cap / Revenue
         if mcap and rev and rev > 0:
             data["price_to_sales"] = round(mcap / rev, 2)
 
-        # NSPS = Revenue_Cr × Price / Market Cap_Cr  → ₹ per share
-        if price and mcap and rev and mcap > 0:
+        # NSPS = Revenue_Cr × Price / Market Cap_Cr (only if not directly scraped)
+        if price and mcap and rev and mcap > 0 and "nsps" not in data:
             data["nsps"] = round(rev * price / mcap, 2)
 
-        # PNSPS = Price / NSPS
+        # PNSPS = Price / NSPS (only if not directly scraped)
         nsps = data.get("nsps")
-        if price and nsps and nsps > 0:
+        if price and nsps and nsps > 0 and "pnsps" not in data:
             data["pnsps"] = round(price / nsps, 2)
 
         # ── PEG: P/E ÷ 3-year EPS CAGR% ──────────────────────────────────────
