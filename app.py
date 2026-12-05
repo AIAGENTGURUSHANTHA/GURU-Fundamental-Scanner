@@ -12436,7 +12436,8 @@ def _render_ltha_analysis() -> None:
                     return None
                 try:
                     from datetime import datetime as _dtt
-                    s = str(raw).strip()
+                    # NSE returns "24-Dec-2025 00:00:00" — strip time component first
+                    s = str(raw).strip().split(" ")[0]
                     for _fmt in ("%d-%b-%Y", "%d-%m-%Y", "%Y-%m-%d"):
                         try:
                             return _dtt.strptime(s.title(), _fmt).strftime("%Y-%m-%d")
