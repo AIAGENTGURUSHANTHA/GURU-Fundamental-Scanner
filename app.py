@@ -12299,13 +12299,12 @@ def render_ltha() -> None:
                 "Current Price (₹)":    d.get("current_price"),
                 "Market Cap (Cr)":      d.get("market_cap_cr"),
                 "Book Value (₹)":       d.get("book_value"),
-                "ROE / RONW %":         d.get("ronw") or d.get("roe"),
+                "RONW %":               d.get("ronw"),
                 "Pledged %":            d.get("pledged_pct"),
                 "EPS (₹)":              d.get("eps"),
                 "Enterprise Value (Cr)":d.get("enterprise_value_cr"),
                 "Sales (Cr)":           d.get("revenue_cr"),
                 "NSPS (₹)":             d.get("nsps"),
-                "RONW %":               d.get("ronw"),
                 "P/B":                  _pb,
                 "P/E":                  _pe,
                 "PRONW":                _pronw,
@@ -12315,9 +12314,9 @@ def render_ltha() -> None:
 
         df_ltha = pd.DataFrame(rows)
         _num_cols = [
-            "Current Price (₹)", "Market Cap (Cr)", "Book Value (₹)", "ROE / RONW %",
+            "Current Price (₹)", "Market Cap (Cr)", "Book Value (₹)", "RONW %",
             "Pledged %", "EPS (₹)", "Enterprise Value (Cr)", "Sales (Cr)", "NSPS (₹)",
-            "RONW %", "P/B", "P/E", "PRONW", "PNSPS", "LTVI",
+            "P/B", "P/E", "PRONW", "PNSPS", "LTVI",
         ]
         for _col in _num_cols:
             if _col in df_ltha.columns:
@@ -12339,13 +12338,12 @@ def render_ltha() -> None:
                 "Current Price (₹)":     lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
                 "Market Cap (Cr)":        _ltha_num_fmt,
                 "Book Value (₹)":         lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
-                "ROE / RONW %":           lambda v: f"{v:.2f}%" if pd.notna(v) else "—",
+                "RONW %":                 lambda v: f"{v:.2f}%" if pd.notna(v) else "—",
                 "Pledged %":              lambda v: f"{v:.2f}%" if pd.notna(v) else "—",
                 "EPS (₹)":                lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
                 "Enterprise Value (Cr)":  _ltha_num_fmt,
                 "Sales (Cr)":             _ltha_num_fmt,
                 "NSPS (₹)":               lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
-                "RONW %":                 lambda v: f"{v:.2f}%" if pd.notna(v) else "—",
                 "P/B":                    _ltha_num_fmt,
                 "P/E":                    _ltha_num_fmt,
                 "PRONW":                  _ltha_num_fmt,
