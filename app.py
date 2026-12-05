@@ -12676,13 +12676,43 @@ def _render_ltha_analysis() -> None:
             .apply(_lt20_pct_color, subset=["% Day Change", "% Above 52W Low"])
             .apply(_lt20_zone_color, subset=["Zone"])
         )
-        st.dataframe(_styled_lt20, hide_index=True, use_container_width=True)
+        _evt_lt20 = st.dataframe(
+            _styled_lt20, hide_index=True, use_container_width=True,
+            on_select="rerun", selection_mode="single-row",
+            key="ltha_top20_df",
+        )
         with _save_placeholder:
             if st.button("💾 Save", key="ltha_top20_save_btn", use_container_width=True,
                          help="Save this table to your account — visible next login"):
                 _sv_phone = st.session_state.user["phone_number"]
                 db.save_scan_session(_sv_phone, "ltha_top20_snapshot", _lt20_rows, scan_type="ltha_top20")
                 st.toast("✅ Top 20 saved!", icon="💾")
+        # Row selection → navigation buttons
+        _t20_sel_rows = _evt_lt20.selection.rows if hasattr(_evt_lt20, "selection") else []
+        _t20_sel_sym  = _df_lt20.iloc[_t20_sel_rows[0]]["Symbol"] if _t20_sel_rows else None
+        _t20_nb1, _t20_nb2, _t20_nb3 = st.columns(3)
+        if _t20_sel_sym:
+            st.caption(f"Selected: **{_t20_sel_sym}**")
+            with _t20_nb1:
+                st.link_button("📈 NSE Chart",
+                    f"https://www.nseindia.com/get-quotes/equity?symbol={_t20_sel_sym}",
+                    use_container_width=True, type="primary")
+            with _t20_nb2:
+                st.link_button("📊 TradingView",
+                    f"https://in.tradingview.com/chart/?symbol=NSE%3A{_t20_sel_sym}&interval=D",
+                    use_container_width=True)
+            with _t20_nb3:
+                st.link_button("🔍 Screener.in",
+                    f"https://www.screener.in/company/{_t20_sel_sym}/",
+                    use_container_width=True)
+        else:
+            with _t20_nb1:
+                st.button("📈 NSE Chart", disabled=True, use_container_width=True, key="lt20_nse_dis")
+            with _t20_nb2:
+                st.button("📊 TradingView", disabled=True, use_container_width=True, key="lt20_tv_dis")
+            with _t20_nb3:
+                st.button("🔍 Screener.in", disabled=True, use_container_width=True, key="lt20_scr_dis")
+            st.caption("⬆️ Click a row to select a stock, then use the buttons above to open it")
         st.markdown("---")
 
     with st.expander("📈 Long Term Holding Stocks Analysis", expanded=True):
@@ -12807,7 +12837,37 @@ def _render_ltha_analysis() -> None:
                 "LTVI":                   _ltha_num_fmt,
             }, na_rep="—")
         )
-        st.dataframe(styled_ltha, hide_index=True, use_container_width=True)
+        evt_ltha = st.dataframe(
+            styled_ltha, hide_index=True, use_container_width=True,
+            on_select="rerun", selection_mode="single-row",
+            key="ltha_analysis_df",
+        )
+        # Row selection → navigation buttons
+        _ltha_sel_rows = evt_ltha.selection.rows if hasattr(evt_ltha, "selection") else []
+        _ltha_sel_sym  = df_ltha.iloc[_ltha_sel_rows[0]]["Symbol"] if _ltha_sel_rows else None
+        _lnb1, _lnb2, _lnb3 = st.columns(3)
+        if _ltha_sel_sym:
+            st.caption(f"Selected: **{_ltha_sel_sym}**")
+            with _lnb1:
+                st.link_button("📈 NSE Chart",
+                    f"https://www.nseindia.com/get-quotes/equity?symbol={_ltha_sel_sym}",
+                    use_container_width=True, type="primary")
+            with _lnb2:
+                st.link_button("📊 TradingView",
+                    f"https://in.tradingview.com/chart/?symbol=NSE%3A{_ltha_sel_sym}&interval=D",
+                    use_container_width=True)
+            with _lnb3:
+                st.link_button("🔍 Screener.in",
+                    f"https://www.screener.in/company/{_ltha_sel_sym}/",
+                    use_container_width=True)
+        else:
+            with _lnb1:
+                st.button("📈 NSE Chart", disabled=True, use_container_width=True, key="ltha_nse_dis")
+            with _lnb2:
+                st.button("📊 TradingView", disabled=True, use_container_width=True, key="ltha_tv_dis")
+            with _lnb3:
+                st.button("🔍 Screener.in", disabled=True, use_container_width=True, key="ltha_scr_dis")
+            st.caption("⬆️ Click a row to select a stock, then use the buttons above to open it")
 
     if errors:
         with st.expander(f"⚠️ {len(errors)} symbol(s) with errors"):
