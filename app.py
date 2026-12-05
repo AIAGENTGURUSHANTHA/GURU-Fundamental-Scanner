@@ -372,6 +372,16 @@ def _init():
         "ltha_screener_username": "",
         "ltha_screener_password": "",
         "ltha_screener_logged_in": False,
+        # Valuation Stocks Analysis
+        "valuation_data": [],
+        "valuation_last_fetched_at": None,
+        "valuation_last_scan_symbols": [],
+        "valuation_do_refresh": False,
+        "valuation_active_scan_name": None,
+        "valuation_ref_date": None,
+        "valuation_screener_username": "",
+        "valuation_screener_password": "",
+        "valuation_screener_logged_in": False,
         # My Holdings
         "holdings_active_tab": "equity",
         "holdings_edit_id": None,
@@ -1367,7 +1377,75 @@ def _do_ltha_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
     st.session_state["ltha_active_scan_name"]  = scan_name
 
 
-def _fetch_nse_52w_bulk(symbols: list) -> dict:
+def _load_valuation_session(s: dict) -> None:
+    raw = json.loads(s["results_json"])
+    st.session_state["valuation_data"]              = raw if isinstance(raw, list) else []
+    st.session_state["valuation_active_scan_name"]  = s["scan_name"]
+    st.session_state["valuation_last_fetched_at"]   = None
+    st.session_state["valuation_last_scan_symbols"] = [r.get("symbol", "") for r in (raw or [])]
+    _rdates = [r.get("ref_date") for r in (raw or []) if r.get("ref_date") and not r.get("error")]
+    if _rdates:
+        from collections import Counter as _C
+        from datetime import date as _d
+        try:
+            st.session_state["valuation_ref_date"] = _d.fromisoformat(_C(_rdates).most_common(1)[0][0])
+        except Exception:
+            pass
+
+
+def _do_valuation_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
+    """Fetch Valuation Stocks fundamental data from Screener.in (same mechanism as LTHA)."""
+    import threading
+    from src.scrapers.screener_scraper import ScreenerScraper
+
+    slot = st.empty()
+    slot.markdown(
+        _spinner_html(f"⏳ Fetching data from Screener.in for {len(symbols)} symbol(s)…"),
+        unsafe_allow_html=True,
+    )
+
+    _sc_user = st.session_state.get("valuation_screener_username") or ""
+    _sc_pass = st.session_state.get("valuation_screener_password") or ""
+
+    scraper = ScreenerScraper()
+    scraper._ensure_session(
+        username=_sc_user or None,
+        password=_sc_pass or None,
+    )
+
+    results = [None] * len(symbols)
+    lock    = threading.Lock()
+
+    def _fetch_one(idx: int, sym: str) -> None:
+        try:
+            d = scraper.scrape(sym, ref_date=ref_date)
+            d["number"] = idx + 1
+            with lock:
+                results[idx] = d
+        except Exception as exc:
+            with lock:
+                results[idx] = {"symbol": sym, "error": str(exc), "number": idx + 1}
+
+    with ThreadPoolExecutor(max_workers=10) as ex:
+        futures = {ex.submit(_fetch_one, i, s): s for i, s in enumerate(symbols)}
+        done = [0]
+        for future in as_completed(futures):
+            future.result()
+            done[0] += 1
+            slot.markdown(
+                _spinner_html(f"⏳ Fetching {len(symbols)} symbol(s)… {done[0]} / {len(symbols)}"),
+                unsafe_allow_html=True,
+            )
+
+    slot.empty()
+    final = [r for r in results if r is not None]
+    st.session_state["valuation_data"]              = final
+    st.session_state["valuation_last_fetched_at"]   = datetime.now(IST)
+    st.session_state["valuation_last_scan_symbols"] = symbols
+    st.session_state["valuation_active_scan_name"]  = scan_name
+
+
+
     """
     Fetch 52-week High/Low with dates from NSE API for given symbols.
     Returns {symbol: {week52_high, week52_low, week52_high_date, week52_low_date}}.
@@ -2624,6 +2702,7 @@ section[data-testid="stSidebar"] .stButton > button p {
 
         fund_type     = "primary" if active == "fundamentals"          else "secondary"
         ltha_type     = "primary" if active == "ltha"                   else "secondary"
+        valuation_type = "primary" if active == "valuation_stocks"      else "secondary"
         tech_type     = "primary" if active == "technicals"             else "secondary"
         gsb_type      = "primary" if active == "guru_smart_business"    else "secondary"
         bps_type      = "primary" if active == "base_price_screener"    else "secondary"
@@ -2661,6 +2740,9 @@ section[data-testid="stSidebar"] .stButton > button p {
                 st.rerun()
             if st.button("📈 Long Term Holding Stocks Analysis", use_container_width=True, type=ltha_type, key="nav_ltha"):
                 st.session_state.section = "ltha"
+                st.rerun()
+            if st.button("📊 Valuation Stocks Analysis",        use_container_width=True, type=valuation_type, key="nav_valuation"):
+                st.session_state.section = "valuation_stocks"
                 st.rerun()
             if st.button("📐 Post RD Screener",          use_container_width=True, type=bps_type,       key="nav_bps"):
                 st.session_state.section = "base_price_screener"
@@ -2759,6 +2841,31 @@ section[data-testid="stSidebar"] .stButton > button p {
                                 st.rerun()
                 else:
                     st.caption("No LTHA scans saved yet.")
+            st.markdown("---")
+
+        elif st.session_state.section == "valuation_stocks":
+            user_phone = user["phone_number"]
+            with st.expander("📂 My Valuation Scans", expanded=True):
+                _val_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="valuation")
+                if _val_sessions:
+                    for s in _val_sessions:
+                        icon = "📁" if "." in s["scan_name"] else "📝"
+                        label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                        ts = s["created_at"][5:16]
+                        c_load, c_del = st.columns([5, 1])
+                        with c_load:
+                            if st.button(label, key=f"val_load_{s['id']}",
+                                         help=f"{s['scan_name']} — {ts}",
+                                         use_container_width=True):
+                                _load_valuation_session(s)
+                                st.session_state.section = "valuation_stocks"
+                                st.rerun()
+                        with c_del:
+                            if st.button("🗑", key=f"val_del_{s['id']}", help="Delete"):
+                                db.delete_scan_session(s["id"], user_phone)
+                                st.rerun()
+                else:
+                    st.caption("No Valuation scans saved yet.")
             st.markdown("---")
 
         elif st.session_state.section == "technicals":
@@ -12500,11 +12607,272 @@ def render_ltha() -> None:
                 st.warning(f"{d.get('symbol')}: {d.get('error')}")
 
 
+def render_valuation_stocks() -> None:
+    """Valuation Stocks Analysis — same infrastructure as LTHA; columns TBD."""
+    from datetime import date as _date_cls
+    from collections import Counter as _Ctr
+
+    dark  = st.session_state.get("dark_mode", False)
+    lbl_c = "#94a3b8" if dark else "#64748b"
+
+    _auto_restore_scan("valuation_data", _load_valuation_session, "valuation_stocks")
+
+    st.markdown("## 📊 Valuation Stocks Analysis")
+    st.markdown(
+        f"<p style='color:{lbl_c};font-size:0.9rem;margin-bottom:0.5rem;'>"
+        "Valuation-based stock analysis. Data fetched via Screener.in.</p>",
+        unsafe_allow_html=True,
+    )
+
+    # ── Reference date ────────────────────────────────────────────────────────
+    today = _date_cls.today()
+    if st.session_state.pop("_live_pending_valuation", False):
+        st.session_state["valuation_date_picker"] = today
+    dcol1, dcol2 = st.columns([2, 5])
+    with dcol1:
+        saved_date   = st.session_state.get("valuation_ref_date") or today
+        ref_date_val = st.date_input(
+            "Reference Date",
+            value=saved_date,
+            max_value=today,
+            help="Data is fetched as of this date.",
+            key="valuation_date_picker",
+        )
+        st.session_state.valuation_ref_date = ref_date_val
+    with dcol2:
+        st.markdown(
+            "<p style='color:gray;font-size:0.85rem;margin-top:1.9rem;'>"
+            "If the selected date falls on a weekend or NSE holiday, the previous available trading day is used automatically.</p>",
+            unsafe_allow_html=True,
+        )
+
+    # ── Screener.in Login ─────────────────────────────────────────────────────
+    _logged_in   = st.session_state.get("valuation_screener_logged_in", False)
+    _login_badge = "🟢 Connected" if _logged_in else "🔴 Not connected"
+    with st.expander(f"🔐 Screener.in Login  —  {_login_badge}", expanded=not _logged_in):
+        st.markdown(
+            "<p style='font-size:0.85rem;color:gray;margin-bottom:0.5rem;'>"
+            "Enter your Screener.in credentials to fetch premium data. "
+            "Credentials are stored only for this session and never saved.</p>",
+            unsafe_allow_html=True,
+        )
+        _lc1, _lc2, _lc3 = st.columns([2, 2, 1])
+        with _lc1:
+            _uname_input = st.text_input(
+                "Screener Username / Email",
+                value=st.session_state.get("valuation_screener_username", ""),
+                placeholder="you@example.com",
+                key="valuation_screener_uname_input",
+                label_visibility="collapsed",
+            )
+        with _lc2:
+            _pass_input = st.text_input(
+                "Screener Password",
+                value=st.session_state.get("valuation_screener_password", ""),
+                placeholder="Password",
+                type="password",
+                key="valuation_screener_pass_input",
+                label_visibility="collapsed",
+            )
+        with _lc3:
+            _login_btn = st.button("🔑 Login", type="primary", use_container_width=True, key="valuation_screener_login_btn")
+
+        if _login_btn:
+            if _uname_input.strip() and _pass_input.strip():
+                from src.scrapers.screener_scraper import ScreenerScraper as _SC
+                _test_scraper = _SC()
+                with st.spinner("Connecting to Screener.in…"):
+                    _test_scraper._ensure_session(
+                        username=_uname_input.strip(),
+                        password=_pass_input.strip(),
+                    )
+                if _test_scraper._is_authenticated:
+                    st.session_state["valuation_screener_username"] = _uname_input.strip()
+                    st.session_state["valuation_screener_password"] = _pass_input.strip()
+                    st.session_state["valuation_screener_logged_in"] = True
+                    st.success("✅ Login successful! All Screener.in data will now be fetched.")
+                    st.rerun()
+                else:
+                    st.error("❌ Login failed. Please check your username and password.")
+            else:
+                st.warning("Please enter both username and password.")
+
+        if _logged_in:
+            _clr1, _clr2 = st.columns([1, 5])
+            with _clr1:
+                if st.button("🔓 Logout", use_container_width=True, key="valuation_screener_logout_btn"):
+                    st.session_state["valuation_screener_username"] = ""
+                    st.session_state["valuation_screener_password"] = ""
+                    st.session_state["valuation_screener_logged_in"] = False
+                    st.rerun()
+            with _clr2:
+                st.info(f"🟢 Signed in as **{st.session_state.get('valuation_screener_username', '')}**")
+
+    st.markdown("---")
+
+    # ── Input tabs ────────────────────────────────────────────────────────────
+    tab_manual, tab_file = st.tabs(["📝 Enter Symbols", "📁 Upload File"])
+    symbols: list = []
+
+    with tab_manual:
+        txt = st.text_area(
+            "Stock symbols",
+            placeholder="Single stock:  RELIANCE\nMultiple:  RELIANCE, INFY, TCS\nOne per line also works",
+            height=100,
+            label_visibility="collapsed",
+            key="valuation_manual_input",
+        )
+        c1, c2 = st.columns([1, 5])
+        with c1:
+            scan_btn = st.button("🔍 Scan", type="primary", use_container_width=True, key="valuation_scan_m")
+        with c2:
+            st.caption("Use NSE symbols (equity stocks). Data fetched via Screener.in.")
+        if scan_btn and txt.strip():
+            st.session_state["_valuation_pending_scan_name"] = (
+                f"Valuation — {_now_ist().strftime('%d %b %H:%M')}"
+            )
+            symbols = _parser.parse_text_input(txt)
+
+    with tab_file:
+        up = st.file_uploader(
+            "Upload CSV / Excel / TXT", type=["csv", "xlsx", "xls", "txt"],
+            label_visibility="collapsed", key="valuation_file_uploader",
+        )
+        c1, c2, c3 = st.columns([1, 1, 4])
+        with c1:
+            scan_f = st.button("🔍 Scan File", type="primary", use_container_width=True, key="valuation_scan_f")
+        with c2:
+            _samp = pd.DataFrame({"symbol": ["RELIANCE", "INFY", "TCS", "HDFCBANK", "WIPRO"]})
+            st.download_button(
+                "📥 Sample", _samp.to_csv(index=False).encode(),
+                "sample_valuation.csv", "text/csv", key="valuation_sample_dl",
+            )
+        with c3:
+            st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
+        if scan_f and up:
+            st.session_state["_valuation_pending_scan_name"] = up.name
+            symbols = _parser.parse_file(up)
+            if not symbols:
+                st.warning("⚠️ No valid symbols found in file.")
+
+    # ── Trigger fetch ─────────────────────────────────────────────────────────
+    if symbols:
+        scan_name = st.session_state.pop("_valuation_pending_scan_name", "Valuation Scan")
+        st.markdown(
+            f"**Fetching data for {len(symbols)} symbol(s):** "
+            f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
+        )
+        _do_valuation_fetch(symbols, scan_name, ref_date=ref_date_val)
+
+    # ── Refresh trigger ───────────────────────────────────────────────────────
+    if st.session_state.get("valuation_do_refresh"):
+        st.session_state.valuation_do_refresh = False
+        syms = st.session_state.get("valuation_last_scan_symbols") or [
+            d["symbol"] for d in st.session_state.get("valuation_data", [])
+        ]
+        if syms:
+            _do_valuation_fetch(syms,
+                                st.session_state.get("valuation_active_scan_name") or "Valuation Scan",
+                                ref_date=ref_date_val)
+
+    # ── Results ───────────────────────────────────────────────────────────────
+    data = st.session_state.get("valuation_data", [])
+    if not data:
+        return
+
+    fetched_at = st.session_state.get("valuation_last_fetched_at")
+    valid      = [d for d in data if not d.get("error")]
+    errors     = [d for d in data if d.get("error")]
+    _vsn       = st.session_state.get("valuation_active_scan_name", "")
+
+    with st.expander("📊 Valuation Stocks Analysis", expanded=True):
+        _vsn_display = _vsn.rsplit(".", 1)[0] if _vsn and "." in _vsn else _vsn
+        if _vsn_display:
+            _vsc1, _ = st.columns([1, 2])
+            _vsc1.metric("📁 Data Source", _vsn_display)
+
+        _v_dates = [d.get("ref_date") for d in data if d.get("ref_date") and not d.get("error")]
+        if _v_dates:
+            _trading_day = _Ctr(_v_dates).most_common(1)[0][0]
+        else:
+            _trading_day = (
+                fetched_at.strftime("%Y-%m-%d") if fetched_at and hasattr(fetched_at, "strftime")
+                else datetime.now(IST).strftime("%Y-%m-%d")
+            )
+
+        mc1, mc2, mc3, mc4 = st.columns(4)
+        mc1.metric("Symbols Scanned", len(data))
+        mc2.metric("Trading Day",     _trading_day)
+        mc3.metric("Loaded OK",       len(valid))
+        if fetched_at:
+            mc4.metric("Last Fetched", _fmt_ts(fetched_at))
+
+        rb1, rb2, rb3, rb4 = st.columns([1, 1, 1, 3])
+        with rb1:
+            if st.button("💾 Save", use_container_width=True, key="valuation_save_btn",
+                         help="Save current results to your account"):
+                if data and st.session_state.get("user"):
+                    _u = st.session_state.user["phone_number"]
+                    _n = _vsn or "Valuation Scan"
+                    _save_scan(_u, _n, data, scan_type="valuation")
+                    st.toast("✅ Saved!", icon="💾")
+        with rb2:
+            if st.button("🔄 Refresh", use_container_width=True, key="valuation_refresh_btn"):
+                st.session_state.valuation_do_refresh = True
+                st.rerun()
+        with rb3:
+            _live_btn("valuation", "valuation_do_refresh", "valuation_live_btn")
+        with rb4:
+            if _is_market_open():
+                st.success("🟢 **MARKET OPEN** — Live fetches real-time NSE prices.")
+            else:
+                ist_now = datetime.now(IST).strftime("%d %b %Y, %I:%M %p IST")
+                st.info(
+                    f"⏸ Market closed ({ist_now}). "
+                    "Live / Refresh fetches the latest official NSE close price."
+                )
+
+        st.markdown("---")
+
+        # ── Table (placeholder columns — user will specify later) ─────────────
+        rows = []
+        for d in data:
+            rows.append({
+                "#":               d.get("number"),
+                "Symbol":          d.get("symbol"),
+                "Company Name":    d.get("company_name") or d.get("symbol"),
+                "Sector":          d.get("sector") or "—",
+                "Current Price (₹)": d.get("current_price"),
+                "Market Cap (Cr)": d.get("market_cap_cr"),
+            })
+
+        df_val = pd.DataFrame(rows)
+        for _col in ["Current Price (₹)", "Market Cap (Cr)"]:
+            if _col in df_val.columns:
+                df_val[_col] = pd.to_numeric(df_val[_col], errors="coerce")
+
+        styled_val = (
+            df_val.style
+            .format({
+                "Current Price (₹)": lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
+                "Market Cap (Cr)":   lambda v: f"{v:,.2f}"  if pd.notna(v) else "—",
+            }, na_rep="—")
+        )
+        st.dataframe(styled_val, hide_index=True, use_container_width=True)
+        st.info("ℹ️ Additional valuation columns will be added here as per requirements.", icon="📋")
+
+    if errors:
+        with st.expander(f"⚠️ {len(errors)} symbol(s) with errors"):
+            for d in errors:
+                st.warning(f"{d.get('symbol')}: {d.get('error')}")
+
+
 # ── Page banner ───────────────────────────────────────────────────────────────
 
 _SECTION_INFO = {
     "fundamentals":        ("📊 Fundamentals Scanner",        "Fundamental analysis from Screener.in",                     ["Screener.in", "NSE", "BSE"]),
     "ltha":                ("📈 Long Term Holding Stocks Analysis", "Fundamental analysis via Screener.in — LTVI ranking", ["Screener.in", "Long Term"]),
+    "valuation_stocks":    ("📊 Valuation Stocks Analysis",   "Valuation-based stock analysis via Screener.in",            ["Screener.in", "Valuation"]),
     "technicals":          ("📈 Technical Analysis",          "DMA · EMA · GURU BUY · SMC Premium/Discount · ETF",        ["DMA", "EMA", "SMC", "ETF"]),
     "guru_smart_business": ("🏪 GURU Smart Business",         "Smart money concepts and business screening",               ["SMC", "Live NSE"]),
     "etf_strategy":        ("📊 ALL ETF Strategy",            "NSE listed ETF live data and analysis",                     ["NSE Live", "ETF"]),
@@ -12552,6 +12920,8 @@ else:
         render_dashboard()
     elif section == "ltha":
         render_ltha()
+    elif section == "valuation_stocks":
+        render_valuation_stocks()
     elif section == "technicals":
         render_technicals()
     elif section == "general_strategy":
