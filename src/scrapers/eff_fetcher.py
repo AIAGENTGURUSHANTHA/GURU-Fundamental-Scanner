@@ -93,10 +93,15 @@ class EFFFetcher:
             # ── Step 2: NSE India via nsepython — accurate current price & date ──
             nse_date, nse_price = self._fetch_nsepython_price(sym, ref_date)
 
-            # Use NSE India data if available; otherwise fall back to Yahoo Finance
-            actual_date   = nse_date  if nse_date  else yf_date
-            current_price = nse_price if nse_price else yf_price
-            data_src      = "NSE India" if nse_date else "Yahoo Finance (NSE)"
+            # Use NSE India data if it's at least as current as Yahoo Finance
+            if nse_date and nse_date >= yf_date:
+                actual_date   = nse_date
+                current_price = nse_price
+                data_src      = "NSE India"
+            else:
+                actual_date   = yf_date
+                current_price = yf_price
+                data_src      = "Yahoo Finance (NSE)"
 
             # Derived fields — computed from the final current_price
             diff_52w_low   = round(current_price - week52_low,   2) if week52_low   else None

@@ -70,29 +70,31 @@ class SMCFetcher:
         # NSE India override: accurate current price + trading date + reclassify zone
         nse_date, nse_price = self._fetch_nsepython_price(sym, ref_date)
         if nse_date and nse_price and not result.error:
-            p = nse_price
-            top = result.swing_high
-            bot = result.swing_low
-            if top and bot and top > bot:
-                if p >= result.premium_bottom:
-                    zone = "Premium"
-                elif p >= result.eq_top:
-                    zone = "Near Premium"
-                elif p >= result.eq_bottom:
-                    zone = "Equilibrium"
-                elif p >= result.discount_top:
-                    zone = "Near Discount"
+            # Only override if NSE is at least as current as yfinance
+            if nse_date >= (result.ref_date or "0000-00-00"):
+                p = nse_price
+                top = result.swing_high
+                bot = result.swing_low
+                if top and bot and top > bot:
+                    if p >= result.premium_bottom:
+                        zone = "Premium"
+                    elif p >= result.eq_top:
+                        zone = "Near Premium"
+                    elif p >= result.eq_bottom:
+                        zone = "Equilibrium"
+                    elif p >= result.discount_top:
+                        zone = "Near Discount"
+                    else:
+                        zone = "Discount"
+                    zone_pct   = round((p - bot) / (top - bot) * 100, 1)
+                    buy_signal = (zone in ("Discount", "Near Discount") and result.fvg == "Bullish")
                 else:
-                    zone = "Discount"
-                zone_pct   = round((p - bot) / (top - bot) * 100, 1)
-                buy_signal = (zone in ("Discount", "Near Discount") and result.fvg == "Bullish")
-            else:
-                zone, zone_pct, buy_signal = result.zone, result.zone_pct, result.buy_signal
-            result = result.model_copy(update={
-                "current_price": nse_price, "ref_date": nse_date,
-                "zone": zone, "zone_pct": zone_pct, "buy_signal": buy_signal,
-                "data_source": "NSE India",
-            })
+                    zone, zone_pct, buy_signal = result.zone, result.zone_pct, result.buy_signal
+                result = result.model_copy(update={
+                    "current_price": nse_price, "ref_date": nse_date,
+                    "zone": zone, "zone_pct": zone_pct, "buy_signal": buy_signal,
+                    "data_source": "NSE India",
+                })
         return result
 
     # ── Internal ──────────────────────────────────────────────────────────────

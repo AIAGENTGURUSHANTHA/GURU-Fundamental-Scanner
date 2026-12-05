@@ -65,10 +65,12 @@ class GURUBuyFetcher:
         # (signals are EMA-to-EMA comparisons, no recalculation needed)
         nse_date, nse_price = self._fetch_nsepython_price(sym, ref_date)
         if nse_date and nse_price and not result.error:
-            result = result.model_copy(update={
-                "current_price": nse_price, "ref_date": nse_date,
-                "data_source": "NSE India",
-            })
+            # Only override if NSE is at least as current as yfinance
+            if nse_date >= (result.ref_date or "0000-00-00"):
+                result = result.model_copy(update={
+                    "current_price": nse_price, "ref_date": nse_date,
+                    "data_source": "NSE India",
+                })
         return result
 
     # ── Internal ──────────────────────────────────────────────────────────────

@@ -28,7 +28,21 @@ class ETFMagicSIPFetcher:
         try:
             history = self._fetch_nse_history(sym, as_of)
             if history is not None and len(history["Close"].dropna()) >= _DMA_PERIOD:
-                source = "NSE India"
+                # Check if yfinance has more recent data than NSE (NSE can lag by 1 day)
+                nse_last = str(history.index[-1].date()) if len(history) else ""
+                if nse_last and nse_last < str(as_of):
+                    try:
+                        yf_hist = self._fetch_yfinance_history(sym, as_of)
+                        yf_last = str(yf_hist.index[-1].date()) if len(yf_hist) else ""
+                        if yf_last > nse_last and len(yf_hist["Close"].dropna()) >= _DMA_PERIOD:
+                            history = yf_hist
+                            source = "Yahoo Finance (NSE)"
+                        else:
+                            source = "NSE India"
+                    except Exception:
+                        source = "NSE India"
+                else:
+                    source = "NSE India"
             else:
                 nse_error = "NSE history returned fewer than 124 closing prices."
                 history = None

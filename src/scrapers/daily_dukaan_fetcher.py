@@ -44,10 +44,26 @@ class DailyDukaanFetcher:
     # ── Fetch strategies ──────────────────────────────────────────────────────
 
     def _fetch_one(self, sym: str, ref_date: date) -> DailyDukaanData:
-        """Try NSE India (equity series); fall back to Yahoo Finance for ETFs."""
-        result = self._fetch_nsepython(sym, ref_date)
-        if result and not result.error:
-            return result
+        """Try NSE India first; fall back to or prefer yfinance when NSE is stale.
+
+        NSE equity_history (bhavcopy) can lag by 1-2 days. When the latest date
+        in the NSE result is behind ref_date, we also query yfinance and return
+        whichever source has the more recent close date.
+        """
+        nse_result = self._fetch_nsepython(sym, ref_date)
+
+        if nse_result and not nse_result.error:
+            # NSE matches ref_date — no need to call yfinance
+            if nse_result.ref_date == str(ref_date):
+                return nse_result
+            # NSE is behind ref_date — yfinance may have more recent data
+            yf_result = self._fetch_yfinance(sym, ref_date)
+            if yf_result and not yf_result.error:
+                if (yf_result.ref_date or "0000-00-00") > (nse_result.ref_date or "0000-00-00"):
+                    return yf_result
+            return nse_result
+
+        # NSE failed entirely — try yfinance
         result = self._fetch_yfinance(sym, ref_date)
         if result and not result.error:
             return result

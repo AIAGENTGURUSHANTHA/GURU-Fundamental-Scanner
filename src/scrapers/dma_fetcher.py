@@ -51,14 +51,16 @@ class DMAFetcher:
         # NSE India override: accurate current price + trading date
         nse_date, nse_price = self._fetch_nsepython_price(sym, ref_date)
         if nse_date and nse_price and not result.error:
-            dmas = [result.dma1, result.dma2, result.dma3, result.dma4,
-                    result.dma5, result.dma6, result.dma7, result.dma10,
-                    result.dma20, result.dma22, result.dma50, result.dma100, result.dma200]
-            above_count = sum(1 for v in dmas if v is not None and nse_price > v)
-            result = result.model_copy(update={
-                "current_price": nse_price, "ref_date": nse_date,
-                "above_dma_count": above_count, "data_source": "NSE India",
-            })
+            # Only override if NSE is at least as current as yfinance
+            if nse_date >= (result.ref_date or "0000-00-00"):
+                dmas = [result.dma1, result.dma2, result.dma3, result.dma4,
+                        result.dma5, result.dma6, result.dma7, result.dma10,
+                        result.dma20, result.dma22, result.dma50, result.dma100, result.dma200]
+                above_count = sum(1 for v in dmas if v is not None and nse_price > v)
+                result = result.model_copy(update={
+                    "current_price": nse_price, "ref_date": nse_date,
+                    "above_dma_count": above_count, "data_source": "NSE India",
+                })
         return result
 
     # ── Internal ──────────────────────────────────────────────────────────────
