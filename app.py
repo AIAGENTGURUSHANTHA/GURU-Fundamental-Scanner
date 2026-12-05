@@ -12569,15 +12569,19 @@ def _render_ltha_analysis() -> None:
 
                 def _fetch_rsi(sym: str) -> None:
                     try:
-                        _rh = _yf_rsi.Ticker(f"{sym}.NS").history(period="30d", auto_adjust=True)
+                        # Use 1y of history — Wilder's EMA (com=13) needs ~200+ bars to converge
+                        _rh = _yf_rsi.Ticker(f"{sym}.NS").history(period="1y", auto_adjust=True)
                         if not _rh.empty:
                             _rc = _rh["Close"].dropna()
                             if len(_rc) >= 15:
-                                _rd = _rc.diff()
-                                _rg = _rd.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
-                                _rl = (-_rd.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
-                                _rlv = _rl.iloc[-1]
-                                _rsi_v = round(100 - 100 / (1 + _rg.iloc[-1] / _rlv), 2) if _rlv > 0 else 100.0
+                                _rd = _rc.diff().dropna()
+                                _gain = _rd.clip(lower=0)
+                                _loss = (-_rd.clip(upper=0))
+                                # com=13 ≡ alpha=1/14 — same as RSIFetcher._calc_rsi_series
+                                _avg_g = _gain.ewm(com=13, adjust=False).mean()
+                                _avg_l = _loss.ewm(com=13, adjust=False).mean()
+                                _lv = _avg_l.iloc[-1]
+                                _rsi_v = round(100 - 100 / (1 + _avg_g.iloc[-1] / _lv), 2) if _lv > 0 else 100.0
                                 with _rsi_lock:
                                     _combined.setdefault(sym, {})["rsi"] = _rsi_v
                     except Exception:
