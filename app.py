@@ -12673,10 +12673,12 @@ def _render_ltha_analysis() -> None:
             if _col in _df_lt20.columns:
                 _df_lt20[_col] = pd.to_numeric(_df_lt20[_col], errors="coerce")
 
-        # Sort: Green zone first, then ascending % Above 52W Low within each zone
+        # Sort: RSI asc → Zone desc (Green first) → % Above 52W Low asc
         _df_lt20["_zone_key"] = _df_lt20["Zone"].map({"🟢 Green": 0, "🔴 Red": 1}).fillna(2)
         _df_lt20 = _df_lt20.sort_values(
-            ["_zone_key", "% Above 52W Low"], ascending=[True, True], na_position="last"
+            ["RSI", "_zone_key", "% Above 52W Low"],
+            ascending=[True, True, True],
+            na_position="last",
         ).drop(columns=["_zone_key"]).reset_index(drop=True)
 
         def _lt20_pct_color(col):
