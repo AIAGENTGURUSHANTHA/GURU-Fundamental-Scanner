@@ -12506,7 +12506,14 @@ def _render_ltha_analysis() -> None:
     _ltha_top20 = _ltha_sorted[:20]
 
     if _ltha_top20 and st.session_state.get("ltha_top20_fetched"):
-        st.markdown("**📊 Top 20 Stocks — 52-Week High/Low & Zone (NSE Data)**")
+        _nd_c1, _nd_c2 = st.columns([5, 1])
+        with _nd_c1:
+            st.markdown("**📊 Top 20 Stocks — 52-Week High/Low & Zone (NSE Data)**")
+        with _nd_c2:
+            if st.button("🔄 NSE Data", key="ltha_nse_data_btn", use_container_width=True,
+                         help="Re-fetch NSE live data for top 20 stocks"):
+                st.session_state.ltha_do_top20 = True
+                st.rerun()
         _lt20_rows = []
         for _i, _d in enumerate(_ltha_top20, start=1):
             _w52  = _ltha_w52_map.get(_d.get("symbol"), {})
@@ -12703,13 +12710,19 @@ def _render_ltha_analysis() -> None:
                 st.warning(f"{d.get('symbol')}: {d.get('error')}")
 
 
+def _render_ltha_equity_holdings() -> None:
+    """My Holdings tab within LTHA — Equity only, with exclusive Save BUY button."""
+    st.markdown("## 💼 My Holdings — Equity")
+    _render_holdings_tab("equity")
+
+
 def render_ltha() -> None:
     """LTHA — two-tab wrapper: LTHA Analysis + My Holdings."""
     _tab_ltha, _tab_holdings = st.tabs(["📈 LTHA Analysis", "💼 My Holdings"])
     with _tab_ltha:
         _render_ltha_analysis()
     with _tab_holdings:
-        render_my_holdings()
+        _render_ltha_equity_holdings()
 
 
 def render_valuation_stocks() -> None:
