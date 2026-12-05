@@ -12432,10 +12432,17 @@ def _render_ltha_analysis() -> None:
             _comb_lock = _t20_thr.Lock()
 
             def _nse_parse_dt(raw):
+                if not raw:
+                    return None
                 try:
                     from datetime import datetime as _dtt
-                    # NSE returns "DD-Mon-YYYY" e.g. "03-Jul-2024"; title() handles mixed case
-                    return _dtt.strptime(str(raw).strip().title(), "%d-%b-%Y").strftime("%Y-%m-%d")
+                    s = str(raw).strip()
+                    for _fmt in ("%d-%b-%Y", "%d-%m-%Y", "%Y-%m-%d"):
+                        try:
+                            return _dtt.strptime(s.title(), _fmt).strftime("%Y-%m-%d")
+                        except ValueError:
+                            pass
+                    return None
                 except Exception:
                     return None
 
@@ -12446,19 +12453,27 @@ def _render_ltha_analysis() -> None:
                     return None
 
             try:
-                import logging as _t20_lg
-                _t20_lg.disable(_t20_lg.WARNING)
-                from nsepython import nse_eq as _nse_eq_t20
-                _t20_lg.disable(_t20_lg.NOTSET)
+                # Use nsefetch + GetQuoteApi — the ONLY working NSE equity endpoint.
+                # /api/quote-equity is confirmed dead (HTTP 403 from NSE's WAF).
+                # GetQuoteApi is what _fetch_nse_live_prices_bulk Layer-1 uses; it
+                # also carries yearHigh/yearLow/yearHightDt/yearLowDt in priceInfo.
+                from nsepython.rahu import nsefetch as _nsefetch_t20
 
                 def _fetch_full(sym: str) -> None:
                     try:
-                        _d   = _nse_eq_t20(sym.upper())
-                        _pi  = _d.get("priceInfo") or {}
-                        _whl = _pi.get("weekHighLow") or {}
-                        _cp  = _sf(_pi.get("lastPrice"))
-                        _pc  = _sf(_pi.get("previousClose"))
-                        _pct = _sf(_pi.get("pChange"))
+                        _j = _nsefetch_t20(
+                            "https://www.nseindia.com/api/NextApi/apiClient/GetQuoteApi"
+                            f"?functionName=getSymbolData&marketType=N&series=EQ&symbol={sym}"
+                        )
+                        _eq  = _j.get("equityResponse") or [{}]
+                        _row = _eq[0] if _eq else {}
+                        _pi   = _row.get("priceInfo")  or {}
+                        _meta = _row.get("metaData")   or {}
+                        _ord  = _row.get("orderBook")  or {}
+                        _trd  = _row.get("tradeInfo")  or {}
+                        _cp  = _sf(_ord.get("lastPrice") or _trd.get("lastPrice") or _meta.get("closePrice"))
+                        _pc  = _sf(_meta.get("previousClose") or _trd.get("previousPrice") or _trd.get("previousClose"))
+                        _pct = _sf(_meta.get("pChange"))
                         if _pct is None and _cp and _pc and _pc > 0:
                             _pct = round((_cp - _pc) / _pc * 100, 2)
                         with _comb_lock:
@@ -12466,15 +12481,16 @@ def _render_ltha_analysis() -> None:
                                 "current_price":    _cp,
                                 "prev_close":       _pc,
                                 "pct_change":       _pct,
-                                "week52_high":      _sf(_whl.get("max")),
-                                "week52_low":       _sf(_whl.get("min")),
-                                "week52_high_date": _nse_parse_dt(_whl.get("maxDate")),
-                                "week52_low_date":  _nse_parse_dt(_whl.get("minDate")),
+                                "week52_high":      _sf(_pi.get("yearHigh")),
+                                "week52_low":       _sf(_pi.get("yearLow")),
+                                # NSE field name has typo "Hight" — that IS the real key
+                                "week52_high_date": _nse_parse_dt(_pi.get("yearHightDt")),
+                                "week52_low_date":  _nse_parse_dt(_pi.get("yearLowDt")),
                             }
                     except Exception:
                         pass
 
-                with ThreadPoolExecutor(max_workers=10) as _tex:
+                with ThreadPoolExecutor(max_workers=8) as _tex:
                     list(_tex.map(_fetch_full, _t20_syms))
             except Exception as _nse_err:
                 st.warning(f"⚠️ NSE fetch issue: {_nse_err}")
@@ -12572,6 +12588,15 @@ def _render_ltha_analysis() -> None:
             .apply(_lt20_zone_color, subset=["Zone"])
         )
         st.dataframe(_styled_lt20, hide_index=True, use_container_width=True)
+        _dl_csv = _df_lt20.to_csv(index=False).encode("utf-8")
+        st.download_button(
+            "💾 Save CSV",
+            data=_dl_csv,
+            file_name=f"LTHA_Top20_{datetime.now(IST).strftime('%Y%m%d_%H%M')}.csv",
+            mime="text/csv",
+            key="ltha_top20_dl_csv",
+            help="Download Top 20 stocks as a CSV file",
+        )
         st.markdown("---")
 
     with st.expander("📈 Long Term Holding Stocks Analysis", expanded=True):
