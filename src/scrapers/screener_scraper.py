@@ -39,26 +39,29 @@ class ScreenerScraper(BaseScraper):
 
     # ── Session bootstrap ─────────────────────────────────────────────────────
 
-    def _ensure_session(self) -> None:
+    def _ensure_session(self, username: str = None, password: str = None) -> None:
         """Fetch the screener.in homepage once to establish cookies, then optionally authenticate."""
         if self._session_ready:
             return
         try:
             self.session.get(self.HOME_URL, timeout=15)
             self._session_ready = True
-            self._try_authenticate()
+            self._try_authenticate(username=username, password=password)
         except Exception as exc:
             self._log_error(f"Session init failed: {exc}")
 
-    def _try_authenticate(self) -> None:
+    def _try_authenticate(self, username: str = None, password: str = None) -> None:
         """Authenticate with screener.in if credentials are configured.
 
         Credentials are read from (in priority order):
         1. Environment variables  SCREENER_USERNAME / SCREENER_PASSWORD
         2. Streamlit secrets      [screener] username / password
         """
-        username = os.environ.get("SCREENER_USERNAME") or os.environ.get("SCREENER_EMAIL")
-        password = os.environ.get("SCREENER_PASSWORD")
+        # Explicit credentials passed in take highest priority
+        if not username:
+            username = os.environ.get("SCREENER_USERNAME") or os.environ.get("SCREENER_EMAIL")
+        if not password:
+            password = os.environ.get("SCREENER_PASSWORD")
 
         if not username or not password:
             try:

@@ -368,6 +368,9 @@ def _init():
         "ltha_do_refresh": False,
         "ltha_active_scan_name": None,
         "ltha_ref_date": None,
+        "ltha_screener_username": "",
+        "ltha_screener_password": "",
+        "ltha_screener_logged_in": False,
         # My Holdings
         "holdings_active_tab": "equity",
         "holdings_edit_id": None,
@@ -1292,8 +1295,15 @@ def _do_ltha_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
         unsafe_allow_html=True,
     )
 
+    # Use in-page login credentials if the user has entered them; fall back to .env
+    _sc_user = st.session_state.get("ltha_screener_username") or ""
+    _sc_pass = st.session_state.get("ltha_screener_password") or ""
+
     scraper = ScreenerScraper()
-    scraper._ensure_session()   # authenticate once before parallel fetch
+    scraper._ensure_session(
+        username=_sc_user or None,
+        password=_sc_pass or None,
+    )   # authenticate once before parallel fetch
 
     results = [None] * len(symbols)
     lock    = threading.Lock()
@@ -12085,6 +12095,68 @@ def render_ltha() -> None:
             "If the selected date falls on a weekend or NSE holiday, the previous available trading day is used automatically.</p>",
             unsafe_allow_html=True,
         )
+
+    # ── Screener.in Login ─────────────────────────────────────────────────────
+    _logged_in = st.session_state.get("ltha_screener_logged_in", False)
+    _login_badge = "🟢 Connected" if _logged_in else "🔴 Not connected"
+    with st.expander(f"🔐 Screener.in Login  —  {_login_badge}", expanded=not _logged_in):
+        st.markdown(
+            "<p style='font-size:0.85rem;color:gray;margin-bottom:0.5rem;'>"
+            "Enter your Screener.in credentials to fetch Pledged %, RONW and other premium data. "
+            "Credentials are stored only for this session and never saved.</p>",
+            unsafe_allow_html=True,
+        )
+        _lc1, _lc2, _lc3 = st.columns([2, 2, 1])
+        with _lc1:
+            _uname_input = st.text_input(
+                "Screener Username / Email",
+                value=st.session_state.get("ltha_screener_username", ""),
+                placeholder="you@example.com",
+                key="ltha_screener_uname_input",
+                label_visibility="collapsed",
+            )
+        with _lc2:
+            _pass_input = st.text_input(
+                "Screener Password",
+                value=st.session_state.get("ltha_screener_password", ""),
+                placeholder="Password",
+                type="password",
+                key="ltha_screener_pass_input",
+                label_visibility="collapsed",
+            )
+        with _lc3:
+            _login_btn = st.button("🔑 Login", type="primary", use_container_width=True, key="ltha_screener_login_btn")
+
+        if _login_btn:
+            if _uname_input.strip() and _pass_input.strip():
+                from src.scrapers.screener_scraper import ScreenerScraper as _SC
+                _test_scraper = _SC()
+                with st.spinner("Connecting to Screener.in…"):
+                    _test_scraper._ensure_session(
+                        username=_uname_input.strip(),
+                        password=_pass_input.strip(),
+                    )
+                if _test_scraper._is_authenticated:
+                    st.session_state["ltha_screener_username"] = _uname_input.strip()
+                    st.session_state["ltha_screener_password"] = _pass_input.strip()
+                    st.session_state["ltha_screener_logged_in"] = True
+                    st.success("✅ Login successful! All Screener.in data including Pledged % will now be fetched.")
+                    st.rerun()
+                else:
+                    st.error("❌ Login failed. Please check your username and password.")
+            else:
+                st.warning("Please enter both username and password.")
+
+        if _logged_in:
+            _clr1, _clr2 = st.columns([1, 5])
+            with _clr1:
+                if st.button("🔓 Logout", use_container_width=True, key="ltha_screener_logout_btn"):
+                    st.session_state["ltha_screener_username"] = ""
+                    st.session_state["ltha_screener_password"] = ""
+                    st.session_state["ltha_screener_logged_in"] = False
+                    st.rerun()
+            with _clr2:
+                st.info(f"🟢 Signed in as **{st.session_state.get('ltha_screener_username', '')}**  —  Pledged % and all premium data will be fetched.")
 
     st.markdown("---")
 
