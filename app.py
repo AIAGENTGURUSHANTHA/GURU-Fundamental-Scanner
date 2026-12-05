@@ -12446,41 +12446,35 @@ def _render_ltha_analysis() -> None:
                     return None
 
             try:
-                from nsepython.rahu import _get_nse_session, headers as _nse_h
-                _nsess = _get_nse_session()   # ONE session, shared across all workers
+                import logging as _t20_lg
+                _t20_lg.disable(_t20_lg.WARNING)
+                from nsepython import nse_eq as _nse_eq_t20
+                _t20_lg.disable(_t20_lg.NOTSET)
 
                 def _fetch_full(sym: str) -> None:
-                    for _url in (
-                        f"https://www.nseindia.com/api/quote-equity?symbol={sym}&series=EQ",
-                        f"https://www.nseindia.com/api/quote-equity?symbol={sym}",
-                    ):
-                        try:
-                            _r = _nsess.get(_url, headers=_nse_h, timeout=10)
-                            if _r.status_code == 200:
-                                _j   = _r.json()
-                                _pi  = _j.get("priceInfo") or {}
-                                _whl = _pi.get("weekHighLow") or {}
-                                _cp  = _sf(_pi.get("lastPrice"))
-                                _pc  = _sf(_pi.get("previousClose"))
-                                _pct = _sf(_pi.get("pChange"))
-                                # Calculate pct if not provided
-                                if _pct is None and _cp and _pc and _pc > 0:
-                                    _pct = round((_cp - _pc) / _pc * 100, 2)
-                                with _comb_lock:
-                                    _combined[sym] = {
-                                        "current_price":    _cp,
-                                        "prev_close":       _pc,
-                                        "pct_change":       _pct,
-                                        "week52_high":      _sf(_whl.get("max")),
-                                        "week52_low":       _sf(_whl.get("min")),
-                                        "week52_high_date": _nse_parse_dt(_whl.get("maxDate")),
-                                        "week52_low_date":  _nse_parse_dt(_whl.get("minDate")),
-                                    }
-                                return  # got a valid response — stop trying URLs
-                        except Exception:
-                            pass
+                    try:
+                        _d   = _nse_eq_t20(sym.upper())
+                        _pi  = _d.get("priceInfo") or {}
+                        _whl = _pi.get("weekHighLow") or {}
+                        _cp  = _sf(_pi.get("lastPrice"))
+                        _pc  = _sf(_pi.get("previousClose"))
+                        _pct = _sf(_pi.get("pChange"))
+                        if _pct is None and _cp and _pc and _pc > 0:
+                            _pct = round((_cp - _pc) / _pc * 100, 2)
+                        with _comb_lock:
+                            _combined[sym] = {
+                                "current_price":    _cp,
+                                "prev_close":       _pc,
+                                "pct_change":       _pct,
+                                "week52_high":      _sf(_whl.get("max")),
+                                "week52_low":       _sf(_whl.get("min")),
+                                "week52_high_date": _nse_parse_dt(_whl.get("maxDate")),
+                                "week52_low_date":  _nse_parse_dt(_whl.get("minDate")),
+                            }
+                    except Exception:
+                        pass
 
-                with ThreadPoolExecutor(max_workers=20) as _tex:
+                with ThreadPoolExecutor(max_workers=10) as _tex:
                     list(_tex.map(_fetch_full, _t20_syms))
             except Exception as _nse_err:
                 st.warning(f"⚠️ NSE fetch issue: {_nse_err}")
