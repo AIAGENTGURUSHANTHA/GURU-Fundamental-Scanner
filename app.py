@@ -12416,44 +12416,84 @@ def render_ltha() -> None:
             key=lambda x: (x.get("ltvi") is None, x.get("ltvi") or float("inf")),
         )
         _t20_syms = [d["symbol"] for d in _t20_sorted[:20]]
+        # Build lookup of Screener.in price fallback
+        _scr_prices = {d["symbol"]: d.get("current_price") for d in _t20_sorted[:20]}
+
         if _t20_syms:
             _t20_slot = st.empty()
             _t20_slot.markdown(
-                _spinner_html(f"📡 Fetching 52W High/Low & live prices from NSE for top {len(_t20_syms)} stocks…"),
+                _spinner_html(f"📡 Fetching 52W High/Low & prices from NSE for top {len(_t20_syms)} stocks…"),
                 unsafe_allow_html=True,
             )
-            # Fetch live prices (warms NSE session + gets price/prev_close) AND 52W in parallel
+
+            # ── Single-session NSE fetch: ONE session, ONE call per symbol ────────
             import threading as _t20_thr
-            _live_result, _w52_result = {}, {}
-
-            def _fetch_live_t20():
-                _live_result.update(_fetch_nse_live_prices_bulk(_t20_syms))
-
-            def _fetch_w52_t20():
-                _w52_result.update(_fetch_nse_52w_bulk(_t20_syms))
-
-            _th_live = _t20_thr.Thread(target=_fetch_live_t20)
-            _th_w52  = _t20_thr.Thread(target=_fetch_w52_t20)
-            _th_live.start(); _th_w52.start()
-            _th_live.join(); _th_w52.join()
-
-            # Merge: 52W takes priority; live prices fill missing current_price/prev_close
             _combined = {}
+            _comb_lock = _t20_thr.Lock()
+
+            def _nse_parse_dt(raw):
+                try:
+                    from datetime import datetime as _dtt
+                    # NSE returns "DD-Mon-YYYY" e.g. "03-Jul-2024"; title() handles mixed case
+                    return _dtt.strptime(str(raw).strip().title(), "%d-%b-%Y").strftime("%Y-%m-%d")
+                except Exception:
+                    return None
+
+            def _sf(v):
+                try:
+                    return round(float(str(v).replace(",", "")), 2) if v is not None else None
+                except Exception:
+                    return None
+
+            try:
+                from nsepython.rahu import _get_nse_session, headers as _nse_h
+                _nsess = _get_nse_session()   # ONE session, shared across all workers
+
+                def _fetch_full(sym: str) -> None:
+                    for _url in (
+                        f"https://www.nseindia.com/api/quote-equity?symbol={sym}&series=EQ",
+                        f"https://www.nseindia.com/api/quote-equity?symbol={sym}",
+                    ):
+                        try:
+                            _r = _nsess.get(_url, headers=_nse_h, timeout=10)
+                            if _r.status_code == 200:
+                                _j   = _r.json()
+                                _pi  = _j.get("priceInfo") or {}
+                                _whl = _pi.get("weekHighLow") or {}
+                                _cp  = _sf(_pi.get("lastPrice"))
+                                _pc  = _sf(_pi.get("previousClose"))
+                                _pct = _sf(_pi.get("pChange"))
+                                # Calculate pct if not provided
+                                if _pct is None and _cp and _pc and _pc > 0:
+                                    _pct = round((_cp - _pc) / _pc * 100, 2)
+                                with _comb_lock:
+                                    _combined[sym] = {
+                                        "current_price":    _cp,
+                                        "prev_close":       _pc,
+                                        "pct_change":       _pct,
+                                        "week52_high":      _sf(_whl.get("max")),
+                                        "week52_low":       _sf(_whl.get("min")),
+                                        "week52_high_date": _nse_parse_dt(_whl.get("maxDate")),
+                                        "week52_low_date":  _nse_parse_dt(_whl.get("minDate")),
+                                    }
+                                return  # got a valid response — stop trying URLs
+                        except Exception:
+                            pass
+
+                with ThreadPoolExecutor(max_workers=20) as _tex:
+                    list(_tex.map(_fetch_full, _t20_syms))
+            except Exception as _nse_err:
+                st.warning(f"⚠️ NSE fetch issue: {_nse_err}")
+
+            # Fallback: for any symbol NSE missed, use Screener.in current price
             for _sym in _t20_syms:
-                _entry = dict(_w52_result.get(_sym, {}))
-                _lp    = _live_result.get(_sym, {})
-                if not _entry.get("current_price") and _lp.get("price"):
-                    _entry["current_price"] = round(_lp["price"], 2)
-                if not _entry.get("prev_close") and _lp.get("prev_close"):
-                    _entry["prev_close"] = _lp["prev_close"]
-                if not _entry.get("pct_change"):
-                    _cp2 = _entry.get("current_price")
-                    _pc2 = _entry.get("prev_close")
-                    if _cp2 and _pc2 and _pc2 > 0:
-                        _entry["pct_change"] = round((_cp2 - _pc2) / _pc2 * 100, 2)
-                _combined[_sym] = _entry
-            st.session_state.ltha_52w_data       = _combined
-            st.session_state.ltha_top20_fetched  = True
+                if _sym not in _combined:
+                    _combined[_sym] = {}
+                if not _combined[_sym].get("current_price") and _scr_prices.get(_sym):
+                    _combined[_sym]["current_price"] = _scr_prices[_sym]
+
+            st.session_state.ltha_52w_data      = _combined
+            st.session_state.ltha_top20_fetched = True
             _t20_slot.empty()
 
     # ── Top 20 Stocks — 52-Week High/Low & Zone (NSE Data) ───────────────────
