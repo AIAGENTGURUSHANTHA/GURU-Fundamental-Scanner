@@ -12620,22 +12620,27 @@ def _render_ltha_analysis() -> None:
                 _zone = "🟢 Green" if _w52ld >= _w52hd else "🔴 Red"
             else:
                 _zone = "—"
+            _pct_from_low = (
+                round((_cp - _w52l) / _w52l * 100, 2)
+                if _cp and _w52l and _w52l > 0 else None
+            )
             _lt20_rows.append({
-                "Rank":           _i,
-                "Symbol":         _d.get("symbol"),
-                "Company Name":   _d.get("company_name") or _d.get("symbol"),
-                "Current Price":  _cp,
-                "Prev Close":     _pc,
-                "% Day Change":   _pct,
-                "52W Low (₹)":    _w52l,
-                "52W Low Date":   _w52ld,
-                "52W High (₹)":   _w52h,
-                "52W High Date":  _w52hd,
-                "Zone":           _zone,
+                "Rank":             _i,
+                "Symbol":           _d.get("symbol"),
+                "Company Name":     _d.get("company_name") or _d.get("symbol"),
+                "Current Price":    _cp,
+                "Prev Close":       _pc,
+                "% Day Change":     _pct,
+                "52W Low (₹)":      _w52l,
+                "52W Low Date":     _w52ld,
+                "52W High (₹)":     _w52h,
+                "52W High Date":    _w52hd,
+                "% Above 52W Low":  _pct_from_low,
+                "Zone":             _zone,
             })
 
         _df_lt20 = pd.DataFrame(_lt20_rows)
-        for _col in ["Current Price", "Prev Close", "% Day Change", "52W Low (₹)", "52W High (₹)"]:
+        for _col in ["Current Price", "Prev Close", "% Day Change", "52W Low (₹)", "52W High (₹)", "% Above 52W Low"]:
             if _col in _df_lt20.columns:
                 _df_lt20[_col] = pd.to_numeric(_df_lt20[_col], errors="coerce")
 
@@ -12660,13 +12665,14 @@ def _render_ltha_analysis() -> None:
         _styled_lt20 = (
             _df_lt20.style
             .format({
-                "Current Price": lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
-                "Prev Close":    lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
-                "% Day Change":  lambda v: f"{v:+.2f}%" if pd.notna(v) else "—",
-                "52W Low (₹)":   lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
-                "52W High (₹)":  lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
+                "Current Price":   lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
+                "Prev Close":      lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
+                "% Day Change":    lambda v: f"{v:+.2f}%" if pd.notna(v) else "—",
+                "52W Low (₹)":     lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
+                "52W High (₹)":    lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
+                "% Above 52W Low": lambda v: f"{v:+.2f}%" if pd.notna(v) else "—",
             }, na_rep="—")
-            .apply(_lt20_pct_color, subset=["% Day Change"])
+            .apply(_lt20_pct_color, subset=["% Day Change", "% Above 52W Low"])
             .apply(_lt20_zone_color, subset=["Zone"])
         )
         st.dataframe(_styled_lt20, hide_index=True, use_container_width=True)
