@@ -313,6 +313,8 @@ class ScreenerScraper(BaseScraper):
                     data["peg_ratio"] = num
                 elif "ev/ebitda" in name or "evebitda" in name or ("ev" in name and "ebitda" in name):
                     data["ev_ebitda"] = num
+                elif name.strip() == "ronw":
+                    data["ronw"] = num
                 elif name.strip() == "nsps":
                     data["nsps"] = num
                 elif name.strip() == "pnsps":
@@ -369,7 +371,9 @@ class ScreenerScraper(BaseScraper):
             latest = vals[-1]
 
             if "ronw" in label or "return on net worth" in label:
-                data["ronw"] = self._num(latest)
+                # Only use ratios-table RONW as fallback; top-ratios value (Cr) takes priority
+                if "ronw" not in data:
+                    data["ronw"] = self._num(latest)
             elif ("roe" in label or "return on equity" in label) and "ronw" not in data:
                 data["_ronw_fallback"] = self._num(latest)
             elif "roce" in label and "roce" not in data:

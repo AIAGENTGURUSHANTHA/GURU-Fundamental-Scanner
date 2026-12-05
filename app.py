@@ -12299,7 +12299,7 @@ def render_ltha() -> None:
                 "Current Price (₹)":    d.get("current_price"),
                 "Market Cap (Cr)":      d.get("market_cap_cr"),
                 "Book Value (₹)":       d.get("book_value"),
-                "RONW %":               d.get("ronw"),
+                "RONW":                 d.get("ronw"),
                 "Pledged %":            d.get("pledged_pct"),
                 "EPS (₹)":              d.get("eps"),
                 "Enterprise Value (Cr)":d.get("enterprise_value_cr"),
@@ -12314,7 +12314,7 @@ def render_ltha() -> None:
 
         df_ltha = pd.DataFrame(rows)
         _num_cols = [
-            "Current Price (₹)", "Market Cap (Cr)", "Book Value (₹)", "RONW %",
+            "Current Price (₹)", "Market Cap (Cr)", "Book Value (₹)", "RONW",
             "Pledged %", "EPS (₹)", "Enterprise Value (Cr)", "Sales (Cr)", "NSPS (₹)",
             "P/B", "P/E", "PRONW", "PNSPS", "LTVI",
         ]
@@ -12338,7 +12338,7 @@ def render_ltha() -> None:
                 "Current Price (₹)":     lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
                 "Market Cap (Cr)":        _ltha_num_fmt,
                 "Book Value (₹)":         lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
-                "RONW %":                 lambda v: f"{v:.2f}%" if pd.notna(v) else "—",
+                "RONW":                   _ltha_num_fmt,
                 "Pledged %":              lambda v: f"{v:.2f}%" if pd.notna(v) else "—",
                 "EPS (₹)":                lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
                 "Enterprise Value (Cr)":  _ltha_num_fmt,
