@@ -65,6 +65,26 @@ def _get_logger() -> logging.Logger:
     return log
 
 
+# ── Reference date ────────────────────────────────────────────────────────────
+
+def _get_ref_date() -> date:
+    """Most recently completed trading weekday.
+
+    NSE equity_history (bhavcopy) returns wrong or incomplete data when the
+    end_date falls on a Saturday or Sunday.  Always pass the last weekday so
+    the endpoint returns the correct Friday (or Monday-Thursday) close.
+
+    Saturday refresh  → yesterday = Friday  → return Friday  ✓
+    Sunday  refresh   → yesterday = Saturday → walk back → Friday ✓
+    Monday  midnight  → yesterday = Sunday   → walk back → Friday ✓
+    Tuesday midnight  → yesterday = Monday   → return Monday ✓
+    """
+    d = date.today() - timedelta(days=1)   # start from yesterday
+    while d.weekday() >= 5:                # 5=Sat, 6=Sun — walk back
+        d -= timedelta(days=1)
+    return d
+
+
 # ── Generic fetcher helper ────────────────────────────────────────────────────
 
 def _refresh_simple_fetcher(db, user_phone: str, scan_type: str,
@@ -95,7 +115,7 @@ def _refresh_simple_fetcher(db, user_phone: str, scan_type: str,
     def _fetch(args):
         idx, sym = args
         try:
-            r = fetch_fn(sym, date.today())
+            r = fetch_fn(sym, _get_ref_date())
             if hasattr(r, "model_dump"):
                 d = r.model_dump()
             elif isinstance(r, dict):
@@ -237,7 +257,7 @@ def _refresh_ltha(db, user_phone: str, screener_user: str,
             "revenue_cr": None, "nsps": None,
             "pb_ratio": None, "stock_pe": None,
             "pronw": None, "pnsps": None, "ltvi": None,
-            "ref_date": str(date.today()), "error": None,
+            "ref_date": str(_get_ref_date()), "error": None,
         }
         try:
             data = scraper.fetch_company_data(sym)
@@ -590,7 +610,7 @@ def _refresh_rsi_scan(db, user_phone: str, scan_type: str, log) -> None:
 
     def _fetch_one(sym: str) -> None:
         try:
-            r = fetcher.fetch(sym, date.today())
+            r = fetcher.fetch(sym, _get_ref_date())
             with lock:
                 results[sym] = r
         except Exception:
