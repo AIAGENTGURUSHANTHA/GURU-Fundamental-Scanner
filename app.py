@@ -12526,7 +12526,8 @@ def _render_ltha_analysis() -> None:
                                 _yl = round(float(_yclose.min()), 2)
                                 _yhdt = _yclose.idxmax()
                                 _yldt = _yclose.idxmin()
-                                _ypc  = round(float(_yclose.iloc[-1]), 2)
+                                _yclean = _yclose.dropna()
+                                _ypc  = round(float(_yclean.iloc[-1]), 2) if not _yclean.empty else None
                                 with _yf_lock:
                                     _ex = _combined.setdefault(sym, {})
                                     _ex.update({
