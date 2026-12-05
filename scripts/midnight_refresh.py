@@ -31,8 +31,9 @@ if _ROOT not in sys.path:
 import pytz
 
 IST = pytz.timezone("Asia/Kolkata")
-_LOGS_DIR = os.path.join(_ROOT, "logs")
-_TS_FILE  = os.path.join(_ROOT, ".last_midnight_refresh")
+_LOGS_DIR       = os.path.join(_ROOT, "logs")
+_TS_FILE        = os.path.join(_ROOT, ".last_midnight_refresh")
+_MANUAL_TS_FILE = os.path.join(_ROOT, ".last_manual_refresh")
 
 
 # ── Logging ──────────────────────────────────────────────────────────────────
@@ -416,7 +417,7 @@ def _refresh_rsi_stocks(db, user_phone: str, log) -> None:
 # ── Last refresh timestamp helpers ───────────────────────────────────────────
 
 def get_last_refresh_time() -> str:
-    """Return human-readable last refresh time, or '' if never run."""
+    """Return human-readable last auto-refresh time, or '' if never run."""
     try:
         if os.path.exists(_TS_FILE):
             with open(_TS_FILE) as f:
@@ -425,6 +426,28 @@ def get_last_refresh_time() -> str:
     except Exception:
         pass
     return ""
+
+
+def get_last_manual_refresh_time() -> str:
+    """Return human-readable last manual refresh time, or '' if never run."""
+    try:
+        if os.path.exists(_MANUAL_TS_FILE):
+            with open(_MANUAL_TS_FILE) as f:
+                ts = datetime.fromisoformat(f.read().strip())
+            return ts.strftime("%d %b %Y, %I:%M %p IST")
+    except Exception:
+        pass
+    return ""
+
+
+def run_manual_refresh(admin_phone: str = "", screener_user: str = "", screener_pass: str = "") -> None:
+    """Same as run_refresh but writes a separate manual refresh timestamp."""
+    run_refresh(admin_phone=admin_phone, screener_user=screener_user, screener_pass=screener_pass)
+    try:
+        with open(_MANUAL_TS_FILE, "w") as f:
+            f.write(datetime.now(IST).isoformat())
+    except Exception:
+        pass
 
 
 # ── Standalone entry point ────────────────────────────────────────────────────

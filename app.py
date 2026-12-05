@@ -3229,14 +3229,29 @@ section[data-testid="stSidebar"] .stButton > button p {
             st.rerun()
 
         st.markdown("---")
-        # Last midnight auto-refresh timestamp
+        # Auto-refresh timestamp + manual refresh button
         try:
-            from scripts.midnight_refresh import get_last_refresh_time as _glrt
-            _lr = _glrt()
+            from scripts.midnight_refresh import (
+                get_last_refresh_time        as _glrt,
+                get_last_manual_refresh_time as _glmrt,
+                run_manual_refresh           as _run_mr,
+            )
+            _lr  = _glrt()
+            _lmr = _glmrt()
             if _lr:
                 st.caption(f"🕛 Auto-refresh: {_lr}")
             else:
                 st.caption("🕛 Auto-refresh: not yet run")
+            if _lmr:
+                st.caption(f"🔄 Manual refresh: {_lmr}")
+            if st.button("🔄 Refresh All Data Now", use_container_width=True,
+                         key="sidebar_manual_refresh"):
+                with st.spinner("Refreshing all sections… (may take 2-3 min)"):
+                    _run_mr()
+                # Clear cached session state so _auto_restore_scan picks up fresh DB data
+                for _k in ("ltha_data", "ltha_52w_data", "ltha_top20_fetched", "rsi_stock_data"):
+                    st.session_state.pop(_k, None)
+                st.rerun()
         except Exception:
             pass
 

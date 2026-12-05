@@ -45,3 +45,4 @@ RunInMac.txt
 # ── Logs (runtime output — not committed) ────────────────────────────────────
 logs/
 .last_midnight_refresh
+.last_manual_refresh
