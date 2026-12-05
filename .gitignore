@@ -41,3 +41,7 @@ desktop.ini
 # ── Local guides (not part of the codebase) ──────────────────────────────────
 DeployToCloud.txt
 RunInMac.txt
+
+# ── Logs (runtime output — not committed) ────────────────────────────────────
+logs/
+.last_midnight_refresh

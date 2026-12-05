@@ -91,6 +91,35 @@ def _get_session_store() -> dict:
     return {}
 
 
+@st.cache_resource
+def _start_midnight_scheduler() -> str:
+    """Start one daemon thread that fires midnight refresh at 12:05 AM IST daily.
+    @st.cache_resource ensures it only starts once per server process lifetime."""
+    import threading
+    import time as _time
+
+    def _worker() -> None:
+        while True:
+            try:
+                from datetime import datetime as _dt, timedelta as _td
+                import pytz as _tz
+                ist = _tz.timezone("Asia/Kolkata")
+                now = _dt.now(ist)
+                # Sleep until next 12:05 AM IST
+                target = (now + _td(days=1)).replace(hour=0, minute=5, second=0, microsecond=0)
+                sleep_secs = max((target - now).total_seconds(), 60)
+                _time.sleep(sleep_secs)
+                # Run refresh
+                from scripts.midnight_refresh import run_refresh
+                run_refresh()
+            except Exception:
+                _time.sleep(300)   # on error wait 5 min then retry
+
+    t = threading.Thread(target=_worker, daemon=True, name="midnight-refresh")
+    t.start()
+    return "midnight-scheduler-active"
+
+
 def _create_session_token(user: dict) -> str:
     import secrets
     token = secrets.token_urlsafe(32)
@@ -3198,6 +3227,18 @@ section[data-testid="stSidebar"] .stButton > button p {
                 del st.session_state[k]
             st.query_params.clear()
             st.rerun()
+
+        st.markdown("---")
+        # Last midnight auto-refresh timestamp
+        try:
+            from scripts.midnight_refresh import get_last_refresh_time as _glrt
+            _lr = _glrt()
+            if _lr:
+                st.caption(f"🕛 Auto-refresh: {_lr}")
+            else:
+                st.caption("🕛 Auto-refresh: not yet run")
+        except Exception:
+            pass
 
         st.markdown("---")
         import os as _os
@@ -13247,6 +13288,7 @@ def _render_page_banner():
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 _init()
+_start_midnight_scheduler()   # start background refresh daemon (no-op after first call)
 st.markdown(get_theme_css(st.session_state.dark_mode), unsafe_allow_html=True)
 
 if not st.session_state.authenticated:
