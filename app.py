@@ -374,6 +374,7 @@ def _init():
         # Long Term Holding Stocks Analysis — 52W NSE data for top 20
         "ltha_52w_data": {},
         "ltha_do_top20": False,
+        "ltha_top20_fetched": False,
         # Valuation Stocks Analysis
         "valuation_data": [],
         "valuation_last_fetched_at": None,
@@ -1378,6 +1379,7 @@ def _do_ltha_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
     st.session_state["ltha_last_scan_symbols"] = symbols
     st.session_state["ltha_active_scan_name"]  = scan_name
     st.session_state["ltha_52w_data"]          = {}  # cleared; use TOP 20 button to populate
+    st.session_state["ltha_top20_fetched"]     = False
 
 
 def _load_valuation_session(s: dict) -> None:
@@ -12417,10 +12419,41 @@ def render_ltha() -> None:
         if _t20_syms:
             _t20_slot = st.empty()
             _t20_slot.markdown(
-                _spinner_html(f"📡 Fetching 52W High/Low from NSE for top {len(_t20_syms)} stocks…"),
+                _spinner_html(f"📡 Fetching 52W High/Low & live prices from NSE for top {len(_t20_syms)} stocks…"),
                 unsafe_allow_html=True,
             )
-            st.session_state.ltha_52w_data = _fetch_nse_52w_bulk(_t20_syms)
+            # Fetch live prices (warms NSE session + gets price/prev_close) AND 52W in parallel
+            import threading as _t20_thr
+            _live_result, _w52_result = {}, {}
+
+            def _fetch_live_t20():
+                _live_result.update(_fetch_nse_live_prices_bulk(_t20_syms))
+
+            def _fetch_w52_t20():
+                _w52_result.update(_fetch_nse_52w_bulk(_t20_syms))
+
+            _th_live = _t20_thr.Thread(target=_fetch_live_t20)
+            _th_w52  = _t20_thr.Thread(target=_fetch_w52_t20)
+            _th_live.start(); _th_w52.start()
+            _th_live.join(); _th_w52.join()
+
+            # Merge: 52W takes priority; live prices fill missing current_price/prev_close
+            _combined = {}
+            for _sym in _t20_syms:
+                _entry = dict(_w52_result.get(_sym, {}))
+                _lp    = _live_result.get(_sym, {})
+                if not _entry.get("current_price") and _lp.get("price"):
+                    _entry["current_price"] = round(_lp["price"], 2)
+                if not _entry.get("prev_close") and _lp.get("prev_close"):
+                    _entry["prev_close"] = _lp["prev_close"]
+                if not _entry.get("pct_change"):
+                    _cp2 = _entry.get("current_price")
+                    _pc2 = _entry.get("prev_close")
+                    if _cp2 and _pc2 and _pc2 > 0:
+                        _entry["pct_change"] = round((_cp2 - _pc2) / _pc2 * 100, 2)
+                _combined[_sym] = _entry
+            st.session_state.ltha_52w_data       = _combined
+            st.session_state.ltha_top20_fetched  = True
             _t20_slot.empty()
 
     # ── Top 20 Stocks — 52-Week High/Low & Zone (NSE Data) ───────────────────
@@ -12432,7 +12465,7 @@ def render_ltha() -> None:
     )
     _ltha_top20 = _ltha_sorted[:20]
 
-    if _ltha_top20 and _ltha_w52_map:
+    if _ltha_top20 and st.session_state.get("ltha_top20_fetched"):
         st.markdown("**📊 Top 20 Stocks — 52-Week High/Low & Zone (NSE Data)**")
         _lt20_rows = []
         for _i, _d in enumerate(_ltha_top20, start=1):
