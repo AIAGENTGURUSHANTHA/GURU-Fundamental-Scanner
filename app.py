@@ -12229,7 +12229,7 @@ def render_general_strategy_screener():
 
 # ── Long Term Holding Stocks Analysis ────────────────────────────────────────
 
-def render_ltha() -> None:
+def _render_ltha_analysis() -> None:
     """Long Term Holding Stocks Analysis — price data with reference date."""
     from datetime import date as _date_cls
     from collections import Counter as _Ctr
@@ -12701,6 +12701,15 @@ def render_ltha() -> None:
         with st.expander(f"⚠️ {len(errors)} symbol(s) with errors"):
             for d in errors:
                 st.warning(f"{d.get('symbol')}: {d.get('error')}")
+
+
+def render_ltha() -> None:
+    """LTHA — two-tab wrapper: LTHA Analysis + My Holdings."""
+    _tab_ltha, _tab_holdings = st.tabs(["📈 LTHA Analysis", "💼 My Holdings"])
+    with _tab_ltha:
+        _render_ltha_analysis()
+    with _tab_holdings:
+        render_my_holdings()
 
 
 def render_valuation_stocks() -> None:
