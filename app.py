@@ -373,6 +373,7 @@ def _init():
         "ltha_screener_logged_in": False,
         # Long Term Holding Stocks Analysis — 52W NSE data for top 20
         "ltha_52w_data": {},
+        "ltha_do_top20": False,
         # Valuation Stocks Analysis
         "valuation_data": [],
         "valuation_last_fetched_at": None,
@@ -1376,22 +1377,7 @@ def _do_ltha_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
     st.session_state["ltha_last_fetched_at"]   = datetime.now(IST)
     st.session_state["ltha_last_scan_symbols"] = symbols
     st.session_state["ltha_active_scan_name"]  = scan_name
-
-    # ── Step 2: NSE 52W + live price data for top 20 by LTVI ─────────────────
-    _valid_ltha = [r for r in final if not r.get("error")]
-    _valid_ltvi = [r for r in _valid_ltha if r.get("ltvi") is not None]
-    _sorted_ltha = sorted(_valid_ltvi or _valid_ltha, key=lambda x: (x.get("ltvi") or float("inf")))
-    _top20_ltha_syms = [r["symbol"] for r in _sorted_ltha[:20]]
-    if _top20_ltha_syms:
-        _ltha_w52_slot = st.empty()
-        _ltha_w52_slot.markdown(
-            _spinner_html(f"📡 Fetching 52W High/Low from NSE for top {len(_top20_ltha_syms)} stocks…"),
-            unsafe_allow_html=True,
-        )
-        st.session_state.ltha_52w_data = _fetch_nse_52w_bulk(_top20_ltha_syms)
-        _ltha_w52_slot.empty()
-    else:
-        st.session_state.ltha_52w_data = {}
+    st.session_state["ltha_52w_data"]          = {}  # cleared; use TOP 20 button to populate
 
 
 def _load_valuation_session(s: dict) -> None:
@@ -12419,6 +12405,24 @@ def render_ltha() -> None:
     errors     = [d for d in data if d.get("error")]
     _lsn       = st.session_state.get("ltha_active_scan_name", "")
 
+    # ── TOP 20 button trigger ─────────────────────────────────────────────────
+    if st.session_state.get("ltha_do_top20"):
+        st.session_state.ltha_do_top20 = False
+        _t20_valid = [d for d in data if not d.get("error")]
+        _t20_sorted = sorted(
+            _t20_valid,
+            key=lambda x: (x.get("ltvi") is None, x.get("ltvi") or float("inf")),
+        )
+        _t20_syms = [d["symbol"] for d in _t20_sorted[:20]]
+        if _t20_syms:
+            _t20_slot = st.empty()
+            _t20_slot.markdown(
+                _spinner_html(f"📡 Fetching 52W High/Low from NSE for top {len(_t20_syms)} stocks…"),
+                unsafe_allow_html=True,
+            )
+            st.session_state.ltha_52w_data = _fetch_nse_52w_bulk(_t20_syms)
+            _t20_slot.empty()
+
     # ── Top 20 Stocks — 52-Week High/Low & Zone (NSE Data) ───────────────────
     _ltha_w52_map = st.session_state.get("ltha_52w_data", {})
     _ltha_valid   = [d for d in data if not d.get("error")]
@@ -12518,7 +12522,7 @@ def render_ltha() -> None:
         if fetched_at:
             mc4.metric("Last Fetched", _fmt_ts(fetched_at))
 
-        rb1, rb2, rb3, rb4 = st.columns([1, 1, 1, 3])
+        rb1, rb2, rb3, rb4, rb5 = st.columns([1, 1, 1, 1, 2])
         with rb1:
             if st.button("💾 Save", use_container_width=True, key="ltha_save_btn",
                          help="Save current results to your account"):
@@ -12534,6 +12538,11 @@ def render_ltha() -> None:
         with rb3:
             _live_btn("ltha", "ltha_do_refresh", "ltha_live_btn")
         with rb4:
+            if st.button("📊 TOP 20", use_container_width=True, key="ltha_top20_btn",
+                         type="primary", help="Fetch 52W High/Low & Zone for top 20 stocks from NSE"):
+                st.session_state.ltha_do_top20 = True
+                st.rerun()
+        with rb5:
             if _is_market_open():
                 st.success("🟢 **MARKET OPEN** — Live fetches real-time NSE prices.")
             else:
