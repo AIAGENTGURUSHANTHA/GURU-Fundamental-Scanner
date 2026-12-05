@@ -12562,6 +12562,32 @@ def _render_ltha_analysis() -> None:
                     if _pc_v > 0:
                         _d["pct_change"] = round((_cp_v - _pc_v) / _pc_v * 100, 2)
 
+            # RSI-14 fetch for all top 20 symbols via yfinance
+            try:
+                import yfinance as _yf_rsi
+                _rsi_lock = _t20_thr.Lock()
+
+                def _fetch_rsi(sym: str) -> None:
+                    try:
+                        _rh = _yf_rsi.Ticker(f"{sym}.NS").history(period="30d", auto_adjust=True)
+                        if not _rh.empty:
+                            _rc = _rh["Close"].dropna()
+                            if len(_rc) >= 15:
+                                _rd = _rc.diff()
+                                _rg = _rd.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
+                                _rl = (-_rd.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
+                                _rlv = _rl.iloc[-1]
+                                _rsi_v = round(100 - 100 / (1 + _rg.iloc[-1] / _rlv), 2) if _rlv > 0 else 100.0
+                                with _rsi_lock:
+                                    _combined.setdefault(sym, {})["rsi"] = _rsi_v
+                    except Exception:
+                        pass
+
+                with ThreadPoolExecutor(max_workers=10) as _rsiex:
+                    list(_rsiex.map(_fetch_rsi, _t20_syms))
+            except Exception:
+                pass
+
             st.session_state.ltha_52w_data      = _combined
             st.session_state.ltha_top20_fetched = True
             _t20_slot.empty()
@@ -12584,6 +12610,7 @@ def _render_ltha_analysis() -> None:
                         "week52_low":       _rr.get("52W Low (₹)"),
                         "week52_high_date": _rr.get("52W High Date"),
                         "week52_low_date":  _rr.get("52W Low Date"),
+                        "rsi":              _rr.get("RSI"),
                     }
             st.session_state["ltha_52w_data"]      = _t20_restored
             st.session_state["ltha_top20_fetched"] = True
@@ -12638,12 +12665,19 @@ def _render_ltha_analysis() -> None:
                 "52W High Date":    _w52hd,
                 "% Above 52W Low":  _pct_from_low,
                 "Zone":             _zone,
+                "RSI":              _w52.get("rsi"),
             })
 
         _df_lt20 = pd.DataFrame(_lt20_rows)
-        for _col in ["Current Price", "Prev Close", "% Day Change", "52W Low (₹)", "52W High (₹)", "% Above 52W Low"]:
+        for _col in ["Current Price", "Prev Close", "% Day Change", "52W Low (₹)", "52W High (₹)", "% Above 52W Low", "RSI"]:
             if _col in _df_lt20.columns:
                 _df_lt20[_col] = pd.to_numeric(_df_lt20[_col], errors="coerce")
+
+        # Sort: Green zone first, then ascending % Above 52W Low within each zone
+        _df_lt20["_zone_key"] = _df_lt20["Zone"].map({"🟢 Green": 0, "🔴 Red": 1}).fillna(2)
+        _df_lt20 = _df_lt20.sort_values(
+            ["_zone_key", "% Above 52W Low"], ascending=[True, True], na_position="last"
+        ).drop(columns=["_zone_key"]).reset_index(drop=True)
 
         def _lt20_pct_color(col):
             return [
@@ -12663,6 +12697,20 @@ def _render_ltha_analysis() -> None:
                     _out.append("")
             return _out
 
+        def _lt20_rsi_color(col):
+            _out = []
+            for v in col:
+                if pd.notna(v):
+                    if v <= 30:
+                        _out.append("color: #16a34a; font-weight: 700")   # oversold → green
+                    elif v >= 70:
+                        _out.append("color: #dc2626; font-weight: 700")   # overbought → red
+                    else:
+                        _out.append("color: #d97706; font-weight: 600")   # neutral → amber
+                else:
+                    _out.append("")
+            return _out
+
         _styled_lt20 = (
             _df_lt20.style
             .format({
@@ -12672,9 +12720,11 @@ def _render_ltha_analysis() -> None:
                 "52W Low (₹)":     lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
                 "52W High (₹)":    lambda v: f"₹{v:,.2f}" if pd.notna(v) else "—",
                 "% Above 52W Low": lambda v: f"{v:+.2f}%" if pd.notna(v) else "—",
+                "RSI":             lambda v: f"{v:.1f}" if pd.notna(v) else "—",
             }, na_rep="—")
             .apply(_lt20_pct_color, subset=["% Day Change", "% Above 52W Low"])
             .apply(_lt20_zone_color, subset=["Zone"])
+            .apply(_lt20_rsi_color, subset=["RSI"])
         )
         _evt_lt20 = st.dataframe(
             _styled_lt20, hide_index=True, use_container_width=True,
