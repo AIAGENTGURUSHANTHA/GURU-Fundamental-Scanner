@@ -3,16 +3,28 @@
 Midnight background refresh for GURU Fundamental Scanner.
 
 Runs at 12:05 AM IST every night to pre-fetch and save fresh data to DB.
-When users open the app next morning, _auto_restore_scan() loads the fresh data
-directly — no manual scan needed.
+When users open the app next morning, _auto_restore_scan() loads fresh data.
 
 Can also be run standalone:
     venv/bin/python scripts/midnight_refresh.py
 
-Sections refreshed:
-  1. LTHA       — Screener.in fundamental data for all symbols in last saved scan
-  2. LTHA Top20 — NSE live prices, 52W High/Low, RSI-14 for top 20 LTHA stocks
-  3. RSI Stocks — Daily/Weekly/Monthly RSI for all symbols in last saved RSI scan
+Sections refreshed (all scan types):
+  LTHA          ltha / ltha_top20   ScreenerScraper + NSE/yfinance/RSI
+  Fundamentals  fundamentals        DataAggregator (NSE + Screener.in)
+  Valuation     valuation           ScreenerScraper
+  DMA           dma                 DMAFetcher
+  EMA           ema                 EMAFetcher
+  GURU Buy      guru_buy            GURUBuyFetcher
+  SMC           smc                 SMCFetcher
+  Daily Dukaan  daily_dukaan        DailyDukaanFetcher
+  Life Long ETF ll_etf              LLETFFetcher
+  EFF           eff                 EFFFetcher
+  ETF DMA       etf_dma             DailyDukaanFetcher
+  ETF Magic SIP etf_magic_sip       ETFMagicSIPFetcher
+  RSI Stock     rsi_stock           RSIFetcher
+  RSI ETF       rsi_etf             RSIFetcher
+  Turtle Trade  turtle_trading      yfinance (inline)
+  Darvas        darvas              yfinance (inline)
 """
 
 import sys
@@ -23,20 +35,19 @@ import threading
 from datetime import date, datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
 
-# Allow running as a standalone script from anywhere
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 import pytz
 
-IST = pytz.timezone("Asia/Kolkata")
+IST             = pytz.timezone("Asia/Kolkata")
 _LOGS_DIR       = os.path.join(_ROOT, "logs")
 _TS_FILE        = os.path.join(_ROOT, ".last_midnight_refresh")
 _MANUAL_TS_FILE = os.path.join(_ROOT, ".last_manual_refresh")
 
 
-# ── Logging ──────────────────────────────────────────────────────────────────
+# ── Logging ───────────────────────────────────────────────────────────────────
 
 def _get_logger() -> logging.Logger:
     os.makedirs(_LOGS_DIR, exist_ok=True)
@@ -54,10 +65,62 @@ def _get_logger() -> logging.Logger:
     return log
 
 
+# ── Generic fetcher helper ────────────────────────────────────────────────────
+
+def _refresh_simple_fetcher(db, user_phone: str, scan_type: str,
+                             fetch_fn, log, label: str,
+                             workers: int = 10) -> None:
+    """
+    Load last saved scan, re-run fetch_fn(symbol, date) for each symbol, save back.
+    Works for any fetcher that returns a pydantic model (model_dump()) or a plain dict.
+    """
+    sessions = db.get_scan_sessions(user_phone, limit=1, scan_type=scan_type)
+    if not sessions:
+        log.info(f"[{label}] No saved scan — skipping")
+        return
+
+    scan_name   = sessions[0]["scan_name"]
+    old_results = json.loads(sessions[0]["results_json"])
+    symbols     = [r.get("symbol") for r in old_results
+                   if r.get("symbol") and not r.get("error")]
+    if not symbols:
+        log.info(f"[{label}] No valid symbols in saved scan — skipping")
+        return
+
+    log.info(f"[{label}] Refreshing {len(symbols)} symbols...")
+
+    results = [None] * len(symbols)
+    lock    = threading.Lock()
+
+    def _fetch(args):
+        idx, sym = args
+        try:
+            r = fetch_fn(sym, date.today())
+            if hasattr(r, "model_dump"):
+                d = r.model_dump()
+            elif isinstance(r, dict):
+                d = r
+            else:
+                d = {"symbol": sym, "error": "unknown format"}
+        except Exception as e:
+            d = {"symbol": sym, "error": str(e)[:200]}
+        with lock:
+            results[idx] = d
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        list(ex.map(_fetch, enumerate(symbols)))
+
+    final = [r for r in results if r is not None]
+    db.save_scan_session(user_phone, scan_name, final, scan_type=scan_type)
+    ok = sum(1 for r in final if not r.get("error"))
+    log.info(f"[{label}] Saved {ok}/{len(final)} symbols OK")
+
+
 # ── Entry point ───────────────────────────────────────────────────────────────
 
-def run_refresh(admin_phone: str = "", screener_user: str = "", screener_pass: str = "") -> None:
-    """Run the full midnight refresh. Called by the scheduler or directly."""
+def run_refresh(admin_phone: str = "", screener_user: str = "",
+                screener_pass: str = "") -> None:
+    """Run the full midnight refresh across ALL sections."""
     from config import config
     config.bootstrap()
     from src.database.db_manager import db
@@ -66,7 +129,7 @@ def run_refresh(admin_phone: str = "", screener_user: str = "", screener_pass: s
     log.info("=" * 60)
     log.info(f"Midnight refresh started — {datetime.now(IST).strftime('%Y-%m-%d %H:%M:%S IST')}")
 
-    phone = admin_phone or config.ADMIN_PHONE or os.getenv("ADMIN_PHONE", "")
+    phone  = admin_phone or config.ADMIN_PHONE or os.getenv("ADMIN_PHONE", "")
     if not phone:
         log.error("ADMIN_PHONE not set — cannot determine which user's scans to refresh. Aborting.")
         return
@@ -74,17 +137,38 @@ def run_refresh(admin_phone: str = "", screener_user: str = "", screener_pass: s
     s_user = screener_user or os.getenv("SCREENER_USERNAME", "")
     s_pass = screener_pass or os.getenv("SCREENER_PASSWORD", "")
 
-    # 1. LTHA — Screener.in fundamental data
+    # ── Screener.in sections ─────────────────────────────────────────────────
     ltha_data = _refresh_ltha(db, phone, s_user, s_pass, log)
-
-    # 2. LTHA Top 20 — NSE + yfinance + RSI
     if ltha_data:
         _refresh_ltha_top20(db, phone, ltha_data, log)
 
-    # 3. RSI Screener stocks
-    _refresh_rsi_stocks(db, phone, log)
+    _refresh_valuation(db, phone, s_user, s_pass, log)
 
-    # Save timestamp
+    # ── DataAggregator (NSE + Screener.in) ───────────────────────────────────
+    _refresh_fundamentals(db, phone, log)
+
+    # ── RSI sections ─────────────────────────────────────────────────────────
+    _refresh_rsi_scan(db, phone, "rsi_stock", log)
+    _refresh_rsi_scan(db, phone, "rsi_etf",   log)
+
+    # ── ETF sections (all use NSE + yfinance) ────────────────────────────────
+    _refresh_eff(db, phone, log)
+    _refresh_ll_etf(db, phone, log)
+    _refresh_daily_dukaan(db, phone, log)
+    _refresh_etf_dma(db, phone, log)
+    _refresh_etf_magic_sip(db, phone, log)
+
+    # ── Technical analysis sections ──────────────────────────────────────────
+    _refresh_dma(db, phone, log)
+    _refresh_ema(db, phone, log)
+    _refresh_guru_buy(db, phone, log)
+    _refresh_smc(db, phone, log)
+
+    # ── Inline yfinance sections ─────────────────────────────────────────────
+    _refresh_turtle_trading(db, phone, log)
+    _refresh_darvas(db, phone, log)
+
+    # Save auto-refresh timestamp
     try:
         with open(_TS_FILE, "w") as f:
             f.write(datetime.now(IST).isoformat())
@@ -95,9 +179,23 @@ def run_refresh(admin_phone: str = "", screener_user: str = "", screener_pass: s
     log.info("=" * 60)
 
 
+def run_manual_refresh(admin_phone: str = "", screener_user: str = "",
+                       screener_pass: str = "") -> None:
+    """Same as run_refresh but also writes the manual refresh timestamp."""
+    run_refresh(admin_phone=admin_phone,
+                screener_user=screener_user,
+                screener_pass=screener_pass)
+    try:
+        with open(_MANUAL_TS_FILE, "w") as f:
+            f.write(datetime.now(IST).isoformat())
+    except Exception:
+        pass
+
+
 # ── LTHA — Screener.in fundamental data ──────────────────────────────────────
 
-def _refresh_ltha(db, user_phone: str, screener_user: str, screener_pass: str, log) -> list:
+def _refresh_ltha(db, user_phone: str, screener_user: str,
+                  screener_pass: str, log) -> list:
     from src.scrapers.screener_scraper import ScreenerScraper
 
     sessions = db.get_scan_sessions(user_phone, limit=1, scan_type="ltha")
@@ -193,7 +291,8 @@ def _refresh_ltha_top20(db, user_phone: str, ltha_data: list, log) -> None:
     if not valid:
         log.info("[Top20] No valid LTHA results — skipping")
         return
-    sorted_ = sorted(valid, key=lambda x: (x.get("ltvi") is None, x.get("ltvi") or float("inf")))
+    sorted_ = sorted(valid, key=lambda x: (x.get("ltvi") is None,
+                                            x.get("ltvi") or float("inf")))
     top20   = sorted_[:20]
     syms    = [d["symbol"] for d in top20]
 
@@ -222,12 +321,11 @@ def _refresh_ltha_top20(db, user_phone: str, ltha_data: list, log) -> None:
             pass
         return None
 
-    # 1. NSE GetQuoteApi
+    # NSE GetQuoteApi
     try:
         sess = _get_nse_session()
 
         def _fetch_nse(sym: str) -> None:
-            last_err = None
             for url in (
                 "https://www.nseindia.com/api/NextApi/apiClient/GetQuoteApi"
                 f"?functionName=getSymbolData&marketType=N&series=EQ&symbol={sym}",
@@ -259,17 +357,15 @@ def _refresh_ltha_top20(db, user_phone: str, ltha_data: list, log) -> None:
                                 "week52_low_date":  _parse_dt(pi.get("yearLowDt")),
                             }
                         return
-                    else:
-                        last_err = f"HTTP {r.status_code}"
-                except Exception as e:
-                    last_err = str(e)[:80]
+                except Exception:
+                    pass
 
         with ThreadPoolExecutor(max_workers=20) as ex:
             list(ex.map(_fetch_nse, syms))
     except Exception as e:
         log.warning(f"[Top20] NSE fetch error: {e}")
 
-    # 2. yfinance fallback for 52W + prev_close
+    # yfinance fallback for 52W + prev_close
     yf_missing = [s for s in syms if not combined.get(s, {}).get("week52_high")]
     if yf_missing:
         def _fetch_yf(sym: str) -> None:
@@ -297,7 +393,7 @@ def _refresh_ltha_top20(db, user_phone: str, ltha_data: list, log) -> None:
         with ThreadPoolExecutor(max_workers=10) as ex:
             list(ex.map(_fetch_yf, yf_missing))
 
-    # 3. RSI-14 for all 20 symbols
+    # RSI-14 for all 20 symbols
     def _fetch_rsi(sym: str) -> None:
         try:
             hist = yf.Ticker(f"{sym}.NS").history(period="1y", auto_adjust=True)
@@ -317,7 +413,7 @@ def _refresh_ltha_top20(db, user_phone: str, ltha_data: list, log) -> None:
     with ThreadPoolExecutor(max_workers=10) as ex:
         list(ex.map(_fetch_rsi, syms))
 
-    # 4. Screener fallback for current_price & pct_change
+    # Screener fallback for current_price & pct_change
     for d in top20:
         sym = d["symbol"]
         combined.setdefault(sym, {})
@@ -331,7 +427,7 @@ def _refresh_ltha_top20(db, user_phone: str, ltha_data: list, log) -> None:
             if pc > 0:
                 d["pct_change"] = round((cp - pc) / pc * 100, 2)
 
-    # 5. Build rows and save
+    # Build rows and save
     lt20_rows = []
     for i, d in enumerate(top20, 1):
         sym  = d["symbol"]
@@ -362,24 +458,131 @@ def _refresh_ltha_top20(db, user_phone: str, ltha_data: list, log) -> None:
     log.info(f"[Top20] Saved {ok}/{len(lt20_rows)} rows with price data")
 
 
-# ── RSI Screener stocks ───────────────────────────────────────────────────────
+# ── Valuation — Screener.in (raw dict format) ─────────────────────────────────
 
-def _refresh_rsi_stocks(db, user_phone: str, log) -> None:
+def _refresh_valuation(db, user_phone: str, screener_user: str,
+                       screener_pass: str, log) -> None:
+    from src.scrapers.screener_scraper import ScreenerScraper
+
+    sessions = db.get_scan_sessions(user_phone, limit=1, scan_type="valuation")
+    if not sessions:
+        log.info("[Valuation] No saved scan — skipping")
+        return
+
+    scan_name   = sessions[0]["scan_name"]
+    old_results = json.loads(sessions[0]["results_json"])
+    symbols     = [r.get("symbol") for r in old_results
+                   if r.get("symbol") and not r.get("error")]
+    if not symbols:
+        log.info("[Valuation] No valid symbols — skipping")
+        return
+
+    log.info(f"[Valuation] Refreshing {len(symbols)} symbols...")
+
+    scraper = ScreenerScraper()
+    try:
+        scraper._ensure_session(
+            username=screener_user or None,
+            password=screener_pass or None,
+        )
+    except Exception as e:
+        log.error(f"[Valuation] Screener.in login failed: {e}")
+        return
+
+    results = [None] * len(symbols)
+    lock    = threading.Lock()
+
+    def _fetch_one(args):
+        idx, sym = args
+        rec = {"number": idx + 1, "symbol": sym, "error": None}
+        try:
+            data = scraper.fetch_company_data(sym)
+            if data is None:
+                rec["error"] = f"No data for {sym}"
+            else:
+                rec.update(data)
+                rec["number"] = idx + 1
+        except Exception as e:
+            rec["error"] = str(e)
+        with lock:
+            results[idx] = rec
+
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        list(ex.map(_fetch_one, enumerate(symbols)))
+
+    final = [r for r in results if r is not None]
+    db.save_scan_session(user_phone, scan_name, final, scan_type="valuation")
+    ok = sum(1 for r in final if not r.get("error"))
+    log.info(f"[Valuation] Saved {ok}/{len(final)} symbols OK")
+
+
+# ── Fundamentals — DataAggregator (NSE + Screener.in) ────────────────────────
+
+def _refresh_fundamentals(db, user_phone: str, log) -> None:
+    try:
+        from src.data.aggregator import DataAggregator
+    except ImportError as e:
+        log.warning(f"[Fundamentals] Cannot import DataAggregator: {e} — skipping")
+        return
+
+    sessions = db.get_scan_sessions(user_phone, limit=1, scan_type="fundamentals")
+    if not sessions:
+        log.info("[Fundamentals] No saved scan — skipping")
+        return
+
+    scan_name   = sessions[0]["scan_name"]
+    old_results = json.loads(sessions[0]["results_json"])
+    symbols     = [r.get("symbol") for r in old_results
+                   if r.get("symbol") and not r.get("error")]
+    if not symbols:
+        log.info("[Fundamentals] No valid symbols — skipping")
+        return
+
+    log.info(f"[Fundamentals] Refreshing {len(symbols)} symbols...")
+
+    agg     = DataAggregator()
+    results = [None] * len(symbols)
+    lock    = threading.Lock()
+
+    def _fetch_one(args):
+        idx, sym = args
+        try:
+            r = agg.fetch_stock(sym)
+            d = r.model_dump()
+        except Exception as e:
+            d = {"symbol": sym, "company_name": sym, "error": str(e)}
+        with lock:
+            results[idx] = d
+
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        list(ex.map(_fetch_one, enumerate(symbols)))
+
+    final = [r for r in results if r is not None]
+    db.save_scan_session(user_phone, scan_name, final, scan_type="fundamentals")
+    ok = sum(1 for r in final if not r.get("error"))
+    log.info(f"[Fundamentals] Saved {ok}/{len(final)} symbols OK")
+
+
+# ── RSI — both rsi_stock and rsi_etf ─────────────────────────────────────────
+
+def _refresh_rsi_scan(db, user_phone: str, scan_type: str, log) -> None:
     from src.scrapers.rsi_fetcher import RSIFetcher
 
-    sessions = db.get_scan_sessions(user_phone, limit=1, scan_type="rsi_stock")
+    label = "RSI-Stock" if scan_type == "rsi_stock" else "RSI-ETF"
+
+    sessions = db.get_scan_sessions(user_phone, limit=1, scan_type=scan_type)
     if not sessions:
-        log.info("[RSI] No saved RSI stock scan — skipping")
+        log.info(f"[{label}] No saved scan — skipping")
         return
 
     scan_name   = sessions[0]["scan_name"]
     old_results = json.loads(sessions[0]["results_json"])
     symbols     = list({r.get("symbol") for r in old_results if r.get("symbol")})
     if not symbols:
-        log.info("[RSI] No symbols in saved RSI scan")
+        log.info(f"[{label}] No symbols in saved scan")
         return
 
-    log.info(f"[RSI] Refreshing RSI for {len(symbols)} symbols...")
+    log.info(f"[{label}] Refreshing RSI for {len(symbols)} symbols...")
 
     fetcher = RSIFetcher()
     results: dict = {}
@@ -404,17 +607,280 @@ def _refresh_rsi_stocks(db, user_phone: str, log) -> None:
             dicts.append({"symbol": sym, "error": "fetch failed"})
         elif hasattr(r, "model_dump"):
             dicts.append(r.model_dump(mode="json"))
-        elif hasattr(r, "__dict__"):
-            dicts.append(vars(r))
         else:
             dicts.append({"symbol": sym, "error": "unknown format"})
 
-    db.save_scan_session(user_phone, scan_name, dicts, scan_type="rsi_stock")
+    db.save_scan_session(user_phone, scan_name, dicts, scan_type=scan_type)
     ok = sum(1 for d in dicts if not d.get("error"))
-    log.info(f"[RSI] Saved {ok}/{len(dicts)} symbols OK")
+    log.info(f"[{label}] Saved {ok}/{len(dicts)} symbols OK")
 
 
-# ── Last refresh timestamp helpers ───────────────────────────────────────────
+# ── ETF sections ──────────────────────────────────────────────────────────────
+
+def _refresh_eff(db, user_phone: str, log) -> None:
+    from src.scrapers.eff_fetcher import EFFFetcher
+    _refresh_simple_fetcher(db, user_phone, "eff",
+                             EFFFetcher().fetch, log, "EFF", workers=5)
+
+
+def _refresh_ll_etf(db, user_phone: str, log) -> None:
+    from src.scrapers.ll_etf_fetcher import LLETFFetcher
+    _refresh_simple_fetcher(db, user_phone, "ll_etf",
+                             LLETFFetcher().fetch, log, "LL-ETF", workers=5)
+
+
+def _refresh_daily_dukaan(db, user_phone: str, log) -> None:
+    from src.scrapers.daily_dukaan_fetcher import DailyDukaanFetcher
+    _refresh_simple_fetcher(db, user_phone, "daily_dukaan",
+                             DailyDukaanFetcher().fetch, log, "Daily-Dukaan", workers=10)
+
+
+def _refresh_etf_dma(db, user_phone: str, log) -> None:
+    from src.scrapers.daily_dukaan_fetcher import DailyDukaanFetcher
+    _refresh_simple_fetcher(db, user_phone, "etf_dma",
+                             DailyDukaanFetcher().fetch, log, "ETF-DMA", workers=10)
+
+
+def _refresh_etf_magic_sip(db, user_phone: str, log) -> None:
+    from src.scrapers.etf_magic_sip_fetcher import ETFMagicSIPFetcher
+    _refresh_simple_fetcher(db, user_phone, "etf_magic_sip",
+                             ETFMagicSIPFetcher().fetch, log, "ETF-Magic-SIP", workers=10)
+
+
+# ── Technical analysis sections ───────────────────────────────────────────────
+
+def _refresh_dma(db, user_phone: str, log) -> None:
+    from src.scrapers.dma_fetcher import DMAFetcher
+    _refresh_simple_fetcher(db, user_phone, "dma",
+                             DMAFetcher().fetch_dma, log, "DMA", workers=5)
+
+
+def _refresh_ema(db, user_phone: str, log) -> None:
+    from src.scrapers.ema_fetcher import EMAFetcher
+    _refresh_simple_fetcher(db, user_phone, "ema",
+                             EMAFetcher().fetch_ema, log, "EMA", workers=5)
+
+
+def _refresh_guru_buy(db, user_phone: str, log) -> None:
+    from src.scrapers.guru_buy_fetcher import GURUBuyFetcher
+    _refresh_simple_fetcher(db, user_phone, "guru_buy",
+                             GURUBuyFetcher().fetch, log, "GURU-Buy", workers=10)
+
+
+def _refresh_smc(db, user_phone: str, log) -> None:
+    from src.scrapers.smc_fetcher import SMCFetcher
+    _refresh_simple_fetcher(db, user_phone, "smc",
+                             SMCFetcher().fetch, log, "SMC", workers=5)
+
+
+# ── Turtle Trading (inline yfinance) ─────────────────────────────────────────
+
+def _refresh_turtle_trading(db, user_phone: str, log) -> None:
+    import yfinance as yf
+
+    sessions = db.get_scan_sessions(user_phone, limit=1, scan_type="turtle_trading")
+    if not sessions:
+        log.info("[TurtleTrade] No saved scan — skipping")
+        return
+
+    scan_name   = sessions[0]["scan_name"]
+    old_results = json.loads(sessions[0]["results_json"])
+    symbols     = [r.get("symbol") for r in old_results
+                   if r.get("symbol") and not r.get("error")]
+    if not symbols:
+        log.info("[TurtleTrade] No valid symbols — skipping")
+        return
+
+    log.info(f"[TurtleTrade] Refreshing {len(symbols)} symbols...")
+
+    results = [None] * len(symbols)
+    lock    = threading.Lock()
+
+    def _fetch_tt(args):
+        idx, sym = args
+        rec = {
+            "symbol": sym, "company_name": sym,
+            "current_price": None, "prev_close": None,
+            "week52_low": None, "week52_low_date": None,
+            "week52_high": None, "week52_high_date": None,
+            "day55_high": None, "day55_high_date": None,
+            "day20_low":  None, "day20_low_date":  None,
+            "diff_pct": None, "gtt_trigger": None,
+            "zone": None, "error": None,
+        }
+        try:
+            t    = yf.Ticker(f"{sym}.NS")
+            hist = t.history(period="1y", interval="1d", auto_adjust=True)
+            if hist is None or hist.empty:
+                rec["error"] = "No data from Yahoo Finance"
+            else:
+                if hist.index.tz is not None:
+                    hist.index = hist.index.tz_localize(None)
+                # Company name
+                try:
+                    fi = t.fast_info
+                    for _a in ("long_name", "longName", "short_name", "shortName"):
+                        v = getattr(fi, _a, None)
+                        if v:
+                            rec["company_name"] = str(v)
+                            break
+                    pc_raw = getattr(fi, "previous_close", None)
+                    if pc_raw:
+                        rec["prev_close"] = round(float(pc_raw), 2)
+                except Exception:
+                    pass
+                rec["current_price"] = round(float(hist["Close"].iloc[-1]), 2)
+                # 55D High
+                h55 = hist.tail(55)
+                if not h55.empty:
+                    rec["day55_high"] = round(float(h55["High"].max()), 2)
+                    try:
+                        rec["day55_high_date"] = str(h55["High"].idxmax().date())
+                    except Exception:
+                        pass
+                # 20D Low
+                h20 = hist.tail(20)
+                if not h20.empty:
+                    rec["day20_low"] = round(float(h20["Low"].min()), 2)
+                    try:
+                        rec["day20_low_date"] = str(h20["Low"].idxmin().date())
+                    except Exception:
+                        pass
+                # % diff vs 55D high
+                cp  = rec["current_price"]
+                h55v = rec["day55_high"]
+                if cp and h55v:
+                    rec["diff_pct"] = round((h55v - cp) / cp * 100, 2)
+                    if rec["diff_pct"] > 10:
+                        rec["gtt_trigger"] = h55v
+                # 52W High / Low
+                rec["week52_high"]      = round(float(hist["High"].max()), 2)
+                rec["week52_low"]       = round(float(hist["Low"].min()),  2)
+                try:
+                    rec["week52_high_date"] = str(hist["High"].idxmax().date())
+                    rec["week52_low_date"]  = str(hist["Low"].idxmin().date())
+                except Exception:
+                    pass
+                _hd = rec.get("week52_high_date") or ""
+                _ld = rec.get("week52_low_date")  or ""
+                if _hd and _ld:
+                    rec["zone"] = "Green" if _ld > _hd else "Red"
+        except Exception as e:
+            rec["error"] = str(e)[:200]
+        with lock:
+            results[idx] = rec
+
+    with ThreadPoolExecutor(max_workers=10) as ex:
+        list(ex.map(_fetch_tt, enumerate(symbols)))
+
+    final = [r for r in results if r is not None]
+    db.save_scan_session(user_phone, scan_name, final, scan_type="turtle_trading")
+    ok = sum(1 for r in final if not r.get("error"))
+    log.info(f"[TurtleTrade] Saved {ok}/{len(final)} symbols OK")
+
+
+# ── Darvas (inline yfinance) ──────────────────────────────────────────────────
+
+def _refresh_darvas(db, user_phone: str, log) -> None:
+    import math
+    import yfinance as yf
+
+    sessions = db.get_scan_sessions(user_phone, limit=1, scan_type="darvas")
+    if not sessions:
+        log.info("[Darvas] No saved scan — skipping")
+        return
+
+    scan_name   = sessions[0]["scan_name"]
+    old_results = json.loads(sessions[0]["results_json"])
+    symbols     = [r.get("symbol") for r in old_results
+                   if r.get("symbol") and not r.get("error")]
+    if not symbols:
+        log.info("[Darvas] No valid symbols — skipping")
+        return
+
+    log.info(f"[Darvas] Refreshing {len(symbols)} symbols...")
+
+    results = [None] * len(symbols)
+    lock    = threading.Lock()
+    today   = date.today()
+
+    def _fetch_darvas(args):
+        idx, sym = args
+        rec = {
+            "number": idx + 1, "symbol": sym, "company_name": sym,
+            "company_code": "", "current_price": None, "face_value": None,
+            "prev_close": None, "pct_change": None,
+            "week52_low": None, "week52_low_date": None,
+            "week52_high": None, "week52_high_date": None,
+            "zone": "—",
+            "prev_week_high": None, "prev_week_high_date": None,
+            "prev_week_high_rounded": None, "ref_date": None, "error": None,
+        }
+        try:
+            _t    = yf.Ticker(f"{sym}.NS")
+            _hist = _t.history(period="1y", interval="1d", auto_adjust=True)
+            if _hist is None or _hist.empty:
+                rec["error"] = "No data from NSE/Yahoo Finance"
+            else:
+                if _hist.index.tz is not None:
+                    _hist.index = _hist.index.tz_localize(None)
+                _hist = _hist.sort_index()
+                if len(_hist) >= 1:
+                    rec["ref_date"] = str(_hist.index[-1].date())
+                # Price
+                _fi = _t.fast_info
+                _cp, _pc = None, None
+                try:
+                    _cp = float(getattr(_fi, "last_price",     None) or 0) or None
+                    _pc = float(getattr(_fi, "previous_close", None) or 0) or None
+                except Exception:
+                    pass
+                if not _cp and len(_hist) >= 1:
+                    _cp = float(_hist["Close"].iloc[-1])
+                if not _pc and len(_hist) >= 2:
+                    _pc = float(_hist["Close"].iloc[-2])
+                rec["current_price"] = round(_cp, 2) if _cp else None
+                rec["prev_close"]    = round(_pc, 2) if _pc else None
+                if rec["current_price"] and rec["prev_close"] and rec["prev_close"] > 0:
+                    rec["pct_change"] = round(
+                        (rec["current_price"] - rec["prev_close"]) / rec["prev_close"] * 100, 2
+                    )
+                # 52W high/low
+                rec["week52_high"]      = round(float(_hist["High"].max()), 2)
+                rec["week52_low"]       = round(float(_hist["Low"].min()),  2)
+                rec["week52_high_date"] = str(_hist["High"].idxmax().date())
+                rec["week52_low_date"]  = str(_hist["Low"].idxmin().date())
+                _hd = rec["week52_high_date"] or ""
+                _ld = rec["week52_low_date"]  or ""
+                if _hd and _ld:
+                    rec["zone"] = "🟢 Green" if _ld > _hd else "🔴 Red"
+                # Previous week high
+                _this_mon = today - timedelta(days=today.weekday())
+                _prev_mon = _this_mon - timedelta(weeks=1)
+                _prev_sun = _this_mon - timedelta(days=1)
+                _pw = _hist[
+                    (_hist.index.date >= _prev_mon) & (_hist.index.date <= _prev_sun)
+                ]
+                if not _pw.empty:
+                    _imax_dt = _pw["High"].idxmax()
+                    rec["prev_week_high"]         = round(float(_pw.loc[_imax_dt, "High"]), 2)
+                    rec["prev_week_high_date"]    = str(_imax_dt.date())
+                    rec["prev_week_high_rounded"] = math.ceil(rec["prev_week_high"])
+        except Exception as e:
+            rec["error"] = str(e)[:200]
+        with lock:
+            results[idx] = rec
+
+    with ThreadPoolExecutor(max_workers=10) as ex:
+        list(ex.map(_fetch_darvas, enumerate(symbols)))
+
+    final = [r for r in results if r is not None]
+    db.save_scan_session(user_phone, scan_name, final, scan_type="darvas")
+    ok = sum(1 for r in final if not r.get("error"))
+    log.info(f"[Darvas] Saved {ok}/{len(final)} symbols OK")
+
+
+# ── Timestamp helpers ─────────────────────────────────────────────────────────
 
 def get_last_refresh_time() -> str:
     """Return human-readable last auto-refresh time, or '' if never run."""
@@ -438,16 +904,6 @@ def get_last_manual_refresh_time() -> str:
     except Exception:
         pass
     return ""
-
-
-def run_manual_refresh(admin_phone: str = "", screener_user: str = "", screener_pass: str = "") -> None:
-    """Same as run_refresh but writes a separate manual refresh timestamp."""
-    run_refresh(admin_phone=admin_phone, screener_user=screener_user, screener_pass=screener_pass)
-    try:
-        with open(_MANUAL_TS_FILE, "w") as f:
-            f.write(datetime.now(IST).isoformat())
-    except Exception:
-        pass
 
 
 # ── Standalone entry point ────────────────────────────────────────────────────

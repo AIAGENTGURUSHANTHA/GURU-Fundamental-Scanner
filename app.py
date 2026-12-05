@@ -3263,7 +3263,15 @@ section[data-testid="stSidebar"] .stButton > button p {
                     st.success("Refresh complete!")
                 except Exception as _re:
                     st.error(f"Refresh failed: {_re}")
-            for _k in ("ltha_data", "ltha_52w_data", "ltha_top20_fetched", "rsi_stock_data"):
+            for _k in (
+                "ltha_data", "ltha_52w_data", "ltha_top20_fetched",
+                "rsi_stock_data", "rsi_etf_data",
+                "eff_data", "ll_etf_data", "dd_data", "etf_dma_data",
+                "etf_magic_sip_data",
+                "dma_data", "ema_data", "guru_data", "smc_data",
+                "stock_data", "valuation_data",
+                "tt_data", "darvas_data",
+            ):
                 st.session_state.pop(_k, None)
             st.rerun()
 
