@@ -12453,44 +12453,50 @@ def _render_ltha_analysis() -> None:
                     return None
 
             try:
-                # Use nsefetch + GetQuoteApi — the ONLY working NSE equity endpoint.
-                # /api/quote-equity is confirmed dead (HTTP 403 from NSE's WAF).
-                # GetQuoteApi is what _fetch_nse_live_prices_bulk Layer-1 uses; it
-                # also carries yearHigh/yearLow/yearHightDt/yearLowDt in priceInfo.
-                from nsepython.rahu import nsefetch as _nsefetch_t20
+                # Exact same pattern as _fetch_nse_live_prices_bulk Layer-1:
+                # get session once, call sess.get() directly in each worker.
+                # Avoids nsefetch()'s retry/re-warm which corrupts _nse_warmed in parallel.
+                from nsepython.rahu import _get_nse_session as _gs_t20, headers as _nse_h
+                _sess_t20 = _gs_t20()
 
                 def _fetch_full(sym: str) -> None:
-                    try:
-                        _j = _nsefetch_t20(
-                            "https://www.nseindia.com/api/NextApi/apiClient/GetQuoteApi"
-                            f"?functionName=getSymbolData&marketType=N&series=EQ&symbol={sym}"
-                        )
-                        _eq  = _j.get("equityResponse") or [{}]
-                        _row = _eq[0] if _eq else {}
-                        _pi   = _row.get("priceInfo")  or {}
-                        _meta = _row.get("metaData")   or {}
-                        _ord  = _row.get("orderBook")  or {}
-                        _trd  = _row.get("tradeInfo")  or {}
-                        _cp  = _sf(_ord.get("lastPrice") or _trd.get("lastPrice") or _meta.get("closePrice"))
-                        _pc  = _sf(_meta.get("previousClose") or _trd.get("previousPrice") or _trd.get("previousClose"))
-                        _pct = _sf(_meta.get("pChange"))
-                        if _pct is None and _cp and _pc and _pc > 0:
-                            _pct = round((_cp - _pc) / _pc * 100, 2)
-                        with _comb_lock:
-                            _combined[sym] = {
-                                "current_price":    _cp,
-                                "prev_close":       _pc,
-                                "pct_change":       _pct,
-                                "week52_high":      _sf(_pi.get("yearHigh")),
-                                "week52_low":       _sf(_pi.get("yearLow")),
-                                # NSE field name has typo "Hight" — that IS the real key
-                                "week52_high_date": _nse_parse_dt(_pi.get("yearHightDt")),
-                                "week52_low_date":  _nse_parse_dt(_pi.get("yearLowDt")),
-                            }
-                    except Exception:
-                        pass
+                    for _url in (
+                        "https://www.nseindia.com/api/NextApi/apiClient/GetQuoteApi"
+                        f"?functionName=getSymbolData&marketType=N&series=EQ&symbol={sym}",
+                        "https://www.nseindia.com/api/NextApi/apiClient/GetQuoteApi"
+                        f"?functionName=getSymbolData&marketType=N&symbol={sym}",
+                    ):
+                        try:
+                            _r = _sess_t20.get(_url, headers=_nse_h, timeout=8)
+                            if _r.status_code == 200:
+                                _j   = _r.json()
+                                _eq  = _j.get("equityResponse") or [{}]
+                                _row = _eq[0] if _eq else {}
+                                _pi   = _row.get("priceInfo")  or {}
+                                _meta = _row.get("metaData")   or {}
+                                _ord  = _row.get("orderBook")  or {}
+                                _trd  = _row.get("tradeInfo")  or {}
+                                _cp  = _sf(_ord.get("lastPrice") or _trd.get("lastPrice") or _meta.get("closePrice"))
+                                _pc  = _sf(_meta.get("previousClose") or _trd.get("previousPrice") or _trd.get("previousClose"))
+                                _pct = _sf(_meta.get("pChange"))
+                                if _pct is None and _cp and _pc and _pc > 0:
+                                    _pct = round((_cp - _pc) / _pc * 100, 2)
+                                with _comb_lock:
+                                    _combined[sym] = {
+                                        "current_price":    _cp,
+                                        "prev_close":       _pc,
+                                        "pct_change":       _pct,
+                                        # NSE priceInfo — "yearHightDt" is NSE's own typo
+                                        "week52_high":      _sf(_pi.get("yearHigh")),
+                                        "week52_low":       _sf(_pi.get("yearLow")),
+                                        "week52_high_date": _nse_parse_dt(_pi.get("yearHightDt")),
+                                        "week52_low_date":  _nse_parse_dt(_pi.get("yearLowDt")),
+                                    }
+                                return
+                        except Exception:
+                            pass
 
-                with ThreadPoolExecutor(max_workers=8) as _tex:
+                with ThreadPoolExecutor(max_workers=20) as _tex:
                     list(_tex.map(_fetch_full, _t20_syms))
             except Exception as _nse_err:
                 st.warning(f"⚠️ NSE fetch issue: {_nse_err}")
@@ -12507,6 +12513,27 @@ def _render_ltha_analysis() -> None:
             _t20_slot.empty()
 
     # ── Top 20 Stocks — 52-Week High/Low & Zone (NSE Data) ───────────────────
+    # Auto-restore saved snapshot so the table reappears after login/refresh
+    if not st.session_state.get("ltha_top20_fetched") and st.session_state.get("user"):
+        _t20_phone = st.session_state.user["phone_number"]
+        _t20_saved = db.get_scan_sessions(_t20_phone, limit=1, scan_type="ltha_top20")
+        if _t20_saved:
+            _t20_restored: dict = {}
+            for _rr in json.loads(_t20_saved[0]["results_json"]):
+                _rs = _rr.get("Symbol")
+                if _rs:
+                    _t20_restored[_rs] = {
+                        "current_price":    _rr.get("Current Price"),
+                        "prev_close":       _rr.get("Prev Close"),
+                        "pct_change":       _rr.get("% Day Change"),
+                        "week52_high":      _rr.get("52W High (₹)"),
+                        "week52_low":       _rr.get("52W Low (₹)"),
+                        "week52_high_date": _rr.get("52W High Date"),
+                        "week52_low_date":  _rr.get("52W Low Date"),
+                    }
+            st.session_state["ltha_52w_data"]      = _t20_restored
+            st.session_state["ltha_top20_fetched"] = True
+
     _ltha_w52_map = st.session_state.get("ltha_52w_data", {})
     _ltha_valid   = [d for d in data if not d.get("error")]
     _ltha_sorted  = sorted(
@@ -12516,7 +12543,7 @@ def _render_ltha_analysis() -> None:
     _ltha_top20 = _ltha_sorted[:20]
 
     if _ltha_top20 and st.session_state.get("ltha_top20_fetched"):
-        _nd_c1, _nd_c2 = st.columns([5, 1])
+        _nd_c1, _nd_c2, _nd_c3 = st.columns([4, 1, 1])
         with _nd_c1:
             st.markdown("**📊 Top 20 Stocks — 52-Week High/Low & Zone (NSE Data)**")
         with _nd_c2:
@@ -12524,6 +12551,8 @@ def _render_ltha_analysis() -> None:
                          help="Re-fetch NSE live data for top 20 stocks"):
                 st.session_state.ltha_do_top20 = True
                 st.rerun()
+        with _nd_c3:
+            _save_placeholder = st.empty()   # Save button placed here, filled after rows built
         _lt20_rows = []
         for _i, _d in enumerate(_ltha_top20, start=1):
             _w52  = _ltha_w52_map.get(_d.get("symbol"), {})
@@ -12588,15 +12617,12 @@ def _render_ltha_analysis() -> None:
             .apply(_lt20_zone_color, subset=["Zone"])
         )
         st.dataframe(_styled_lt20, hide_index=True, use_container_width=True)
-        _dl_csv = _df_lt20.to_csv(index=False).encode("utf-8")
-        st.download_button(
-            "💾 Save CSV",
-            data=_dl_csv,
-            file_name=f"LTHA_Top20_{datetime.now(IST).strftime('%Y%m%d_%H%M')}.csv",
-            mime="text/csv",
-            key="ltha_top20_dl_csv",
-            help="Download Top 20 stocks as a CSV file",
-        )
+        with _save_placeholder:
+            if st.button("💾 Save", key="ltha_top20_save_btn", use_container_width=True,
+                         help="Save this table to your account — visible next login"):
+                _sv_phone = st.session_state.user["phone_number"]
+                db.save_scan_session(_sv_phone, "ltha_top20_snapshot", _lt20_rows, scan_type="ltha_top20")
+                st.toast("✅ Top 20 saved!", icon="💾")
         st.markdown("---")
 
     with st.expander("📈 Long Term Holding Stocks Analysis", expanded=True):
