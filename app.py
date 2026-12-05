@@ -3229,31 +3229,43 @@ section[data-testid="stSidebar"] .stButton > button p {
             st.rerun()
 
         st.markdown("---")
-        # Auto-refresh timestamp + manual refresh button
+        # ── Auto-refresh timestamp + manual refresh button ───────────────────
+        import os as _rfs_os
+        from datetime import datetime as _rfs_dt
+        _rfs_root   = _rfs_os.path.dirname(_rfs_os.path.abspath(__file__))
+        _auto_ts    = ""
+        _manual_ts  = ""
         try:
-            from scripts.midnight_refresh import (
-                get_last_refresh_time        as _glrt,
-                get_last_manual_refresh_time as _glmrt,
-                run_manual_refresh           as _run_mr,
-            )
-            _lr  = _glrt()
-            _lmr = _glmrt()
-            if _lr:
-                st.caption(f"🕛 Auto-refresh: {_lr}")
-            else:
-                st.caption("🕛 Auto-refresh: not yet run")
-            if _lmr:
-                st.caption(f"🔄 Manual refresh: {_lmr}")
-            if st.button("🔄 Refresh All Data Now", use_container_width=True,
-                         key="sidebar_manual_refresh"):
-                with st.spinner("Refreshing all sections… (may take 2-3 min)"):
-                    _run_mr()
-                # Clear cached session state so _auto_restore_scan picks up fresh DB data
-                for _k in ("ltha_data", "ltha_52w_data", "ltha_top20_fetched", "rsi_stock_data"):
-                    st.session_state.pop(_k, None)
-                st.rerun()
+            _p = _rfs_os.path.join(_rfs_root, ".last_midnight_refresh")
+            if _rfs_os.path.exists(_p):
+                _auto_ts = _rfs_dt.fromisoformat(open(_p).read().strip()).strftime(
+                    "%d %b %Y, %I:%M %p IST"
+                )
         except Exception:
             pass
+        try:
+            _p = _rfs_os.path.join(_rfs_root, ".last_manual_refresh")
+            if _rfs_os.path.exists(_p):
+                _manual_ts = _rfs_dt.fromisoformat(open(_p).read().strip()).strftime(
+                    "%d %b %Y, %I:%M %p IST"
+                )
+        except Exception:
+            pass
+        st.caption(f"🕛 Auto-refresh: {_auto_ts or 'not yet run'}")
+        if _manual_ts:
+            st.caption(f"🔄 Manual: {_manual_ts}")
+        if st.button("🔄 Refresh All Data Now", use_container_width=True,
+                     key="sidebar_manual_refresh"):
+            with st.spinner("Refreshing all sections… (may take 2-3 min)"):
+                try:
+                    from scripts.midnight_refresh import run_manual_refresh as _run_mr
+                    _run_mr()
+                    st.success("Refresh complete!")
+                except Exception as _re:
+                    st.error(f"Refresh failed: {_re}")
+            for _k in ("ltha_data", "ltha_52w_data", "ltha_top20_fetched", "rsi_stock_data"):
+                st.session_state.pop(_k, None)
+            st.rerun()
 
         st.markdown("---")
         import os as _os
