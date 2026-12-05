@@ -12454,13 +12454,13 @@ def _render_ltha_analysis() -> None:
                     return None
 
             try:
-                # Exact same pattern as _fetch_nse_live_prices_bulk Layer-1:
-                # get session once, call sess.get() directly in each worker.
-                # Avoids nsefetch()'s retry/re-warm which corrupts _nse_warmed in parallel.
+                # Layer-1 pattern: get session once, call sess.get() directly in workers.
                 from nsepython.rahu import _get_nse_session as _gs_t20, headers as _nse_h
                 _sess_t20 = _gs_t20()
+                _fetch_errs: dict = {}
 
                 def _fetch_full(sym: str) -> None:
+                    _last_err = None
                     for _url in (
                         "https://www.nseindia.com/api/NextApi/apiClient/GetQuoteApi"
                         f"?functionName=getSymbolData&marketType=N&series=EQ&symbol={sym}",
@@ -12494,15 +12494,54 @@ def _render_ltha_analysis() -> None:
                                         "week52_low_date":  _nse_parse_dt(_pi.get("yearLowDt")),
                                     }
                                 return
-                        except Exception:
-                            pass
+                            else:
+                                _last_err = f"HTTP {_r.status_code}"
+                        except Exception as _ex:
+                            _last_err = str(_ex)[:80]
+                    with _comb_lock:
+                        _fetch_errs[sym] = _last_err or "no response"
 
                 with ThreadPoolExecutor(max_workers=20) as _tex:
                     list(_tex.map(_fetch_full, _t20_syms))
             except Exception as _nse_err:
                 st.warning(f"⚠️ NSE fetch issue: {_nse_err}")
 
-            # Fallback: for any symbol NSE missed, use Screener.in current price
+            # yfinance fallback for symbols NSE couldn't provide 52W data for
+            _yf_missing = [s for s in _t20_syms if not _combined.get(s, {}).get("week52_high")]
+            if _yf_missing:
+                _t20_slot.markdown(
+                    _spinner_html(f"📡 yFinance fallback for {len(_yf_missing)} symbols…"),
+                    unsafe_allow_html=True,
+                )
+                try:
+                    import yfinance as _yf
+                    _yf_lock = _t20_thr.Lock()
+
+                    def _fetch_yf(sym: str) -> None:
+                        try:
+                            _yhist = _yf.Ticker(f"{sym}.NS").history(period="52wk", auto_adjust=True)
+                            if not _yhist.empty:
+                                _yclose = _yhist["Close"]
+                                _yh = round(float(_yclose.max()), 2)
+                                _yl = round(float(_yclose.min()), 2)
+                                _yhdt = _yclose.idxmax()
+                                _yldt = _yclose.idxmin()
+                                with _yf_lock:
+                                    _combined.setdefault(sym, {}).update({
+                                        "week52_high":      _yh,
+                                        "week52_low":       _yl,
+                                        "week52_high_date": str(_yhdt.date()) if pd.notna(_yhdt) else None,
+                                        "week52_low_date":  str(_yldt.date()) if pd.notna(_yldt) else None,
+                                    })
+                        except Exception:
+                            pass
+
+                    with ThreadPoolExecutor(max_workers=10) as _yex:
+                        list(_yex.map(_fetch_yf, _yf_missing))
+                except Exception:
+                    pass
+
+            # Fallback: for any symbol still missing current price, use Screener.in price
             for _sym in _t20_syms:
                 if _sym not in _combined:
                     _combined[_sym] = {}
