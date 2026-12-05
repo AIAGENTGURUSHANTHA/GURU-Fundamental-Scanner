@@ -3256,7 +3256,7 @@ section[data-testid="stSidebar"] .stButton > button p {
             st.caption(f"🔄 Manual: {_manual_ts}")
         if st.button("🔄 Refresh All Data Now", use_container_width=True,
                      key="sidebar_manual_refresh"):
-            with st.spinner("Refreshing all sections… (may take 2-3 min)"):
+            with st.spinner("Refreshing all sections… (may take 4-6 min)"):
                 try:
                     from scripts.midnight_refresh import run_manual_refresh as _run_mr
                     _run_mr()

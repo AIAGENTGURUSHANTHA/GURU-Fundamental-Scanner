@@ -33,7 +33,7 @@ import json
 import logging
 import threading
 from datetime import date, datetime, timedelta
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError as FuturesTimeoutError
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
@@ -140,7 +140,16 @@ def _refresh_simple_fetcher(db, user_phone: str, scan_type: str,
 
 def run_refresh(admin_phone: str = "", screener_user: str = "",
                 screener_pass: str = "") -> None:
-    """Run the full midnight refresh across ALL sections."""
+    """Run the full midnight refresh across ALL sections.
+
+    Execution is split into three phases to maximise parallelism while
+    respecting rate limits:
+
+    Phase 1  — LTHA (Screener.in, sequential; top-20 depends on its result)
+    Phase 2  — LTHA top-20 (yfinance) + Valuation + Fundamentals in parallel
+               max 2 concurrent to stay within Screener.in rate limits
+    Phase 3  — All 13 NSE / yfinance sections in parallel (max 5 at a time)
+    """
     from config import config
     config.bootstrap()
     from src.database.db_manager import db
@@ -157,36 +166,54 @@ def run_refresh(admin_phone: str = "", screener_user: str = "",
     s_user = screener_user or os.getenv("SCREENER_USERNAME", "")
     s_pass = screener_pass or os.getenv("SCREENER_PASSWORD", "")
 
-    # ── Screener.in sections ─────────────────────────────────────────────────
+    _SECTION_TIMEOUT = 300  # 5 min cap per section
+
+    def _run_group(tasks: list, workers: int) -> None:
+        """Submit all tasks to a pool and wait; log but suppress section errors."""
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(task) for task in tasks]
+            for f in futures:
+                try:
+                    f.result(timeout=_SECTION_TIMEOUT)
+                except FuturesTimeoutError:
+                    log.error("A section timed out after 5 min — moving on")
+                except Exception as exc:
+                    log.error(f"Section error: {exc}")
+
+    # ── Phase 1: LTHA (Screener.in; must finish before top-20) ──────────────
     ltha_data = _refresh_ltha(db, phone, s_user, s_pass, log)
+
+    # ── Phase 2: top-20 (yfinance) + Valuation + Fundamentals in parallel ───
+    phase2 = []
     if ltha_data:
-        _refresh_ltha_top20(db, phone, ltha_data, log)
+        _d, _p, _l, _lg = db, phone, ltha_data, log
+        phase2.append(lambda: _refresh_ltha_top20(_d, _p, _l, _lg))
+    _d, _p, _u, _pw, _lg = db, phone, s_user, s_pass, log
+    phase2.append(lambda: _refresh_valuation(_d, _p, _u, _pw, _lg))
+    _d2, _p2, _lg2 = db, phone, log
+    phase2.append(lambda: _refresh_fundamentals(_d2, _p2, _lg2))
+    log.info(f"Phase 2: running {len(phase2)} Screener.in/yfinance sections in parallel...")
+    _run_group(phase2, workers=2)
 
-    _refresh_valuation(db, phone, s_user, s_pass, log)
-
-    # ── DataAggregator (NSE + Screener.in) ───────────────────────────────────
-    _refresh_fundamentals(db, phone, log)
-
-    # ── RSI sections ─────────────────────────────────────────────────────────
-    _refresh_rsi_scan(db, phone, "rsi_stock", log)
-    _refresh_rsi_scan(db, phone, "rsi_etf",   log)
-
-    # ── ETF sections (all use NSE + yfinance) ────────────────────────────────
-    _refresh_eff(db, phone, log)
-    _refresh_ll_etf(db, phone, log)
-    _refresh_daily_dukaan(db, phone, log)
-    _refresh_etf_dma(db, phone, log)
-    _refresh_etf_magic_sip(db, phone, log)
-
-    # ── Technical analysis sections ──────────────────────────────────────────
-    _refresh_dma(db, phone, log)
-    _refresh_ema(db, phone, log)
-    _refresh_guru_buy(db, phone, log)
-    _refresh_smc(db, phone, log)
-
-    # ── Inline yfinance sections ─────────────────────────────────────────────
-    _refresh_turtle_trading(db, phone, log)
-    _refresh_darvas(db, phone, log)
+    # ── Phase 3: All NSE / yfinance sections in parallel (max 5 at a time) ──
+    _d, _p, _lg = db, phone, log
+    nse_tasks = [
+        lambda: _refresh_rsi_scan(_d, _p, "rsi_stock", _lg),
+        lambda: _refresh_rsi_scan(_d, _p, "rsi_etf",   _lg),
+        lambda: _refresh_eff(_d, _p, _lg),
+        lambda: _refresh_ll_etf(_d, _p, _lg),
+        lambda: _refresh_daily_dukaan(_d, _p, _lg),
+        lambda: _refresh_etf_dma(_d, _p, _lg),
+        lambda: _refresh_etf_magic_sip(_d, _p, _lg),
+        lambda: _refresh_dma(_d, _p, _lg),
+        lambda: _refresh_ema(_d, _p, _lg),
+        lambda: _refresh_guru_buy(_d, _p, _lg),
+        lambda: _refresh_smc(_d, _p, _lg),
+        lambda: _refresh_turtle_trading(_d, _p, _lg),
+        lambda: _refresh_darvas(_d, _p, _lg),
+    ]
+    log.info(f"Phase 3: running {len(nse_tasks)} NSE/yfinance sections in parallel...")
+    _run_group(nse_tasks, workers=5)
 
     # Save auto-refresh timestamp
     try:
