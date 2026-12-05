@@ -12526,13 +12526,17 @@ def _render_ltha_analysis() -> None:
                                 _yl = round(float(_yclose.min()), 2)
                                 _yhdt = _yclose.idxmax()
                                 _yldt = _yclose.idxmin()
+                                _ypc  = round(float(_yclose.iloc[-1]), 2)
                                 with _yf_lock:
-                                    _combined.setdefault(sym, {}).update({
+                                    _ex = _combined.setdefault(sym, {})
+                                    _ex.update({
                                         "week52_high":      _yh,
                                         "week52_low":       _yl,
                                         "week52_high_date": str(_yhdt.date()) if pd.notna(_yhdt) else None,
                                         "week52_low_date":  str(_yldt.date()) if pd.notna(_yldt) else None,
                                     })
+                                    if not _ex.get("prev_close"):
+                                        _ex["prev_close"] = _ypc
                         except Exception:
                             pass
 
@@ -12547,6 +12551,15 @@ def _render_ltha_analysis() -> None:
                     _combined[_sym] = {}
                 if not _combined[_sym].get("current_price") and _scr_prices.get(_sym):
                     _combined[_sym]["current_price"] = _scr_prices[_sym]
+
+            # Compute pct_change for any symbol where NSE didn't return it
+            for _sym in _t20_syms:
+                _d = _combined.get(_sym, {})
+                if _d.get("pct_change") is None and _d.get("current_price") and _d.get("prev_close"):
+                    _pc_v = _d["prev_close"]
+                    _cp_v = _d["current_price"]
+                    if _pc_v > 0:
+                        _d["pct_change"] = round((_cp_v - _pc_v) / _pc_v * 100, 2)
 
             st.session_state.ltha_52w_data      = _combined
             st.session_state.ltha_top20_fetched = True
