@@ -313,14 +313,23 @@ class ScreenerScraper(BaseScraper):
                     data["peg_ratio"] = num
                 elif "ev/ebitda" in name or "evebitda" in name or ("ev" in name and "ebitda" in name):
                     data["ev_ebitda"] = num
-                elif name.strip() == "ronw":
-                    data["ronw"] = num
+                elif name.strip() == "ronw" or "return on net worth" in name:
+                    # Keep scraped value as fallback; formula overrides in _calculate_derived
+                    if "ronw" not in data:
+                        data["ronw"] = num
+                elif "net worth" in name and "per" not in name and "return" not in name:
+                    data["net_worth_cr"] = num
+                elif name.strip() == "net profit":
+                    if "net_profit_cr" not in data:
+                        data["net_profit_cr"] = num
                 elif name.strip() == "nsps":
                     data["nsps"] = num
                 elif name.strip() == "pnsps":
                     data["pnsps"] = num
                 elif name.strip() == "pronw":
-                    data["pronw"] = num
+                    # Keep scraped pronw as fallback; formula overrides in _calculate_derived
+                    if "pronw" not in data:
+                        data["pronw"] = num
                 elif "pledged percentage" in name or "pledged %" in name:
                     if "pledged_pct" not in data:
                         data["pledged_pct"] = num
@@ -499,7 +508,6 @@ class ScreenerScraper(BaseScraper):
         price  = data.get("current_price")
         bv     = data.get("book_value")
         roe    = data.get("roe")
-        ronw   = data.get("ronw") or roe
         mcap   = data.get("market_cap_cr")
         rev    = data.get("revenue_cr")
 
@@ -507,13 +515,19 @@ class ScreenerScraper(BaseScraper):
         if price and bv and bv > 0 and "pb_ratio" not in data:
             data["pb_ratio"] = round(price / bv, 2)
 
-        # RONW defaults to ROE
-        if not data.get("ronw") and roe:
-            data["ronw"] = roe
-            ronw = roe
+        # RONW = Net Profit / Net Worth (formula — user-specified)
+        _net_profit = data.get("net_profit_cr")
+        _net_worth  = data.get("net_worth_cr")
+        if _net_profit is not None and _net_worth and _net_worth > 0:
+            data["ronw"] = round(_net_profit / _net_worth, 4)
+        elif not data.get("ronw"):
+            # Fallback: scraped "return on net worth" or ROE if formula inputs unavailable
+            if roe:
+                data["ronw"] = roe
+        ronw = data.get("ronw")
 
-        # PRONW = Price / RONW_pct (only if not directly scraped from HTML)
-        if price and ronw and ronw > 0 and "pronw" not in data:
+        # PRONW = Price / RONW (always recalculate from formula-based RONW)
+        if price and ronw and ronw > 0:
             data["pronw"] = round(price / ronw, 2)
 
         # P/S via Market Cap / Revenue
