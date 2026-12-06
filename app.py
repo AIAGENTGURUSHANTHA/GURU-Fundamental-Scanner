@@ -11638,101 +11638,163 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
             "prev_week_high_rounded": None, "ref_date": None, "error": None,
         }
         try:
-            import yfinance as yf
             from datetime import date as _d, timedelta as _td
 
-            _t = yf.Ticker(f"{sym}.NS")
+            _ref_d = (ref_date if isinstance(ref_date, _d)
+                      else _d.fromisoformat(str(ref_date))) if ref_date else _d.today()
+            _start_d = _ref_d - _td(days=380)
 
-            # Fetch history: use date range when ref_date provided, else last 1 year
-            if ref_date is not None:
-                _end   = ref_date if isinstance(ref_date, _d) else _d.fromisoformat(str(ref_date))
-                _start = _end - _td(days=380)
-                _hist  = _t.history(start=str(_start), end=str(_end + _td(days=1)),
-                                    interval="1d", auto_adjust=True)
-            else:
-                _hist = _t.history(period="1y", interval="1d", auto_adjust=True)
+            # ── Primary: NSE equity_history (EQ series) ───────────────────────
+            # Uses NSE's own CH_52WEEK_HIGH/LOW — accurate even if daily data is sparse
+            _nse_ok = False
+            try:
+                from nsepython import equity_history as _eqh
+                _raw = _eqh(sym, "EQ",
+                            _start_d.strftime("%d-%m-%Y"),
+                            _ref_d.strftime("%d-%m-%Y"))
+                if _raw is not None and isinstance(_raw, pd.DataFrame) and not _raw.empty:
+                    _df = pd.DataFrame({
+                        "_dt":  pd.to_datetime(_raw["CH_TIMESTAMP"], errors="coerce"),
+                        "Close": pd.to_numeric(_raw["CH_CLOSING_PRICE"],       errors="coerce"),
+                        "Prev":  pd.to_numeric(_raw["CH_PREVIOUS_CLS_PRICE"],  errors="coerce"),
+                        "High":  pd.to_numeric(_raw["CH_TRADE_HIGH_PRICE"],    errors="coerce"),
+                        "Low":   pd.to_numeric(_raw["CH_TRADE_LOW_PRICE"],     errors="coerce"),
+                        "W52H":  pd.to_numeric(_raw["CH_52WEEK_HIGH_PRICE"],   errors="coerce"),
+                        "W52L":  pd.to_numeric(_raw["CH_52WEEK_LOW_PRICE"],    errors="coerce"),
+                    }).dropna(subset=["_dt", "Close"]).sort_values("_dt")
+                    _df = _df[_df["_dt"].dt.date <= _ref_d]
 
-            if _hist is None or _hist.empty:
-                rec["error"] = "No data from NSE/Yahoo Finance"
-                with lock:
-                    results[idx] = rec
-                    done[0] += 1
-                return
+                    if not _df.empty:
+                        _last = _df.iloc[-1]
+                        _cp   = float(_last["Close"])
+                        _pc   = float(_last["Prev"]) if not pd.isna(_last["Prev"]) else _cp
+                        rec["current_price"] = round(_cp, 2)
+                        rec["prev_close"]    = round(_pc, 2)
+                        rec["ref_date"]      = str(_last["_dt"].date())
+                        if _cp and _pc and _pc > 0:
+                            rec["pct_change"] = round((_cp - _pc) / _pc * 100, 2)
 
-            if _hist.index.tz is not None:
-                _hist.index = _hist.index.tz_localize(None)
-            _hist = _hist.sort_index()
+                        # Official NSE 52W values
+                        _wh = float(_last["W52H"]) if not pd.isna(_last["W52H"]) else float(_df["High"].max())
+                        _wl = float(_last["W52L"]) if not pd.isna(_last["W52L"]) else float(_df["Low"].min())
+                        rec["week52_high"] = round(_wh, 2)
+                        rec["week52_low"]  = round(_wl, 2)
 
-            # Clip to ref_date
-            if ref_date is not None:
-                _clip = ref_date if isinstance(ref_date, _d) else _d.fromisoformat(str(ref_date))
-                _hist = _hist[_hist.index.date <= _clip]
-                if _hist.empty:
-                    rec["error"] = f"No trading data on or before {ref_date}"
+                        # Find most recent dates matching the 52W extremes
+                        _hi_rows = _df[_df["High"] >= _wh * 0.9999]
+                        _lo_rows = _df[_df["Low"]  <= _wl * 1.0001]
+                        rec["week52_high_date"] = str(_hi_rows.iloc[-1]["_dt"].date()) if not _hi_rows.empty else rec["ref_date"]
+                        rec["week52_low_date"]  = str(_lo_rows.iloc[-1]["_dt"].date()) if not _lo_rows.empty else rec["ref_date"]
+
+                        _hd = rec["week52_high_date"] or ""
+                        _ld = rec["week52_low_date"]  or ""
+                        if _hd and _ld:
+                            rec["zone"] = "🟢 Green" if _ld > _hd else "🔴 Red"
+
+                        # Previous week high (Mon–Fri of the last completed calendar week)
+                        _this_mon = _ref_d - _td(days=_ref_d.weekday())
+                        _prev_mon = _this_mon - _td(weeks=1)
+                        _prev_fri = _this_mon - _td(days=3)
+                        _pw = _df[
+                            (_df["_dt"].dt.date >= _prev_mon) &
+                            (_df["_dt"].dt.date <= _prev_fri)
+                        ]
+                        if not _pw.empty:
+                            _imax = _pw["High"].idxmax()
+                            rec["prev_week_high"]         = round(float(_pw.loc[_imax, "High"]), 2)
+                            rec["prev_week_high_date"]    = str(_pw.loc[_imax, "_dt"].date())
+                            rec["prev_week_high_rounded"] = math.ceil(rec["prev_week_high"])
+
+                        _nse_ok = True
+            except Exception:
+                pass
+
+            # ── Fallback: yfinance ─────────────────────────────────────────────
+            if not _nse_ok:
+                import yfinance as yf
+                _t = yf.Ticker(f"{sym}.NS")
+
+                if ref_date is not None:
+                    _hist = _t.history(start=str(_start_d),
+                                       end=str(_ref_d + _td(days=1)),
+                                       interval="1d", auto_adjust=True)
+                else:
+                    _hist = _t.history(period="1y", interval="1d", auto_adjust=True)
+
+                if _hist is None or _hist.empty:
+                    rec["error"] = "No data from NSE/Yahoo Finance"
                     with lock:
                         results[idx] = rec
                         done[0] += 1
                     return
 
-            # Store actual last trading date in results
-            if len(_hist) >= 1:
-                rec["ref_date"] = str(_hist.index[-1].date())
+                if _hist.index.tz is not None:
+                    _hist.index = _hist.index.tz_localize(None)
+                _hist = _hist.sort_index()
 
-            # ── Current price & prev close ────────────────────────────────────
-            # For historical ref_date use history closes; for today use fast_info
-            if ref_date is not None:
-                _cp = float(_hist["Close"].iloc[-1]) if len(_hist) >= 1 else None
-                _pc = float(_hist["Close"].iloc[-2]) if len(_hist) >= 2 else None
-            else:
-                _fi = _t.fast_info
-                _cp = None
-                _pc = None
-                try:
-                    _cp = float(getattr(_fi, "last_price",     None) or 0) or None
-                    _pc = float(getattr(_fi, "previous_close", None) or 0) or None
-                except Exception:
-                    pass
-                if not _cp and len(_hist) >= 1:
-                    _cp = float(_hist["Close"].iloc[-1])
-                if not _pc and len(_hist) >= 2:
-                    _pc = float(_hist["Close"].iloc[-2])
+                if ref_date is not None:
+                    _hist = _hist[_hist.index.date <= _ref_d]
+                    if _hist.empty:
+                        rec["error"] = f"No trading data on or before {ref_date}"
+                        with lock:
+                            results[idx] = rec
+                            done[0] += 1
+                        return
 
-            rec["current_price"] = round(float(_cp), 2) if _cp else None
-            rec["prev_close"]    = round(float(_pc), 2) if _pc else None
-            if rec["current_price"] and rec["prev_close"] and rec["prev_close"] > 0:
-                rec["pct_change"] = round(
-                    (rec["current_price"] - rec["prev_close"]) / rec["prev_close"] * 100, 2
-                )
+                if len(_hist) >= 1:
+                    rec["ref_date"] = str(_hist.index[-1].date())
 
-            # ── 52-week high / low from history ───────────────────────────────
-            rec["week52_high"]      = round(float(_hist["High"].max()), 2)
-            rec["week52_low"]       = round(float(_hist["Low"].min()),  2)
-            rec["week52_high_date"] = str(_hist["High"].idxmax().date())
-            rec["week52_low_date"]  = str(_hist["Low"].idxmin().date())
-            _hd = rec["week52_high_date"] or ""
-            _ld = rec["week52_low_date"]  or ""
-            if _hd and _ld:
-                rec["zone"] = "🟢 Green" if _ld > _hd else "🔴 Red"
+                if ref_date is not None:
+                    _cp = float(_hist["Close"].iloc[-1]) if len(_hist) >= 1 else None
+                    _pc = float(_hist["Close"].iloc[-2]) if len(_hist) >= 2 else None
+                else:
+                    _fi  = _t.fast_info
+                    _cp  = None
+                    _pc  = None
+                    try:
+                        _cp = float(getattr(_fi, "last_price",     None) or 0) or None
+                        _pc = float(getattr(_fi, "previous_close", None) or 0) or None
+                    except Exception:
+                        pass
+                    if not _cp and len(_hist) >= 1:
+                        _cp = float(_hist["Close"].iloc[-1])
+                    if not _pc and len(_hist) >= 2:
+                        _pc = float(_hist["Close"].iloc[-2])
 
-            # ── Previous week high (relative to ref_date) ─────────────────────
-            _ref      = (ref_date if isinstance(ref_date, _d) else _d.fromisoformat(str(ref_date))) if ref_date else _d.today()
-            _this_mon = _ref - _td(days=_ref.weekday())
-            _prev_mon = _this_mon - _td(weeks=1)
-            _prev_sun = _this_mon - _td(days=1)
-            _pw = _hist[
-                (_hist.index.date >= _prev_mon) & (_hist.index.date <= _prev_sun)
-            ]
-            if not _pw.empty:
-                _imax_dt = _pw["High"].idxmax()
-                rec["prev_week_high"]         = round(float(_pw.loc[_imax_dt, "High"]), 2)
-                rec["prev_week_high_date"]    = str(_imax_dt.date())
-                rec["prev_week_high_rounded"] = math.ceil(rec["prev_week_high"])
+                rec["current_price"] = round(float(_cp), 2) if _cp else None
+                rec["prev_close"]    = round(float(_pc), 2) if _pc else None
+                if rec["current_price"] and rec["prev_close"] and rec["prev_close"] > 0:
+                    rec["pct_change"] = round(
+                        (rec["current_price"] - rec["prev_close"]) / rec["prev_close"] * 100, 2
+                    )
 
-            # ── Company info (best-effort — ticker.info is slower) ────────────
+                rec["week52_high"]      = round(float(_hist["High"].max()), 2)
+                rec["week52_low"]       = round(float(_hist["Low"].min()),  2)
+                rec["week52_high_date"] = str(_hist["High"].idxmax().date())
+                rec["week52_low_date"]  = str(_hist["Low"].idxmin().date())
+                _hd = rec["week52_high_date"] or ""
+                _ld = rec["week52_low_date"]  or ""
+                if _hd and _ld:
+                    rec["zone"] = "🟢 Green" if _ld > _hd else "🔴 Red"
+
+                _this_mon = _ref_d - _td(days=_ref_d.weekday())
+                _prev_mon = _this_mon - _td(weeks=1)
+                _prev_fri = _this_mon - _td(days=3)
+                _pw = _hist[
+                    (_hist.index.date >= _prev_mon) & (_hist.index.date <= _prev_fri)
+                ]
+                if not _pw.empty:
+                    _imax_dt = _pw["High"].idxmax()
+                    rec["prev_week_high"]         = round(float(_pw.loc[_imax_dt, "High"]), 2)
+                    rec["prev_week_high_date"]    = str(_imax_dt.date())
+                    rec["prev_week_high_rounded"] = math.ceil(rec["prev_week_high"])
+
+            # ── Company info from yfinance (best-effort, both paths) ──────────
             try:
-                _info = _t.info or {}
-                rec["company_name"] = (_info.get("longName") or
-                                       _info.get("shortName") or sym)
+                import yfinance as _yf2
+                _t2   = _yf2.Ticker(f"{sym}.NS")
+                _info = _t2.info or {}
+                rec["company_name"] = (_info.get("longName") or _info.get("shortName") or sym)
                 rec["company_code"] = _info.get("isin", "")
                 _fv = _info.get("faceValue")
                 if _fv is not None:
