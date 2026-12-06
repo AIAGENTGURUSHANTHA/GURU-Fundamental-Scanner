@@ -5,7 +5,8 @@ Data source: NSE bhavcopy archives ONLY
   URL: https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_DDMMYYYY.csv
 
 Call load_nse_year() to get a full year of bhavcopy data (cached 20 h via st.cache_data).
-Call fetch_all(use_demo, on_progress) to get the processed metrics table.
+Call fetch_all(use_demo, on_progress, ref_date) to get the processed metrics table.
+Call fetch_symbols(symbols, ref_date) for user-supplied symbol list.
 """
 
 import io
@@ -45,12 +46,13 @@ SYMBOL_REGISTRY = [
 
 COLUMNS = [
     "Symbol", "Company Name", "Type",
-    "Open", "Previous Close", "Current Price", "% Change",
+    "Current Price", "Previous Close", "% Change",
     "52W Low", "52W Low Date", "52W High", "52W High Date",
-    "Current Date", "Zone", "Source",
+    "Current Date", "Zone", "Prev Week High", "Prev Wk High Date",
+    "Source",
 ]
-DATE_COLS = ["52W Low Date", "52W High Date", "Current Date"]
-NUM_COLS  = ["Open", "Previous Close", "Current Price", "% Change", "52W Low", "52W High"]
+DATE_COLS = ["52W Low Date", "52W High Date", "Current Date", "Prev Wk High Date"]
+NUM_COLS  = ["Current Price", "Previous Close", "% Change", "52W Low", "52W High", "Prev Week High"]
 
 
 # ------------------------------------------------------------------- helpers
@@ -65,26 +67,37 @@ def get_zone(low_date, high_date):
     return "NEUTRAL"
 
 
+def _get_prev_week_range(ref_date: date):
+    """Return (Mon, Fri) of the last completed calendar week before ref_date's week."""
+    dow = ref_date.weekday()  # Mon=0
+    cur_week_mon  = ref_date - timedelta(days=dow)
+    prev_week_fri = cur_week_mon - timedelta(days=3)   # Friday of prev week
+    prev_week_mon = cur_week_mon - timedelta(days=7)   # Monday of prev week
+    return prev_week_mon, prev_week_fri
+
+
 def make_row(symbol, company_name, kind,
-             open_, prev, cur,
+             prev, cur,
              low, low_date, high, high_date,
+             prev_week_high, prev_wk_high_date,
              source, today):
     pct = round((cur - prev) / prev * 100, 2) if (prev and cur is not None) else None
     return {
-        "Symbol":         symbol,
-        "Company Name":   company_name,
-        "Type":           kind,
-        "Open":           open_,
-        "Previous Close": prev,
-        "Current Price":  cur,
-        "% Change":       pct,
-        "52W Low":        low,
-        "52W Low Date":   low_date,
-        "52W High":       high,
-        "52W High Date":  high_date,
-        "Current Date":   today,
-        "Zone":           get_zone(low_date, high_date),
-        "Source":         source,
+        "Symbol":            symbol,
+        "Company Name":      company_name,
+        "Type":              kind,
+        "Current Price":     cur,
+        "Previous Close":    prev,
+        "% Change":          pct,
+        "52W Low":           low,
+        "52W Low Date":      low_date,
+        "52W High":          high,
+        "52W High Date":     high_date,
+        "Current Date":      today,
+        "Zone":              get_zone(low_date, high_date),
+        "Prev Week High":    prev_week_high,
+        "Prev Wk High Date": prev_wk_high_date,
+        "Source":            source,
     }
 
 
@@ -138,29 +151,34 @@ def load_nse_year() -> pd.DataFrame:
 def demo_rows(today):
     d = lambda n: today - timedelta(days=n)
     sample = [
-        ("EMBASSY",   "Embassy Office Parks REIT",                  "REIT",  410.0, 408.5, 412.3, 340.1, d(300), 421.0, d(20)),
-        ("KRT",       "Knowledge Realty Trust",                     "REIT",  108.0, 107.0, 110.5,  92.0, d(200), 118.0, d(15)),
-        ("BIRET",     "Brookfield India Real Estate Trust",         "REIT",  325.0, 326.0, 322.4, 290.0,  d(15), 345.0, d(200)),
-        ("NXST",      "Nexus Select Trust",                        "REIT",  152.0, 151.0, 153.6, 120.0, d(330), 160.0, d(40)),
-        ("MINDSPACE", "Mindspace Business Parks REIT",             "REIT",  395.0, 393.0, 391.2, 330.0, d(280), 405.0, d(10)),
-        ("BAGMANE",   "Bagmane Prime Office REIT",                 "REIT",  100.0,  99.0, 101.5,  85.0, d(180), 112.0, d(30)),
-        ("INDIGRID",  "IndiGrid Infrastructure Trust",             "InvIT", 158.0, 157.0, 156.1, 138.0,  d(12), 165.0, d(150)),
-        ("CUBEINVIT", "Cube Highways Trust",                       "InvIT", 148.0, 147.0, 150.0, 120.0,  d(90), 165.0, d(163)),
-        ("IRBINVIT",  "IRB InvIT Fund",                            "InvIT",  62.0,  61.5,  60.9,  55.0,   d(8),  72.0, d(250)),
-        ("PGINVIT",   "PowerGrid Infrastructure Investment Trust", "InvIT",  96.0,  95.0,  97.2,  85.0, d(260),  99.5,  d(5)),
-        ("NHIT",      "National Highways Infra Trust",             "InvIT", 169.0, 169.0, 169.0, 165.0, d(120), 172.0, d(45)),
+        ("EMBASSY",   "Embassy Office Parks REIT",                  "REIT",  408.5, 412.3, 340.1, d(300), 421.0, d(20)),
+        ("KRT",       "Knowledge Realty Trust",                     "REIT",  107.0, 110.5,  92.0, d(200), 118.0, d(15)),
+        ("BIRET",     "Brookfield India Real Estate Trust",         "REIT",  326.0, 322.4, 290.0,  d(15), 345.0, d(200)),
+        ("NXST",      "Nexus Select Trust",                        "REIT",  151.0, 153.6, 120.0, d(330), 160.0, d(40)),
+        ("MINDSPACE", "Mindspace Business Parks REIT",             "REIT",  393.0, 391.2, 330.0, d(280), 405.0, d(10)),
+        ("BAGMANE",   "Bagmane Prime Office REIT",                 "REIT",   99.0, 101.5,  85.0, d(180), 112.0, d(30)),
+        ("INDIGRID",  "IndiGrid Infrastructure Trust",             "InvIT", 157.0, 156.1, 138.0,  d(12), 165.0, d(150)),
+        ("CAPINVIT",  "Capital InvIT",                             "InvIT",  80.5,  79.6,  65.0,   d(5),  88.0, d(60)),
+        ("CUBEINVIT", "Cube Highways Trust",                       "InvIT", 147.0, 150.0, 120.0,  d(90), 165.0, d(163)),
+        ("IRBINVIT",  "IRB InvIT Fund",                            "InvIT",  61.5,  60.9,  55.0,   d(8),  72.0, d(250)),
+        ("PGINVIT",   "PowerGrid Infrastructure Investment Trust", "InvIT",  95.0,  97.2,  85.0, d(260),  99.5,  d(5)),
+        ("NHIT",      "National Highways Infra Trust",             "InvIT", 169.0, 169.0, 165.0, d(120), 172.0, d(45)),
     ]
     return [
-        make_row(s, n, k, o, p, c, lo, lod, hi, hid, "Demo", today)
-        for s, n, k, o, p, c, lo, lod, hi, hid in sample
+        make_row(s, n, k,
+                 p, c,
+                 lo, lod, hi, hid,
+                 round(hi * 0.97, 2), d(7),
+                 "Demo", today)
+        for s, n, k, p, c, lo, lod, hi, hid in sample
     ]
 
 
 # ---------------------------------------------------------------- main fetch
 
-def fetch_all(use_demo, on_progress):
+def fetch_all(use_demo, on_progress, ref_date=None):
     """Returns (DataFrame, failed_symbols_list, info_message)."""
-    today = datetime.now().date()
+    today = ref_date or datetime.now().date()
 
     if use_demo:
         return pd.DataFrame(demo_rows(today), columns=COLUMNS), [], "DEMO data (not real prices)"
@@ -206,7 +224,6 @@ def fetch_all(use_demo, on_progress):
                 continue
             recent = latest_sym.iloc[0]
 
-        open_price = recent["OPEN_PRICE"]
         prev_close = recent["PREV_CLOSE"]
         cur_price  = recent["CLOSE_PRICE"]
         trade_date = recent["_date"]
@@ -218,11 +235,22 @@ def fetch_all(use_demo, on_progress):
         wk_low    = sym_all.loc[low_idx,  "LOW_PRICE"]
         wk_low_d  = sym_all.loc[low_idx,  "_date"]
 
+        # Prev week high — highest HIGH_PRICE in last full Mon-Fri week
+        pw_start, pw_end = _get_prev_week_range(today)
+        pw_df = sym_all[(sym_all["_date"] >= pw_start) & (sym_all["_date"] <= pw_end)]
+        if not pw_df.empty:
+            pw_idx            = pw_df["HIGH_PRICE"].idxmax()
+            prev_week_high    = round(float(pw_df.loc[pw_idx, "HIGH_PRICE"]), 2)
+            prev_wk_high_date = pw_df.loc[pw_idx, "_date"]
+        else:
+            prev_week_high, prev_wk_high_date = None, None
+
         rows.append(make_row(
             sym, company, kind,
-            float(open_price), float(prev_close), float(cur_price),
+            float(prev_close), float(cur_price),
             float(wk_low),  wk_low_d,
             float(wk_high), wk_high_d,
+            prev_week_high, prev_wk_high_date,
             "NSE", trade_date,
         ))
 
@@ -231,14 +259,82 @@ def fetch_all(use_demo, on_progress):
     return pd.DataFrame(rows, columns=COLUMNS), failed, info
 
 
+def fetch_symbols(symbols: list, ref_date=None) -> tuple:
+    """Scan user-supplied REIT/InvIT symbols from bhavcopy. Returns (rows, failed, info)."""
+    today    = ref_date or datetime.now().date()
+    all_data = load_nse_year()
+    if all_data.empty:
+        return [], [str(s) for s in symbols], "NSE archive unavailable"
+
+    name_map    = {e["symbol"]: (e["name"], e["type"]) for e in SYMBOL_REGISTRY}
+    latest_date = all_data["_date"].max()
+    rows, failed = [], []
+
+    for raw_sym in symbols:
+        sym     = str(raw_sym).strip().upper()
+        sym_all = all_data[all_data["SYMBOL"] == sym]
+        if sym_all.empty:
+            failed.append(sym)
+            continue
+
+        company, kind = name_map.get(sym, (sym, "REIT/InvIT"))
+
+        recent = None
+        for offset in range(10):
+            check  = today - timedelta(days=offset)
+            day_df = sym_all[sym_all["_date"] == check]
+            if not day_df.empty:
+                recent = day_df.iloc[0]
+                break
+        if recent is None:
+            lat = sym_all[sym_all["_date"] == sym_all["_date"].max()]
+            if lat.empty:
+                failed.append(sym)
+                continue
+            recent = lat.iloc[0]
+
+        prev_close = recent.get("PREV_CLOSE") or 0
+        cur_price  = recent.get("CLOSE_PRICE") or 0
+        trade_date = recent["_date"]
+
+        high_idx  = sym_all["HIGH_PRICE"].idxmax()
+        low_idx   = sym_all["LOW_PRICE"].idxmin()
+        wk_high   = sym_all.loc[high_idx, "HIGH_PRICE"]
+        wk_high_d = sym_all.loc[high_idx, "_date"]
+        wk_low    = sym_all.loc[low_idx,  "LOW_PRICE"]
+        wk_low_d  = sym_all.loc[low_idx,  "_date"]
+
+        pw_start, pw_end = _get_prev_week_range(today)
+        pw_df = sym_all[(sym_all["_date"] >= pw_start) & (sym_all["_date"] <= pw_end)]
+        if not pw_df.empty:
+            pw_idx            = pw_df["HIGH_PRICE"].idxmax()
+            prev_week_high    = round(float(pw_df.loc[pw_idx, "HIGH_PRICE"]), 2)
+            prev_wk_high_date = pw_df.loc[pw_idx, "_date"]
+        else:
+            prev_week_high, prev_wk_high_date = None, None
+
+        rows.append(make_row(
+            sym, company, kind,
+            float(prev_close), float(cur_price),
+            float(wk_low), wk_low_d,
+            float(wk_high), wk_high_d,
+            prev_week_high, prev_wk_high_date,
+            "NSE", trade_date,
+        ))
+
+    return rows, failed, f"NSE bhavcopy — latest: {latest_date:%d-%b-%Y}"
+
+
 # ----------------------------------------------------------- display helpers
 
 def prepare_df(df):
     df = df.copy()
     for c in DATE_COLS:
-        df[c] = pd.to_datetime(df[c], errors="coerce")
+        if c in df.columns:
+            df[c] = pd.to_datetime(df[c], errors="coerce")
     for c in NUM_COLS:
-        df[c] = pd.to_numeric(df[c], errors="coerce")
+        if c in df.columns:
+            df[c] = pd.to_numeric(df[c], errors="coerce")
     return df
 
 
@@ -266,25 +362,27 @@ def show_reit_table(df, empty_msg="No rows to show."):
     c2.metric("Green zone", int((df["Zone"] == "GREEN").sum()))
     c3.metric("Red zone",   int((df["Zone"] == "RED").sum()))
 
+    fmt = {
+        "Current Price":     "{:.2f}",
+        "Previous Close":    "{:.2f}",
+        "% Change":          "{:+.2f}%",
+        "52W Low":           "{:.2f}",
+        "52W High":          "{:.2f}",
+        "52W Low Date":      "{:%d-%b-%Y}",
+        "52W High Date":     "{:%d-%b-%Y}",
+        "Current Date":      "{:%d-%b-%Y}",
+    }
+    if "Prev Week High" in df.columns:
+        fmt["Prev Week High"]    = "{:.2f}"
+    if "Prev Wk High Date" in df.columns:
+        fmt["Prev Wk High Date"] = "{:%d-%b-%Y}"
+
     styler   = df.style
     cell_map = getattr(styler, "map", None) or styler.applymap
     styler   = cell_map(style_zone, subset=["Zone"])
     cell_map = getattr(styler, "map", None) or styler.applymap
     styler   = cell_map(style_pct,  subset=["% Change"])
-    styler   = styler.format(
-        {
-            "Open":           "{:.2f}",
-            "Previous Close": "{:.2f}",
-            "Current Price":  "{:.2f}",
-            "% Change":       "{:+.2f}%",
-            "52W Low":        "{:.2f}",
-            "52W High":       "{:.2f}",
-            "52W Low Date":   "{:%d-%b-%Y}",
-            "52W High Date":  "{:%d-%b-%Y}",
-            "Current Date":   "{:%d-%b-%Y}",
-        },
-        na_rep="-",
-    )
+    styler   = styler.format(fmt, na_rep="-")
     st.dataframe(styler, hide_index=True, use_container_width=True)
 
 
@@ -296,13 +394,15 @@ def to_excel_bytes(df):
         from openpyxl.styles import PatternFill
         green    = PatternFill("solid", fgColor="C6EFCE")
         red      = PatternFill("solid", fgColor="FFC7CE")
-        zone_col = list(df.columns).index("Zone") + 1
-        for r in range(2, len(df) + 2):
-            cell = ws.cell(row=r, column=zone_col)
-            if cell.value == "GREEN":
-                cell.fill = green
-            elif cell.value == "RED":
-                cell.fill = red
+        cols     = list(df.columns)
+        if "Zone" in cols:
+            zone_col = cols.index("Zone") + 1
+            for r in range(2, len(df) + 2):
+                cell = ws.cell(row=r, column=zone_col)
+                if cell.value == "GREEN":
+                    cell.fill = green
+                elif cell.value == "RED":
+                    cell.fill = red
         for col in ws.columns:
             width = max(len(str(c.value)) if c.value is not None else 0 for c in col)
             ws.column_dimensions[col[0].column_letter].width = min(width + 3, 45)

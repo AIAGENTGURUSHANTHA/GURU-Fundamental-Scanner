@@ -1376,6 +1376,41 @@ def _load_darvas_session(s: dict) -> None:
     st.session_state.pop("darvas_holdings_live_prices", None)
 
 
+def _load_reit_session(s: dict) -> None:
+    raw = json.loads(s["results_json"])
+    st.session_state["reit_data"]              = raw if isinstance(raw, list) else []
+    st.session_state["reit_active_scan_name"]  = s["scan_name"]
+    st.session_state["reit_fetched_at"]        = None
+    st.session_state["reit_last_scan_symbols"] = [r.get("Symbol", "") for r in (raw or [])]
+
+
+def _do_reit_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
+    """Fetch REIT/InvIT bhavcopy data, store in session state."""
+    slot = st.empty()
+    slot.markdown(
+        _spinner_html(f"⏳ Fetching NSE bhavcopy for {len(symbols)} symbol(s)…"),
+        unsafe_allow_html=True,
+    )
+    try:
+        rows, failed, info = _nd.fetch_symbols(symbols, ref_date=ref_date)
+    except Exception as exc:
+        slot.empty()
+        st.error(f"Fetch error: {exc}")
+        return
+    slot.empty()
+
+    if failed:
+        st.warning(f"Could not find in bhavcopy (check NSE symbol): {', '.join(failed)}")
+
+    st.session_state["reit_data"]              = rows
+    st.session_state["reit_active_scan_name"]  = scan_name
+    st.session_state["reit_last_scan_symbols"] = symbols
+    st.session_state["reit_fetched_at"]        = _now_ist()
+
+    if rows and st.session_state.get("user"):
+        _save_scan(st.session_state.user["phone_number"], scan_name, rows, scan_type="reit")
+
+
 def _load_ltha_session(s: dict) -> None:
     raw = json.loads(s["results_json"])
     st.session_state["ltha_data"]              = raw if isinstance(raw, list) else []
@@ -13355,208 +13390,313 @@ def render_valuation_stocks() -> None:
 # ── Nicolas Darvas Box Strategy (NSE REIT & InvIT Tracker) ───────────────────
 
 def _render_reit_invit_tracker():
-    # Session-state keys prefixed with "nd_" to avoid collisions
-    st.session_state.setdefault("nd_df",         None)
-    st.session_state.setdefault("nd_failed",     [])
-    st.session_state.setdefault("nd_info",       "")
-    st.session_state.setdefault("nd_fetched_at", "")
-    st.session_state.setdefault("nd_want_fetch", True)
-    st.session_state.setdefault("nd_use_demo",   False)
+    """REIT & InvIT Tracker — bhavcopy-powered scanner with Darvas-Box-style UI."""
+    import math as _math
 
-    def _request_fetch():
-        _nd.load_nse_year.clear()
-        st.session_state.nd_want_fetch = True
+    dark     = st.session_state.get("dark_mode", False)
+    card_bg  = "#1e293b" if dark else "#f8fafc"
+    card_bdr = "#334155" if dark else "#e2e8f0"
+    lbl_c    = "#94a3b8" if dark else "#64748b"
+    val_c    = "#f1f5f9" if dark else "#0f172a"
 
-    # --- controls row ---
-    col_refresh, col_demo, col_search, col_sort = st.columns([1, 1, 2, 2])
-    with col_refresh:
-        st.button(
-            "Refresh data",
-            icon=":material/refresh:",
-            on_click=_request_fetch,
-            type="primary",
-            use_container_width=True,
-            key="nd_btn_refresh",
-        )
-    with col_demo:
-        st.checkbox(
-            "Demo data",
-            key="nd_use_demo",
-            on_change=_request_fetch,
-            help="Shows sample numbers so you can test the screen without internet.",
-        )
-    with col_search:
-        search = st.text_input(
-            "Search symbol / company",
-            placeholder="e.g. Embassy, REIT…",
-            label_visibility="collapsed",
-            key="nd_search",
-        )
-    with col_sort:
-        sort_by = st.selectbox(
-            "Sort by",
-            [
-                "52W High Date (oldest first)",
-                "Zone",
-                "Symbol",
-                "% Change (high to low)",
-                "% Change (low to high)",
-            ],
-            index=0,
-            label_visibility="collapsed",
-            key="nd_sort",
-        )
+    # Session state defaults
+    st.session_state.setdefault("reit_data",              [])
+    st.session_state.setdefault("reit_active_scan_name",  "")
+    st.session_state.setdefault("reit_last_scan_symbols", [])
+    st.session_state.setdefault("reit_fetched_at",        None)
+    st.session_state.setdefault("reit_do_refresh",        False)
+    st.session_state.setdefault("reit_ref_date",          None)
 
-    st.caption(
-        "🟢 **GREEN** – 52-week low date is more recent than the 52-week high.   "
-        "🔴 **RED** – 52-week high date is more recent than the 52-week low.   "
-        "All data sourced from NSE bhavcopy (official NSE end-of-day prices)."
+    _auto_restore_scan("reit_data", _load_reit_session, "reit")
+
+    st.markdown(
+        f"<p style='color:{lbl_c};font-size:0.9rem;margin-bottom:0.5rem;'>"
+        "NSE REIT & InvIT Tracker — official NSE bhavcopy prices. "
+        "Enter symbols or upload a file to screen. Default loads all tracked instruments.</p>",
+        unsafe_allow_html=True,
     )
 
-    # --- fetch ---
-    if st.session_state.nd_want_fetch:
-        bar = st.progress(0.0, text="Connecting to NSE archives…")
-        try:
-            df_new, failed, info = _nd.fetch_all(
-                st.session_state.get("nd_use_demo", False),
-                lambda frac, txt: bar.progress(min(frac, 1.0), text=txt),
-            )
-            st.session_state.nd_df         = df_new
-            st.session_state.nd_failed     = failed
-            st.session_state.nd_info       = info
-            st.session_state.nd_fetched_at = datetime.now(IST).strftime("%d-%b-%Y %H:%M:%S IST")
-        except Exception as exc:
-            st.session_state.nd_info = f"Fetch error: {exc}"
-        finally:
-            st.session_state.nd_want_fetch = False
-            bar.empty()
-
-    df_all   = st.session_state.nd_df
-    has_data = df_all is not None and not df_all.empty
-
-    if st.session_state.nd_fetched_at:
-        st.caption(
-            f":material/schedule: Last fetched: {st.session_state.nd_fetched_at}"
-            f"   •   {st.session_state.nd_info}"
+    # ── Reference date ────────────────────────────────────────────────────────
+    from datetime import date as _date_cls
+    today = _date_cls.today()
+    if st.session_state.pop("_live_pending_reit", False):
+        st.session_state["reit_date_picker"] = today
+    dcol1, dcol2 = st.columns([2, 5])
+    with dcol1:
+        saved_date   = st.session_state.get("reit_ref_date") or today
+        ref_date_val = st.date_input(
+            "Reference Date",
+            value=saved_date,
+            max_value=today,
+            help="Bhavcopy data is calculated as of this date. Weekends / holidays fall back to the previous available trading day.",
+            key="reit_date_picker",
         )
-    if st.session_state.nd_failed:
-        st.warning(
-            "Could not fetch (no recent trade data): " + ", ".join(st.session_state.nd_failed),
-            title="Some symbols unavailable",
-        )
-    if not has_data:
-        st.error(
-            "No data loaded yet. Click **Refresh data** above. "
-            "If it keeps failing, tick *Demo data* to test the screen.",
-            title="No data",
+        st.session_state.reit_ref_date = ref_date_val
+    with dcol2:
+        st.markdown(
+            "<p style='color:gray;font-size:0.85rem;margin-top:1.9rem;'>"
+            "If the selected date falls on a weekend or NSE holiday, the previous available trading day is used automatically.</p>",
+            unsafe_allow_html=True,
         )
 
-    # --- search & sort ---
-    view = _nd.prepare_df(df_all) if has_data else pd.DataFrame(columns=_nd.COLUMNS)
-    if has_data:
-        q = (search or "").strip()
-        if q:
-            mask = (
-                view["Symbol"].str.contains(q, case=False, na=False) |
-                view["Company Name"].str.contains(q, case=False, na=False)
-            )
-            view = view[mask]
+    st.markdown("---")
 
-        if sort_by == "52W High Date (oldest first)":
-            view = view.sort_values("52W High Date", ascending=True, na_position="last")
-        elif sort_by == "% Change (high to low)":
-            view = view.sort_values("% Change", ascending=False)
-        elif sort_by == "% Change (low to high)":
-            view = view.sort_values("% Change", ascending=True)
-        elif sort_by == "Zone":
-            zone_order = {"GREEN": 0, "RED": 1, "NEUTRAL": 2, "N/A": 3}
-            view = (
-                view.assign(_zr=view["Zone"].map(zone_order))
-                    .sort_values(["_zr", "Symbol"])
-                    .drop(columns="_zr")
+    # ── Input tabs ────────────────────────────────────────────────────────────
+    tab_manual, tab_file = st.tabs(["📝 Enter Symbols", "📁 Upload File"])
+    symbols: list = []
+
+    _default_syms = [e["symbol"] for e in _nd.SYMBOL_REGISTRY]
+
+    with tab_manual:
+        txt = st.text_area(
+            "REIT / InvIT symbols",
+            placeholder=(
+                "Leave blank to scan all tracked REITs & InvITs\n"
+                "Single:    EMBASSY\n"
+                "Multiple:  EMBASSY, MINDSPACE, INDIGRID, CAPINVIT\n"
+                "One per line also works"
+            ),
+            height=100,
+            label_visibility="collapsed",
+            key="reit_manual_input",
+        )
+        c1, c2 = st.columns([1, 5])
+        with c1:
+            scan_btn = st.button("🔍 Scan", type="primary", use_container_width=True, key="reit_scan_m")
+        with c2:
+            st.caption("Use NSE symbols exactly as listed on NSE India. Data fetched from NSE bhavcopy archives.")
+        if scan_btn:
+            symbols = _parser.parse_text_input(txt) if txt.strip() else _default_syms
+            st.session_state["_reit_pending_scan_name"] = (
+                f"REIT & InvIT — {_now_ist().strftime('%d %b %H:%M')}"
             )
+
+    with tab_file:
+        up = st.file_uploader(
+            "Upload CSV / Excel / TXT", type=["csv", "xlsx", "xls", "txt"],
+            label_visibility="collapsed", key="reit_file_uploader",
+        )
+        c1, c2, c3 = st.columns([1, 1, 4])
+        with c1:
+            scan_f = st.button("🔍 Scan File", type="primary", use_container_width=True, key="reit_scan_f")
+        with c2:
+            _samp = pd.DataFrame({"symbol": ["EMBASSY", "MINDSPACE", "INDIGRID", "PGINVIT", "CAPINVIT"]})
+            st.download_button(
+                "📥 Sample", _samp.to_csv(index=False).encode(),
+                "sample_reit_invit.csv", "text/csv", key="reit_sample_dl",
+            )
+        with c3:
+            st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
+        if scan_f and up:
+            symbols = _parser.parse_file(up)
+            if not symbols:
+                st.warning("⚠️ No valid symbols found in file.")
+            else:
+                st.session_state["_reit_pending_scan_name"] = up.name
+
+    # ── Trigger fetch ─────────────────────────────────────────────────────────
+    if symbols:
+        scan_name = st.session_state.pop("_reit_pending_scan_name", "REIT & InvIT")
+        st.markdown(
+            f"**Fetching NSE bhavcopy data for {len(symbols)} symbol(s):** "
+            f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
+        )
+        _do_reit_fetch(symbols, scan_name, ref_date=ref_date_val)
+
+    # ── Refresh trigger ───────────────────────────────────────────────────────
+    if st.session_state.get("reit_do_refresh"):
+        st.session_state.reit_do_refresh = False
+        syms = st.session_state.get("reit_last_scan_symbols") or _default_syms
+        _do_reit_fetch(
+            syms,
+            st.session_state.get("reit_active_scan_name") or "REIT & InvIT",
+            ref_date=ref_date_val,
+        )
+
+    # Auto-load on first visit
+    if not st.session_state.get("reit_data") and not symbols:
+        _do_reit_fetch(_default_syms, "REIT & InvIT — All", ref_date=ref_date_val)
+
+    # ── Results ───────────────────────────────────────────────────────────────
+    data = st.session_state.get("reit_data", [])
+    if not data:
+        return
+
+    fetched_at = st.session_state.get("reit_fetched_at")
+    valid  = [d for d in data if not d.get("error")]
+    errors = [d for d in data if d.get("error")]
+    _rsn   = st.session_state.get("reit_active_scan_name", "")
+
+    with st.expander("🏢 REIT & InvIT Tracker Results", expanded=True):
+
+        _rsn_display = _rsn.rsplit(".", 1)[0] if _rsn and "." in _rsn else _rsn
+        if _rsn_display:
+            _rsc1, _ = st.columns([1, 2])
+            _rsc1.metric("📁 Data Source", _rsn_display)
+
+        _r_dates = [d.get("Current Date") for d in data if d.get("Current Date") and not d.get("error")]
+        if _r_dates:
+            from collections import Counter as _Ctr2
+            _trading_day = str(_Ctr2([str(x) for x in _r_dates]).most_common(1)[0][0])
         else:
-            view = view.sort_values("Symbol")
+            _trading_day = datetime.now(IST).strftime("%Y-%m-%d")
 
-    # --- download buttons ---
-    if has_data:
+        mc1, mc2, mc3, mc4 = st.columns(4)
+        mc1.metric("Symbols Scanned", len(data))
+        mc2.metric("Trading Day",     _trading_day)
+        mc3.metric("Loaded OK",       len(valid))
+        if fetched_at:
+            mc4.metric("Last Fetched", _fmt_ts(fetched_at))
+
+        rb1, rb2, rb3, rb4 = st.columns([1, 1, 1, 3])
+        with rb1:
+            if st.button("💾 Save", use_container_width=True, key="reit_save_btn",
+                         help="Save current results to your account"):
+                if data and st.session_state.get("user"):
+                    _u = st.session_state.user["phone_number"]
+                    _n = _rsn or "REIT & InvIT"
+                    _save_scan(_u, _n, data, scan_type="reit")
+                    st.toast("✅ Saved! Data will auto-load on your next login.", icon="💾")
+        with rb2:
+            if st.button("🔄 Refresh", use_container_width=True, key="reit_refresh_btn"):
+                st.session_state.reit_do_refresh = True
+                st.rerun()
+        with rb3:
+            _live_btn("reit", "reit_do_refresh", "reit_live_btn")
+        with rb4:
+            if _is_market_open():
+                st.success("🟢 **MARKET OPEN** — Live fetches real-time NSE prices.")
+            else:
+                ist_now = datetime.now(IST).strftime("%d %b %Y, %I:%M %p IST")
+                st.info(
+                    f"⏸ Market closed ({ist_now}). "
+                    "Live / Refresh fetches the latest official NSE close price."
+                )
+
+        st.markdown("---")
+
+        # ── Investment Calculator ─────────────────────────────────────────────
+        st.markdown("### 💰 Investment Calculator")
+        inv_col, _c2, _c3, _c4 = st.columns(4)
+        with inv_col:
+            invest_amt = st.number_input(
+                "💰 Amount to Invest (₹)",
+                min_value=0.0,
+                value=float(st.session_state.get("reit_invest_amt", 50000)),
+                step=1000.0,
+                format="%.2f",
+                key="reit_invest_input",
+            )
+            st.session_state["reit_invest_amt"] = invest_amt
+
+        gtt_amt = invest_amt / 10 if invest_amt else 0.0
+
+        crd1, crd2 = st.columns(2)
+        with crd1:
+            st.markdown(
+                f"""<div style="background:{card_bg};border:1px solid {card_bdr};border-radius:10px;
+                    padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
+                  <div style="font-size:0.75rem;color:{lbl_c};font-weight:600;text-transform:uppercase;
+                    letter-spacing:0.05em;margin-bottom:0.3rem;">💰 Amount to Invest</div>
+                  <div style="font-size:1.5rem;font-weight:800;color:{val_c};">₹{invest_amt:,.2f}</div>
+                </div>""",
+                unsafe_allow_html=True,
+            )
+        with crd2:
+            st.markdown(
+                f"""<div style="background:#1d4ed8;border:1px solid #3b82f6;border-radius:10px;
+                    padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
+                  <div style="font-size:0.75rem;color:#bfdbfe;font-weight:600;text-transform:uppercase;
+                    letter-spacing:0.05em;margin-bottom:0.3rem;">🎯 GTT Amount (÷10)</div>
+                  <div style="font-size:1.5rem;font-weight:800;color:#ffffff;">₹{gtt_amt:,.2f}</div>
+                </div>""",
+                unsafe_allow_html=True,
+            )
+        st.markdown("<br>", unsafe_allow_html=True)
+
+        # ── Results table ─────────────────────────────────────────────────────
+        with st.expander(f"📊 REIT & InvIT Results ({len(data)} instruments)", expanded=True):
+            rows = []
+            for i, d in enumerate(data, 1):
+                pwh   = d.get("Prev Week High")
+                pwh_r = round(pwh) if pwh else None
+                units = None
+                if pwh_r and pwh_r > 0 and gtt_amt > 0:
+                    units = _math.ceil(gtt_amt / pwh_r)
+
+                rows.append({
+                    "#":                   i,
+                    "Symbol":              d.get("Symbol", ""),
+                    "Company":             d.get("Company Name", ""),
+                    "Type":                d.get("Type", ""),
+                    "Current Price (₹)":  d.get("Current Price"),
+                    "Prev Close (₹)":     d.get("Previous Close"),
+                    "% Chg":               d.get("% Change"),
+                    "52W Low (₹)":        d.get("52W Low"),
+                    "52W Low Date":       d.get("52W Low Date") or "—",
+                    "52W High (₹)":       d.get("52W High"),
+                    "52W High Date":      d.get("52W High Date") or "—",
+                    "Zone":                d.get("Zone", "—"),
+                    "Prev Wk High (₹)":   pwh,
+                    "Prev Wk High Date":  d.get("Prev Wk High Date") or "—",
+                    "Prev Wk High ₹↑":   pwh_r,
+                    "GTT Amt (₹)":        round(gtt_amt, 2) if gtt_amt else None,
+                    "Units":               units,
+                })
+
+            df_show = pd.DataFrame(rows)
+            if not df_show.empty and "Zone" in df_show.columns:
+                zone_order = {"GREEN": 0, "RED": 1, "NEUTRAL": 2, "N/A": 3}
+                df_show = (
+                    df_show.assign(_zr=df_show["Zone"].map(zone_order))
+                           .sort_values(["_zr", "Symbol"])
+                           .drop(columns="_zr")
+                           .reset_index(drop=True)
+                )
+                df_show["#"] = range(1, len(df_show) + 1)
+
+            def _reit_zone_color(val):
+                if val == "GREEN":
+                    return ("background-color:#166534;color:#bbf7d0;"
+                            if dark else "background-color:#dcfce7;color:#14532d;")
+                if val == "RED":
+                    return ("background-color:#7f1d1d;color:#fecaca;"
+                            if dark else "background-color:#fee2e2;color:#991b1b;")
+                return ""
+
+            try:
+                styled = df_show.style.map(_reit_zone_color, subset=["Zone"])
+            except AttributeError:
+                styled = df_show.style.applymap(_reit_zone_color, subset=["Zone"])
+            st.dataframe(styled, use_container_width=True, hide_index=True)
+
+            if errors:
+                with st.expander(f"⚠️ {len(errors)} symbol(s) with errors"):
+                    for e in errors:
+                        st.markdown(f"- **{e.get('Symbol', '')}**: {e.get('error', 'Unknown error')}")
+
+        # ── Download buttons ──────────────────────────────────────────────────
         stamp = datetime.now(IST).strftime("%Y%m%d_%H%M")
         dl1, dl2, _ = st.columns([1, 1, 4])
+        df_dl = pd.DataFrame(data)
         with dl1:
             st.download_button(
-                "Download CSV",
-                icon=":material/download:",
-                data=view.to_csv(index=False).encode("utf-8"),
-                file_name=f"nse_reit_invit_{stamp}.csv",
+                "⬇️ CSV",
+                data=df_dl.to_csv(index=False).encode("utf-8"),
+                file_name=f"reit_invit_{stamp}.csv",
                 mime="text/csv",
                 use_container_width=True,
-                key="nd_dl_csv",
+                key="reit_dl_csv",
             )
         with dl2:
             st.download_button(
-                "Download Excel",
-                icon=":material/download:",
-                data=_nd.to_excel_bytes(view),
-                file_name=f"nse_reit_invit_{stamp}.xlsx",
+                "⬇️ Excel",
+                data=_nd.to_excel_bytes(df_dl),
+                file_name=f"reit_invit_{stamp}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 use_container_width=True,
-                key="nd_dl_xlsx",
+                key="reit_dl_xlsx",
             )
-
-    # --- tabs ---
-    tab_all, tab_reit, tab_invit, tab_green, tab_red, tab_help = st.tabs([
-        ":material/bar_chart: All",
-        ":material/apartment: REITs",
-        ":material/construction: InvITs",
-        ":material/check_circle: Green zone",
-        ":material/cancel: Red zone",
-        ":material/info: Help",
-    ])
-
-    with tab_all:
-        _nd.show_reit_table(view, "No data yet. Click Refresh above.")
-    with tab_reit:
-        _nd.show_reit_table(view[view["Type"] == "REIT"] if has_data else view, "No REITs to show.")
-    with tab_invit:
-        _nd.show_reit_table(view[view["Type"] == "InvIT"] if has_data else view, "No InvITs to show.")
-    with tab_green:
-        _nd.show_reit_table(view[view["Zone"] == "GREEN"] if has_data else view, "No instruments in the green zone.")
-    with tab_red:
-        _nd.show_reit_table(view[view["Zone"] == "RED"] if has_data else view, "No instruments in the red zone.")
-    with tab_help:
-        st.markdown("""
-**Data source**
-
-All prices and 52-week metrics come exclusively from the
-**NSE bhavcopy** (official NSE end-of-day market data), downloaded from:
-`nsearchives.nseindia.com`
-
-The app downloads ~260 daily files (the past year of trading days) in
-parallel on first load, then caches the result for 20 hours. Click **Refresh data** to force
-a fresh download.
-
-**Instruments tracked**
-
-| Symbol | Company | Series |
-|--------|---------|--------|
-| EMBASSY | Embassy Office Parks REIT | RR |
-| KRT | Knowledge Realty Trust | RR |
-| BIRET | Brookfield India Real Estate Trust | RR |
-| NXST | Nexus Select Trust | RR |
-| MINDSPACE | Mindspace Business Parks REIT | RR |
-| BAGMANE | Bagmane Prime Office REIT | RR |
-| INDIGRID | IndiGrid Infrastructure Trust | IV |
-| CUBEINVIT | Cube Highways Trust | IV |
-| IRBINVIT | IRB InvIT Fund | IV |
-| PGINVIT | PowerGrid Infrastructure Investment Trust | IV |
-| NHIT | National Highways Infra Trust | IV |
-
-**Zone rule**
-- 52-week low date more recent than 52-week high date → 🟢 GREEN
-- 52-week high date more recent than 52-week low date → 🔴 RED
-
-*For information only. Not investment advice.*
-""")
 
     # ── My REIT & InvIT Holdings ──────────────────────────────────────────────
     st.markdown("---")
@@ -13568,6 +13708,8 @@ a fresh download.
             unsafe_allow_html=True,
         )
         _render_holdings_tab("reits_invits")
+
+
 
 
 def render_nicolas_darvas():
