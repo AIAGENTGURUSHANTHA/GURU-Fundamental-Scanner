@@ -913,6 +913,18 @@ def _refresh_darvas(db, user_phone: str, log) -> None:
                     rec["prev_week_high"]         = round(float(_pw.loc[_imax_dt, "High"]), 2)
                     rec["prev_week_high_date"]    = str(_imax_dt.date())
                     rec["prev_week_high_rounded"] = math.ceil(rec["prev_week_high"])
+                # Company name + face value
+                try:
+                    _info = _t.info or {}
+                    rec["company_name"] = (
+                        _info.get("longName") or _info.get("shortName") or sym
+                    )
+                    rec["company_code"] = str(_info.get("isin") or "")
+                    _fv = _info.get("faceValue")
+                    if _fv is not None:
+                        rec["face_value"] = round(float(str(_fv).replace(",", "")), 2)
+                except Exception:
+                    pass
         except Exception as e:
             rec["error"] = str(e)[:200]
         with lock:
