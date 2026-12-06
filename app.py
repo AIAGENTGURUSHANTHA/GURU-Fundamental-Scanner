@@ -793,67 +793,51 @@ def _fetch_nse_live_prices_bulk(symbols: list) -> dict:
         except Exception:
             pass
 
-    # ── Layer 6: NSE bhavcopy archive — fallback for REITs / InvITs ──────────
-    # REITs trade in series "RR", InvITs in series "IV" on NSE bhavcopy archives.
-    # Neither series is handled by the quote-equity / SM / ETF endpoints reliably.
+    # ── Layer 6: NSE bhavcopy via cached load_nse_year() — REITs / InvITs ───
+    # REITs (series "RR") and InvITs (series "IV"/"IL") are not served by any
+    # live-quote endpoint. Reuse the 20h-cached annual bhavcopy DataFrame that
+    # the REIT & InvIT Tracker tab already keeps warm — avoids new HTTP requests
+    # and NSE rate-limiting issues on Streamlit Cloud.
     _missing6 = [s for s in symbols if s not in out]
     if _missing6:
         try:
-            import io as _io
-            import requests as _req6
+            from src.data import reit_invit_tracker as _reit_mod6
+            import pandas as _pd6
             from datetime import timedelta as _td6, date as _date6
-            _today6 = _date6.today()
-            _bhavcopy_url = (
-                "https://nsearchives.nseindia.com/products/content/"
-                "sec_bhavdata_full_{date}.csv"
-            )
-            _bhavcopy_hdr = {
-                "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                    "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-                ),
-                "Accept": "*/*",
-            }
-            # Try the last 5 trading days (handles weekends + 1-day lag)
-            _found6: dict = {}
-            for _off in range(5):
-                _d6 = _today6 - _td6(days=_off)
-                if _d6.weekday() >= 5:
-                    continue
-                try:
-                    _r6 = _req6.get(
-                        _bhavcopy_url.format(date=_d6.strftime("%d%m%Y")),
-                        headers=_bhavcopy_hdr, timeout=12,
-                    )
-                    if _r6.status_code != 200:
+            _all6 = _reit_mod6.load_nse_year()
+            if not _all6.empty:
+                _today6 = _date6.today()
+                # Keep only REIT/InvIT series rows
+                _ri6 = _all6[_all6["SERIES"].isin({"RR", "IV", "IL"})].copy()
+                _found6: dict = {}
+                for _sym6 in _missing6:
+                    _sym_df6 = _ri6[_ri6["SYMBOL"] == _sym6]
+                    if _sym_df6.empty:
                         continue
-                    import pandas as _pd6
-                    _df6 = _pd6.read_csv(_io.StringIO(_r6.text))
-                    _df6.columns = [c.strip() for c in _df6.columns]
-                    _df6["SYMBOL"] = _df6["SYMBOL"].astype(str).str.strip()
-                    _df6["SERIES"] = _df6["SERIES"].astype(str).str.strip()
-                    # RR = REITs, IV = InvITs on NSE bhavcopy
-                    _df6 = _df6[_df6["SERIES"].isin({"RR", "IV"})]
-                    for _sym6 in [s for s in _missing6 if s not in _found6]:
-                        _row6 = _df6[_df6["SYMBOL"] == _sym6]
-                        if not _row6.empty:
-                            _r6row = _row6.iloc[0]
-                            _px6 = _pd6.to_numeric(_r6row.get("CLOSE_PRICE"), errors="coerce")
-                            _pc6 = _pd6.to_numeric(_r6row.get("PREV_CLOSE"), errors="coerce")
-                            if _px6 and not _pd6.isna(_px6):
-                                _found6[_sym6] = {
-                                    "price":      round(float(_px6), 2),
-                                    "time":       f"NSE Bhavcopy {_d6}",
-                                    "prev_close": round(float(_pc6), 2) if not _pd6.isna(_pc6) else None,
-                                }
-                    if len(_found6) == len(_missing6):
-                        break
-                except Exception:
-                    continue
-            with _lock:
-                for _sym6, _val6 in _found6.items():
-                    if _sym6 not in out:
-                        out[_sym6] = _val6
+                    _recent6 = None
+                    for _off6 in range(7):
+                        _d6 = _today6 - _td6(days=_off6)
+                        _day6 = _sym_df6[_sym_df6["_date"] == _d6]
+                        if not _day6.empty:
+                            _recent6 = _day6.iloc[0]
+                            break
+                    if _recent6 is None:
+                        _lat6 = _sym_df6[_sym_df6["_date"] == _sym_df6["_date"].max()]
+                        if not _lat6.empty:
+                            _recent6 = _lat6.iloc[0]
+                    if _recent6 is not None:
+                        _px6 = _pd6.to_numeric(_recent6.get("CLOSE_PRICE"), errors="coerce")
+                        _pc6 = _pd6.to_numeric(_recent6.get("PREV_CLOSE"),  errors="coerce")
+                        if _px6 and not _pd6.isna(_px6):
+                            _found6[_sym6] = {
+                                "price":      round(float(_px6), 2),
+                                "time":       f"NSE Bhavcopy {_recent6.get('_date')}",
+                                "prev_close": round(float(_pc6), 2) if _pc6 and not _pd6.isna(_pc6) else None,
+                            }
+                with _lock:
+                    for _sym6, _val6 in _found6.items():
+                        if _sym6 not in out:
+                            out[_sym6] = _val6
         except Exception:
             pass
 
