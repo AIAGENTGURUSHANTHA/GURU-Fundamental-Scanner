@@ -12234,6 +12234,17 @@ def _render_darvas_box() -> None:
         if syms:
             _do_darvas_fetch(syms, st.session_state.get("darvas_active_scan_name") or "Darvas Box",
                              ref_date=ref_date_val)
+    # On first visit this session, re-fetch DB-restored data to get equity_history values
+    elif (not st.session_state.get("_darvas_session_fetched")
+          and not symbols
+          and st.session_state.get("darvas_data")):
+        st.session_state["_darvas_session_fetched"] = True
+        syms = st.session_state.get("darvas_last_scan_symbols") or [
+            d["symbol"] for d in st.session_state.get("darvas_data", [])
+        ]
+        if syms:
+            _do_darvas_fetch(syms, st.session_state.get("darvas_active_scan_name") or "Darvas Box",
+                             ref_date=ref_date_val)
 
     # ── Results ───────────────────────────────────────────────────────────────
     data = st.session_state.get("darvas_data", [])
@@ -12398,7 +12409,11 @@ def _render_darvas_box() -> None:
                 })
 
             df_show = pd.DataFrame(rows)
-            df_show = df_show.sort_values("% from 52W Low", ascending=True, na_position="last").reset_index(drop=True)
+            # Sort by 52W High Date ascending (oldest high first)
+            df_show["_sort_hd"] = pd.to_datetime(df_show["52W High Date"], errors="coerce")
+            df_show = (df_show.sort_values("_sort_hd", ascending=True, na_position="last")
+                              .drop(columns="_sort_hd")
+                              .reset_index(drop=True))
             df_show["#"] = range(1, len(df_show) + 1)
 
             def _zone_color(val):
@@ -12414,14 +12429,39 @@ def _render_darvas_box() -> None:
                 return ("background-color:#78350f;color:#fef08a;"
                         if dark else "background-color:#fef9c3;color:#713f12;")
 
+            def _pct_clr(val):
+                try:
+                    v = float(val)
+                    return "color:#0a8a3a" if v > 0 else ("color:#c62828" if v < 0 else "")
+                except Exception:
+                    return ""
+
+            _dfmt = {
+                "Current Price (₹)":  "{:.2f}",
+                "Prev Close (₹)":     "{:.2f}",
+                "% Chg":              "{:+.2f}%",
+                "52W Low (₹)":        "{:.2f}",
+                "52W High (₹)":       "{:.2f}",
+                "% from 52W Low":     "{:.2f}%",
+                "Prev Wk High (₹)":   "{:.2f}",
+                "GTT Amt (₹)":        "{:.2f}",
+            }
+            for _dc in ["52W Low Date", "52W High Date", "Prev Wk High Date"]:
+                if _dc in df_show.columns:
+                    df_show[_dc] = pd.to_datetime(df_show[_dc], errors="coerce")
+                    _dfmt[_dc] = "{:%d-%b-%Y}"
+
             try:
                 styled = (df_show.style
                           .map(_zone_color,  subset=["Zone"])
-                          .map(_pct52_color, subset=["% from 52W Low"]))
+                          .map(_pct52_color, subset=["% from 52W Low"])
+                          .map(_pct_clr,     subset=["% Chg"]))
             except AttributeError:
                 styled = (df_show.style
                           .applymap(_zone_color,  subset=["Zone"])
-                          .applymap(_pct52_color, subset=["% from 52W Low"]))
+                          .applymap(_pct52_color, subset=["% from 52W Low"])
+                          .applymap(_pct_clr,     subset=["% Chg"]))
+            styled = styled.format(_dfmt, na_rep="—")
             st.dataframe(styled, use_container_width=True, hide_index=True)
 
             if errors:
@@ -13457,7 +13497,7 @@ def _render_reit_invit_tracker():
 
     st.markdown(
         f"<p style='color:{lbl_c};font-size:0.9rem;margin-bottom:0.5rem;'>"
-        "NSE REIT & InvIT Tracker — official NSE bhavcopy prices. "
+        "NSE REIT & InvIT Tracker — official NSE India equity history prices. "
         "Enter symbols or upload a file to screen. Default loads all tracked instruments.</p>",
         unsafe_allow_html=True,
     )
@@ -13559,8 +13599,10 @@ def _render_reit_invit_tracker():
             ref_date=ref_date_val,
         )
 
-    # Auto-load on first visit
-    if not st.session_state.get("reit_data") and not symbols:
+    # Auto-load: always fetch once per session so stale DB-restored bhavcopy
+    # data (from before the equity_history fix) is immediately replaced.
+    if not st.session_state.get("_reit_session_fetched") and not symbols:
+        st.session_state["_reit_session_fetched"] = True
         _do_reit_fetch(_default_syms, "REIT & InvIT — All", ref_date=ref_date_val)
 
     # ── Results ───────────────────────────────────────────────────────────────
@@ -13694,14 +13736,12 @@ def _render_reit_invit_tracker():
 
             def _sort_and_show(rows, tab_key):
                 df_s = pd.DataFrame(rows)
-                if not df_s.empty and "Zone" in df_s.columns:
-                    zone_order = {"GREEN": 0, "RED": 1, "NEUTRAL": 2, "N/A": 3}
-                    df_s = (
-                        df_s.assign(_zr=df_s["Zone"].map(zone_order))
-                               .sort_values(["_zr", "Symbol"])
-                               .drop(columns="_zr")
-                               .reset_index(drop=True)
-                    )
+                if not df_s.empty:
+                    # Sort by 52W High Date ascending (oldest high first)
+                    df_s["_sort_hd"] = pd.to_datetime(df_s.get("52W High Date", pd.Series()), errors="coerce")
+                    df_s = (df_s.sort_values("_sort_hd", ascending=True, na_position="last")
+                                .drop(columns="_sort_hd")
+                                .reset_index(drop=True))
                     df_s["#"] = range(1, len(df_s) + 1)
                 if df_s.empty:
                     st.info("No instruments match this filter.")
@@ -13714,10 +13754,32 @@ def _render_reit_invit_tracker():
                         return ("background-color:#7f1d1d;color:#fecaca;"
                                 if dark else "background-color:#fee2e2;color:#991b1b;")
                     return ""
+                def _pct_color(val):
+                    try:
+                        v = float(val)
+                        return "color:#0a8a3a" if v > 0 else ("color:#c62828" if v < 0 else "")
+                    except Exception:
+                        return ""
+                _fmt = {
+                    "Current Price (₹)": "{:.2f}",
+                    "Prev Close (₹)":    "{:.2f}",
+                    "% Chg":             "{:+.2f}%",
+                    "52W Low (₹)":       "{:.2f}",
+                    "52W High (₹)":      "{:.2f}",
+                    "Prev Wk High (₹)":  "{:.2f}",
+                    "GTT Amt (₹)":       "{:.2f}",
+                }
+                for _dc in ["52W Low Date", "52W High Date", "Prev Wk High Date"]:
+                    if _dc in df_s.columns:
+                        df_s[_dc] = pd.to_datetime(df_s[_dc], errors="coerce")
+                        _fmt[_dc] = "{:%d-%b-%Y}"
                 try:
                     styled = df_s.style.map(_reit_zone_color, subset=["Zone"])
+                    styled = styled.map(_pct_color, subset=["% Chg"])
                 except AttributeError:
                     styled = df_s.style.applymap(_reit_zone_color, subset=["Zone"])
+                    styled = styled.applymap(_pct_color, subset=["% Chg"])
+                styled = styled.format(_fmt, na_rep="—")
                 st.dataframe(styled, use_container_width=True, hide_index=True)
 
             n_all   = len(valid)
