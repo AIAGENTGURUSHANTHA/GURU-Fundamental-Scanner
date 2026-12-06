@@ -73,11 +73,18 @@ def get_zone(low_date, high_date):
 
 
 def _get_prev_week_range(ref_date: date):
-    """Return (Mon, Fri) of the last completed calendar week before ref_date's week."""
-    dow = ref_date.weekday()  # Mon=0
-    cur_week_mon  = ref_date - timedelta(days=dow)
-    prev_week_fri = cur_week_mon - timedelta(days=3)   # Friday of prev week
-    prev_week_mon = cur_week_mon - timedelta(days=7)   # Monday of prev week
+    """Return (Mon, Fri) of the most recently completed Mon–Fri trading week.
+
+    On Saturday/Sunday the week that just ended (Mon–Fri of *this* calendar
+    week) is complete, so return that.  On a weekday return last calendar week.
+    """
+    dow = ref_date.weekday()   # Mon=0 … Sun=6
+    cur_week_mon = ref_date - timedelta(days=dow)
+    if dow >= 5:                # Saturday or Sunday — this week's Mon-Fri just finished
+        return cur_week_mon, cur_week_mon + timedelta(days=4)
+    # Weekday — last calendar week is the most recently completed week
+    prev_week_mon = cur_week_mon - timedelta(days=7)
+    prev_week_fri = cur_week_mon - timedelta(days=3)
     return prev_week_mon, prev_week_fri
 
 

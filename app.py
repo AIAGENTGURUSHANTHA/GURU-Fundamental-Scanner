@@ -11741,10 +11741,16 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
                         if _hd and _ld:
                             rec["zone"] = "🟢 Green" if _ld > _hd else "🔴 Red"
 
-                        # Previous week high (Mon–Fri of the last completed calendar week)
-                        _this_mon = _ref_d - _td(days=_ref_d.weekday())
-                        _prev_mon = _this_mon - _td(weeks=1)
-                        _prev_fri = _this_mon - _td(days=3)
+                        # Previous week high — most recently completed Mon-Fri week
+                        # (Sat/Sun: use Mon-Fri of THIS calendar week; weekday: use last week)
+                        _dow_ref = _ref_d.weekday()
+                        _this_mon = _ref_d - _td(days=_dow_ref)
+                        if _dow_ref >= 5:   # weekend: this week just completed
+                            _prev_mon = _this_mon
+                            _prev_fri = _this_mon + _td(days=4)
+                        else:               # weekday: last calendar week
+                            _prev_mon = _this_mon - _td(weeks=1)
+                            _prev_fri = _this_mon - _td(days=3)
                         _pw = _df[
                             (_df["_dt"].dt.date >= _prev_mon) &
                             (_df["_dt"].dt.date <= _prev_fri)
@@ -11827,9 +11833,14 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
                 if _hd and _ld:
                     rec["zone"] = "🟢 Green" if _ld > _hd else "🔴 Red"
 
-                _this_mon = _ref_d - _td(days=_ref_d.weekday())
-                _prev_mon = _this_mon - _td(weeks=1)
-                _prev_fri = _this_mon - _td(days=3)
+                _dow_ref = _ref_d.weekday()
+                _this_mon = _ref_d - _td(days=_dow_ref)
+                if _dow_ref >= 5:   # weekend: this week's Mon-Fri just completed
+                    _prev_mon = _this_mon
+                    _prev_fri = _this_mon + _td(days=4)
+                else:               # weekday: last calendar week
+                    _prev_mon = _this_mon - _td(weeks=1)
+                    _prev_fri = _this_mon - _td(days=3)
                 _pw = _hist[
                     (_hist.index.date >= _prev_mon) & (_hist.index.date <= _prev_fri)
                 ]
