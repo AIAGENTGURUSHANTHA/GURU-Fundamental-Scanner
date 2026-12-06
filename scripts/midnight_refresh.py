@@ -211,6 +211,7 @@ def run_refresh(admin_phone: str = "", screener_user: str = "",
         lambda: _refresh_smc(_d, _p, _lg),
         lambda: _refresh_turtle_trading(_d, _p, _lg),
         lambda: _refresh_darvas(_d, _p, _lg),
+        lambda: _refresh_reit(_d, _p, _lg),
     ]
     log.info(f"Phase 3: running {len(nse_tasks)} NSE/yfinance sections in parallel...")
     _run_group(nse_tasks, workers=5)
@@ -829,8 +830,9 @@ def _refresh_turtle_trading(db, user_phone: str, log) -> None:
 # ── Darvas (inline yfinance) ──────────────────────────────────────────────────
 
 def _refresh_darvas(db, user_phone: str, log) -> None:
+    """Refresh Darvas Box scan.  Primary: NSE equity_history.  Fallback: yfinance."""
     import math
-    import yfinance as yf
+    import pandas as pd
 
     sessions = db.get_scan_sessions(user_phone, limit=1, scan_type="darvas")
     if not sessions:
@@ -845,13 +847,14 @@ def _refresh_darvas(db, user_phone: str, log) -> None:
         log.info("[Darvas] No valid symbols — skipping")
         return
 
-    log.info(f"[Darvas] Refreshing {len(symbols)} symbols...")
+    log.info(f"[Darvas] Refreshing {len(symbols)} symbols via NSE equity_history...")
+    ref_date = _get_ref_date()
+    start_d  = ref_date - timedelta(days=380)
 
     results = [None] * len(symbols)
     lock    = threading.Lock()
-    today   = date.today()
 
-    def _fetch_darvas(args):
+    def _fetch_one(args):
         idx, sym = args
         rec = {
             "number": idx + 1, "symbol": sym, "company_name": sym,
@@ -864,79 +867,156 @@ def _refresh_darvas(db, user_phone: str, log) -> None:
             "prev_week_high_rounded": None, "ref_date": None, "error": None,
         }
         try:
-            _t    = yf.Ticker(f"{sym}.NS")
-            _hist = _t.history(period="1y", interval="1d", auto_adjust=True)
-            if _hist is None or _hist.empty:
-                rec["error"] = "No data from NSE/Yahoo Finance"
-            else:
-                if _hist.index.tz is not None:
-                    _hist.index = _hist.index.tz_localize(None)
-                _hist = _hist.sort_index()
-                if len(_hist) >= 1:
-                    rec["ref_date"] = str(_hist.index[-1].date())
-                # Price
-                _fi = _t.fast_info
-                _cp, _pc = None, None
-                try:
-                    _cp = float(getattr(_fi, "last_price",     None) or 0) or None
-                    _pc = float(getattr(_fi, "previous_close", None) or 0) or None
-                except Exception:
-                    pass
-                if not _cp and len(_hist) >= 1:
-                    _cp = float(_hist["Close"].iloc[-1])
-                if not _pc and len(_hist) >= 2:
-                    _pc = float(_hist["Close"].iloc[-2])
-                rec["current_price"] = round(_cp, 2) if _cp else None
-                rec["prev_close"]    = round(_pc, 2) if _pc else None
-                if rec["current_price"] and rec["prev_close"] and rec["prev_close"] > 0:
-                    rec["pct_change"] = round(
-                        (rec["current_price"] - rec["prev_close"]) / rec["prev_close"] * 100, 2
-                    )
-                # 52W high/low
-                rec["week52_high"]      = round(float(_hist["High"].max()), 2)
-                rec["week52_low"]       = round(float(_hist["Low"].min()),  2)
-                rec["week52_high_date"] = str(_hist["High"].idxmax().date())
-                rec["week52_low_date"]  = str(_hist["Low"].idxmin().date())
-                _hd = rec["week52_high_date"] or ""
-                _ld = rec["week52_low_date"]  or ""
-                if _hd and _ld:
-                    rec["zone"] = "🟢 Green" if _ld > _hd else "🔴 Red"
-                # Previous week high
-                _this_mon = today - timedelta(days=today.weekday())
-                _prev_mon = _this_mon - timedelta(weeks=1)
-                _prev_sun = _this_mon - timedelta(days=1)
-                _pw = _hist[
-                    (_hist.index.date >= _prev_mon) & (_hist.index.date <= _prev_sun)
-                ]
-                if not _pw.empty:
-                    _imax_dt = _pw["High"].idxmax()
-                    rec["prev_week_high"]         = round(float(_pw.loc[_imax_dt, "High"]), 2)
-                    rec["prev_week_high_date"]    = str(_imax_dt.date())
-                    rec["prev_week_high_rounded"] = math.ceil(rec["prev_week_high"])
-                # Company name + face value
-                try:
-                    _info = _t.info or {}
-                    rec["company_name"] = (
-                        _info.get("longName") or _info.get("shortName") or sym
-                    )
-                    rec["company_code"] = str(_info.get("isin") or "")
-                    _fv = _info.get("faceValue")
-                    if _fv is not None:
-                        rec["face_value"] = round(float(str(_fv).replace(",", "")), 2)
-                except Exception:
-                    pass
+            nse_ok = False
+            try:
+                from nsepython import equity_history
+                raw = equity_history(sym, "EQ",
+                                     start_d.strftime("%d-%m-%Y"),
+                                     ref_date.strftime("%d-%m-%Y"))
+                if raw is not None and isinstance(raw, pd.DataFrame) and not raw.empty:
+                    df = pd.DataFrame({
+                        "_dt":  pd.to_datetime(raw["CH_TIMESTAMP"],           errors="coerce"),
+                        "Close": pd.to_numeric(raw["CH_CLOSING_PRICE"],        errors="coerce"),
+                        "Prev":  pd.to_numeric(raw["CH_PREVIOUS_CLS_PRICE"],   errors="coerce"),
+                        "High":  pd.to_numeric(raw["CH_TRADE_HIGH_PRICE"],     errors="coerce"),
+                        "Low":   pd.to_numeric(raw["CH_TRADE_LOW_PRICE"],      errors="coerce"),
+                    }).dropna(subset=["_dt", "Close"]).sort_values("_dt")
+                    df = df[df["_dt"].dt.date <= ref_date]
+                    if not df.empty:
+                        last = df.iloc[-1]
+                        cp   = float(last["Close"])
+                        pc   = float(last["Prev"]) if not pd.isna(last["Prev"]) else cp
+                        rec["current_price"] = round(cp, 2)
+                        rec["prev_close"]    = round(pc, 2)
+                        rec["ref_date"]      = str(last["_dt"].date())
+                        if pc and pc > 0:
+                            rec["pct_change"] = round((cp - pc) / pc * 100, 2)
+
+                        df_52w = df[df["_dt"].dt.date > ref_date - timedelta(days=365)]
+                        if df_52w.empty:
+                            df_52w = df
+                        wh_idx = df_52w["High"].idxmax()
+                        wl_idx = df_52w["Low"].idxmin()
+                        rec["week52_high"]      = round(float(df_52w.loc[wh_idx, "High"]), 2)
+                        rec["week52_low"]       = round(float(df_52w.loc[wl_idx, "Low"]),  2)
+                        rec["week52_high_date"] = str(df_52w.loc[wh_idx, "_dt"].date())
+                        rec["week52_low_date"]  = str(df_52w.loc[wl_idx, "_dt"].date())
+                        hd = rec["week52_high_date"] or ""
+                        ld = rec["week52_low_date"]  or ""
+                        if hd and ld:
+                            rec["zone"] = "🟢 Green" if ld > hd else "🔴 Red"
+
+                        dow      = ref_date.weekday()
+                        this_mon = ref_date - timedelta(days=dow)
+                        if dow >= 5:
+                            prev_mon = this_mon
+                            prev_fri = this_mon + timedelta(days=4)
+                        else:
+                            prev_mon = this_mon - timedelta(weeks=1)
+                            prev_fri = this_mon - timedelta(days=3)
+                        pw = df[(df["_dt"].dt.date >= prev_mon) &
+                                (df["_dt"].dt.date <= prev_fri)]
+                        if not pw.empty:
+                            imax = pw["High"].idxmax()
+                            rec["prev_week_high"]         = round(float(pw.loc[imax, "High"]), 2)
+                            rec["prev_week_high_date"]    = str(pw.loc[imax, "_dt"].date())
+                            rec["prev_week_high_rounded"] = math.ceil(rec["prev_week_high"])
+                        nse_ok = True
+            except Exception as _e:
+                log.warning(f"[Darvas] NSE eq_hist failed for {sym}: {_e}")
+
+            if not nse_ok:
+                import yfinance as yf
+                t    = yf.Ticker(f"{sym}.NS")
+                hist = t.history(start=str(start_d),
+                                 end=str(ref_date + timedelta(days=1)),
+                                 interval="1d", auto_adjust=True)
+                if hist is None or hist.empty:
+                    rec["error"] = "No data from NSE/yfinance"
+                else:
+                    if hist.index.tz is not None:
+                        hist.index = hist.index.tz_localize(None)
+                    hist = hist.sort_index()
+                    hist = hist[hist.index.date <= ref_date]
+                    if not hist.empty:
+                        rec["ref_date"]      = str(hist.index[-1].date())
+                        cp = float(hist["Close"].iloc[-1])
+                        pc = float(hist["Close"].iloc[-2]) if len(hist) >= 2 else cp
+                        rec["current_price"] = round(cp, 2)
+                        rec["prev_close"]    = round(pc, 2)
+                        if pc and pc > 0:
+                            rec["pct_change"] = round((cp - pc) / pc * 100, 2)
+                        h52 = hist[hist.index.date > ref_date - timedelta(days=365)]
+                        if h52.empty:
+                            h52 = hist
+                        rec["week52_high"]      = round(float(h52["High"].max()), 2)
+                        rec["week52_low"]       = round(float(h52["Low"].min()),  2)
+                        rec["week52_high_date"] = str(h52["High"].idxmax().date())
+                        rec["week52_low_date"]  = str(h52["Low"].idxmin().date())
+                        hd = rec["week52_high_date"] or ""
+                        ld = rec["week52_low_date"]  or ""
+                        if hd and ld:
+                            rec["zone"] = "🟢 Green" if ld > hd else "🔴 Red"
+                        dow      = ref_date.weekday()
+                        this_mon = ref_date - timedelta(days=dow)
+                        if dow >= 5:
+                            prev_mon = this_mon
+                            prev_fri = this_mon + timedelta(days=4)
+                        else:
+                            prev_mon = this_mon - timedelta(weeks=1)
+                            prev_fri = this_mon - timedelta(days=3)
+                        pw = hist[(hist.index.date >= prev_mon) &
+                                  (hist.index.date <= prev_fri)]
+                        if not pw.empty:
+                            imax_dt = pw["High"].idxmax()
+                            rec["prev_week_high"]         = round(float(pw.loc[imax_dt, "High"]), 2)
+                            rec["prev_week_high_date"]    = str(imax_dt.date())
+                            rec["prev_week_high_rounded"] = math.ceil(rec["prev_week_high"])
+
+            try:
+                import yfinance as yf2
+                info = yf2.Ticker(f"{sym}.NS").info or {}
+                rec["company_name"] = info.get("longName") or info.get("shortName") or sym
+                rec["company_code"] = str(info.get("isin") or "")
+            except Exception:
+                pass
         except Exception as e:
             rec["error"] = str(e)[:200]
         with lock:
             results[idx] = rec
 
-    with ThreadPoolExecutor(max_workers=10) as ex:
-        list(ex.map(_fetch_darvas, enumerate(symbols)))
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        list(ex.map(_fetch_one, enumerate(symbols)))
 
     final = [r for r in results if r is not None]
     db.save_scan_session(user_phone, scan_name, final, scan_type="darvas")
     ok = sum(1 for r in final if not r.get("error"))
     log.info(f"[Darvas] Saved {ok}/{len(final)} symbols OK")
+
+
+def _refresh_reit(db, user_phone: str, log) -> None:
+    """Refresh REIT & InvIT scan using equity_history as primary source."""
+    from src.data import reit_invit_tracker as rit
+
+    sessions = db.get_scan_sessions(user_phone, limit=1, scan_type="reit")
+    if not sessions:
+        log.info("[REIT] No saved scan — skipping")
+        return
+
+    scan_name   = sessions[0]["scan_name"]
+    old_results = json.loads(sessions[0]["results_json"])
+    symbols     = [r.get("Symbol") for r in old_results if r.get("Symbol")]
+    if not symbols:
+        log.info("[REIT] No valid symbols in saved scan — skipping")
+        return
+
+    log.info(f"[REIT] Refreshing {len(symbols)} symbols via NSE equity_history...")
+    ref_date = _get_ref_date()
+    rows, failed, info = rit.fetch_symbols(symbols, ref_date=ref_date)
+    if failed:
+        log.warning(f"[REIT] Failed to fetch: {failed}")
+    db.save_scan_session(user_phone, scan_name, rows, scan_type="reit")
+    log.info(f"[REIT] Saved {len(rows)}/{len(symbols)} symbols OK — {info}")
 
 
 # ── Timestamp helpers ─────────────────────────────────────────────────────────

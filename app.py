@@ -94,7 +94,7 @@ def _get_session_store() -> dict:
 
 @st.cache_resource
 def _start_midnight_scheduler() -> str:
-    """Start one daemon thread that fires midnight refresh at 12:05 AM IST daily.
+    """Start one daemon thread that fires midnight refresh at 2:00 AM IST daily.
     @st.cache_resource ensures it only starts once per server process lifetime."""
     import threading
     import time as _time
@@ -106,8 +106,10 @@ def _start_midnight_scheduler() -> str:
                 import pytz as _tz
                 ist = _tz.timezone("Asia/Kolkata")
                 now = _dt.now(ist)
-                # Sleep until next 12:05 AM IST
-                target = (now + _td(days=1)).replace(hour=0, minute=5, second=0, microsecond=0)
+                # Next 2:00 AM IST — if 2 AM already passed today, aim for tomorrow
+                target = now.replace(hour=2, minute=0, second=0, microsecond=0)
+                if now.hour >= 2:
+                    target += _td(days=1)
                 sleep_secs = max((target - now).total_seconds(), 60)
                 _time.sleep(sleep_secs)
                 # Run refresh
@@ -3349,6 +3351,60 @@ section[data-testid="stSidebar"] .stButton > button p {
                             st.caption("📌 Admin default data loaded automatically.")
                         else:
                             st.caption("No ETF RSI scans saved yet.")
+            st.markdown("---")
+
+        elif st.session_state.section == "nicolas_darvas":
+            user_phone = user["phone_number"]
+            with st.expander("📂 My Saved Scans", expanded=True):
+                with st.expander("📦 Darvas Box Scans", expanded=False):
+                    darvas_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="darvas")
+                    if darvas_sessions:
+                        for s in darvas_sessions:
+                            icon  = "📁" if "." in s["scan_name"] else "📝"
+                            label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                            ts    = s["created_at"][5:16]
+                            c_load, c_del = st.columns([5, 1])
+                            with c_load:
+                                if st.button(label, key=f"darvas_load_{s['id']}",
+                                             help=f"{s['scan_name']} — {ts}",
+                                             use_container_width=True):
+                                    _load_darvas_session(s)
+                                    st.rerun()
+                            with c_del:
+                                if st.button("🗑", key=f"darvas_del_{s['id']}", help="Delete"):
+                                    db.delete_scan_session(s["id"], user_phone)
+                                    st.rerun()
+                    else:
+                        _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="darvas")
+                        if _sh:
+                            st.caption("📌 Admin default data loaded automatically.")
+                        else:
+                            st.caption("No Darvas Box scans saved yet.")
+
+                with st.expander("🏢 REIT & InvIT Scans", expanded=False):
+                    reit_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="reit")
+                    if reit_sessions:
+                        for s in reit_sessions:
+                            icon  = "📁" if "." in s["scan_name"] else "📝"
+                            label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                            ts    = s["created_at"][5:16]
+                            c_load, c_del = st.columns([5, 1])
+                            with c_load:
+                                if st.button(label, key=f"reit_load_{s['id']}",
+                                             help=f"{s['scan_name']} — {ts}",
+                                             use_container_width=True):
+                                    _load_reit_session(s)
+                                    st.rerun()
+                            with c_del:
+                                if st.button("🗑", key=f"reit_del_{s['id']}", help="Delete"):
+                                    db.delete_scan_session(s["id"], user_phone)
+                                    st.rerun()
+                    else:
+                        _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="reit")
+                        if _sh:
+                            st.caption("📌 Admin default data loaded automatically.")
+                        else:
+                            st.caption("No REIT & InvIT scans saved yet.")
             st.markdown("---")
 
         if user.get("is_admin"):
@@ -11724,17 +11780,18 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
                         if _cp and _pc and _pc > 0:
                             rec["pct_change"] = round((_cp - _pc) / _pc * 100, 2)
 
-                        # Official NSE 52W values
-                        _wh = float(_last["W52H"]) if not pd.isna(_last["W52H"]) else float(_df["High"].max())
-                        _wl = float(_last["W52L"]) if not pd.isna(_last["W52L"]) else float(_df["Low"].min())
-                        rec["week52_high"] = round(_wh, 2)
-                        rec["week52_low"]  = round(_wl, 2)
-
-                        # Find most recent dates matching the 52W extremes
-                        _hi_rows = _df[_df["High"] >= _wh * 0.9999]
-                        _lo_rows = _df[_df["Low"]  <= _wl * 1.0001]
-                        rec["week52_high_date"] = str(_hi_rows.iloc[-1]["_dt"].date()) if not _hi_rows.empty else rec["ref_date"]
-                        rec["week52_low_date"]  = str(_lo_rows.iloc[-1]["_dt"].date()) if not _lo_rows.empty else rec["ref_date"]
+                        # 52W window: exactly 365 calendar days (matches NSE 52W calculation)
+                        # Direct idxmax/idxmin avoids floating-point threshold issues
+                        _52w_start = _ref_d - _td(days=365)
+                        _df_52w = _df[_df["_dt"].dt.date > _52w_start]
+                        if _df_52w.empty:
+                            _df_52w = _df
+                        _wh_idx = _df_52w["High"].idxmax()
+                        _wl_idx = _df_52w["Low"].idxmin()
+                        rec["week52_high"]      = round(float(_df_52w.loc[_wh_idx, "High"]), 2)
+                        rec["week52_low"]       = round(float(_df_52w.loc[_wl_idx, "Low"]),  2)
+                        rec["week52_high_date"] = str(_df_52w.loc[_wh_idx, "_dt"].date())
+                        rec["week52_low_date"]  = str(_df_52w.loc[_wl_idx, "_dt"].date())
 
                         _hd = rec["week52_high_date"] or ""
                         _ld = rec["week52_low_date"]  or ""

@@ -210,15 +210,18 @@ def _process_equity_df(sym: str, company: str, kind: str,
     prev_close = round(float(last["Prev"]),  2) if not pd.isna(last["Prev"]) else cur_price
     trade_date = last["_dt"].date()
 
-    # NSE's official 52W values from the most recent row
-    wk_high = round(float(last["Wk52High"]), 2) if not pd.isna(last["Wk52High"]) else round(float(df["High"].max()), 2)
-    wk_low  = round(float(last["Wk52Low"]),  2) if not pd.isna(last["Wk52Low"])  else round(float(df["Low"].min()),  2)
-
-    # Find most recent dates where daily high/low matched the 52W values
-    hi_rows = df[df["High"] >= wk_high * 0.9999]
-    lo_rows = df[df["Low"]  <= wk_low  * 1.0001]
-    wk_high_d = hi_rows.iloc[-1]["_dt"].date() if not hi_rows.empty else trade_date
-    wk_low_d  = lo_rows.iloc[-1]["_dt"].date() if not lo_rows.empty else trade_date
+    # 52W window: exactly 365 calendar days (matches NSE 52W calculation)
+    # Direct idxmax/idxmin avoids floating-point threshold issues
+    one_year_ago = ref_date - timedelta(days=365)
+    df_52w = df[df["_dt"].dt.date > one_year_ago]
+    if df_52w.empty:
+        df_52w = df
+    wk_high_idx = df_52w["High"].idxmax()
+    wk_low_idx  = df_52w["Low"].idxmin()
+    wk_high     = round(float(df_52w.loc[wk_high_idx, "High"]), 2)
+    wk_low      = round(float(df_52w.loc[wk_low_idx,  "Low"]),  2)
+    wk_high_d   = df_52w.loc[wk_high_idx, "_dt"].date()
+    wk_low_d    = df_52w.loc[wk_low_idx,  "_dt"].date()
 
     # Prev week high
     pw_start, pw_end = _get_prev_week_range(ref_date)
