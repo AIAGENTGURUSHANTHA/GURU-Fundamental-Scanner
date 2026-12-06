@@ -793,51 +793,101 @@ def _fetch_nse_live_prices_bulk(symbols: list) -> dict:
         except Exception:
             pass
 
-    # ── Layer 6: NSE bhavcopy via cached load_nse_year() — REITs / InvITs ───
-    # REITs (series "RR") and InvITs (series "IV"/"IL") are not served by any
-    # live-quote endpoint. Reuse the 20h-cached annual bhavcopy DataFrame that
-    # the REIT & InvIT Tracker tab already keeps warm — avoids new HTTP requests
-    # and NSE rate-limiting issues on Streamlit Cloud.
+    # ── Layer 6: NSE equity_history — REITs / InvITs (fast, accurate) ──────────
+    # REITs (RR) and InvITs (IV/IL) are not served by any live-quote endpoint.
+    # equity_history is a single API call per symbol → no bulk download, no
+    # rate-limiting. load_nse_year() bhavcopy kept only as a fallback for symbols
+    # not in SYMBOL_REGISTRY.
     _missing6 = [s for s in symbols if s not in out]
     if _missing6:
         try:
             from src.data import reit_invit_tracker as _reit_mod6
+            from nsepython import equity_history as _eqh6
             import pandas as _pd6
             from datetime import timedelta as _td6, date as _date6
-            _all6 = _reit_mod6.load_nse_year()
-            if not _all6.empty:
-                _today6 = _date6.today()
-                # Keep only REIT/InvIT series rows
-                _ri6 = _all6[_all6["SERIES"].isin({"RR", "IV", "IL"})].copy()
-                _found6: dict = {}
-                for _sym6 in _missing6:
-                    _sym_df6 = _ri6[_ri6["SYMBOL"] == _sym6]
-                    if _sym_df6.empty:
-                        continue
-                    _recent6 = None
-                    for _off6 in range(7):
-                        _d6 = _today6 - _td6(days=_off6)
-                        _day6 = _sym_df6[_sym_df6["_date"] == _d6]
-                        if not _day6.empty:
-                            _recent6 = _day6.iloc[0]
-                            break
-                    if _recent6 is None:
-                        _lat6 = _sym_df6[_sym_df6["_date"] == _sym_df6["_date"].max()]
-                        if not _lat6.empty:
-                            _recent6 = _lat6.iloc[0]
-                    if _recent6 is not None:
-                        _px6 = _pd6.to_numeric(_recent6.get("CLOSE_PRICE"), errors="coerce")
-                        _pc6 = _pd6.to_numeric(_recent6.get("PREV_CLOSE"),  errors="coerce")
-                        if _px6 and not _pd6.isna(_px6):
-                            _found6[_sym6] = {
-                                "price":      round(float(_px6), 2),
-                                "time":       f"NSE Bhavcopy {_recent6.get('_date')}",
-                                "prev_close": round(float(_pc6), 2) if _pc6 and not _pd6.isna(_pc6) else None,
-                            }
-                with _lock:
-                    for _sym6, _val6 in _found6.items():
-                        if _sym6 not in out:
-                            out[_sym6] = _val6
+            import concurrent.futures as _cf6
+
+            _today6 = _date6.today()
+            _start6 = _today6 - _td6(days=14)   # 2 weeks enough for recent close
+            _known6 = {e["symbol"]: ("RR" if e["type"] == "REIT" else "IV")
+                       for e in _reit_mod6.SYMBOL_REGISTRY}
+            _found6: dict  = {}
+            _unfound6: list = []
+
+            def _fetch_one6(sym6):
+                series6 = _known6.get(sym6)
+                if not series6:
+                    return sym6, None, True   # (sym, result, is_unfound)
+                try:
+                    raw6 = _eqh6(sym6, series6,
+                                 _start6.strftime("%d-%m-%Y"),
+                                 _today6.strftime("%d-%m-%Y"))
+                    if raw6 is None or not isinstance(raw6, _pd6.DataFrame) or raw6.empty:
+                        return sym6, None, True
+                    raw6["_dt6"] = _pd6.to_datetime(raw6["CH_TIMESTAMP"], errors="coerce")
+                    raw6 = raw6.sort_values("_dt6")
+                    last6 = raw6.iloc[-1]
+                    px6 = _pd6.to_numeric(last6.get("CH_CLOSING_PRICE"),      errors="coerce")
+                    pc6 = _pd6.to_numeric(last6.get("CH_PREVIOUS_CLS_PRICE"), errors="coerce")
+                    if not _pd6.isna(px6) and float(px6) > 0:
+                        return sym6, {
+                            "price":      round(float(px6), 2),
+                            "time":       f"NSE India {str(last6['_dt6'].date())}",
+                            "prev_close": round(float(pc6), 2) if not _pd6.isna(pc6) else None,
+                        }, False
+                    return sym6, None, True
+                except Exception:
+                    return sym6, None, True
+
+            with _cf6.ThreadPoolExecutor(max_workers=6) as _ex6:
+                for _sym6, _val6, _uf6 in _ex6.map(_fetch_one6, _missing6):
+                    if _uf6:
+                        _unfound6.append(_sym6)
+                    elif _val6:
+                        _found6[_sym6] = _val6
+
+            with _lock:
+                for _sym6, _val6 in _found6.items():
+                    if _sym6 not in out:
+                        out[_sym6] = _val6
+
+            # Fallback: bhavcopy for symbols not in SYMBOL_REGISTRY
+            if _unfound6:
+                try:
+                    _all6 = _reit_mod6.load_nse_year()
+                    if not _all6.empty:
+                        _ri6 = _all6[_all6["SERIES"].isin({"RR", "IV", "IL"})].copy()
+                        _fb6: dict = {}
+                        for _sym6 in _unfound6:
+                            _sym_df6 = _ri6[_ri6["SYMBOL"] == _sym6]
+                            if _sym_df6.empty:
+                                continue
+                            _recent6 = None
+                            for _off6 in range(7):
+                                _d6   = _today6 - _td6(days=_off6)
+                                _day6 = _sym_df6[_sym_df6["_date"] == _d6]
+                                if not _day6.empty:
+                                    _recent6 = _day6.iloc[0]
+                                    break
+                            if _recent6 is None:
+                                _lat6 = _sym_df6[_sym_df6["_date"] == _sym_df6["_date"].max()]
+                                if not _lat6.empty:
+                                    _recent6 = _lat6.iloc[0]
+                            if _recent6 is not None:
+                                _px6 = _pd6.to_numeric(_recent6.get("CLOSE_PRICE"), errors="coerce")
+                                _pc6 = _pd6.to_numeric(_recent6.get("PREV_CLOSE"),  errors="coerce")
+                                if _px6 and not _pd6.isna(_px6):
+                                    _fb6[_sym6] = {
+                                        "price":      round(float(_px6), 2),
+                                        "time":       f"NSE Bhavcopy {_recent6.get('_date')}",
+                                        "prev_close": round(float(_pc6), 2) if _pc6 and not _pd6.isna(_pc6) else None,
+                                    }
+                        with _lock:
+                            for _sym6, _val6 in _fb6.items():
+                                if _sym6 not in out:
+                                    out[_sym6] = _val6
+                except Exception:
+                    pass
         except Exception:
             pass
 
@@ -7154,7 +7204,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
         _last  = st.session_state.get(_fkey)
         _miss  = any(s not in live_prices for s in _open_syms)
         _stale = (_last is None or
-                  (datetime.now(IST) - _last).total_seconds() > 300)
+                  (datetime.now(IST) - _last).total_seconds() > 900)
         if _miss or _stale:
             with st.spinner("📡 Fetching live NSE prices for open positions…"):
                 _fresh = _fetch_nse_live_prices_bulk(_open_syms)
