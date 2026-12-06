@@ -36,6 +36,7 @@ SYMBOL_REGISTRY = [
     {"symbol": "MINDSPACE", "name": "Mindspace Business Parks REIT",             "type": "REIT"},
     {"symbol": "BAGMANE",   "name": "Bagmane Prime Office REIT",                 "type": "REIT"},
     {"symbol": "INDIGRID",  "name": "IndiGrid Infrastructure Trust",             "type": "InvIT"},
+    {"symbol": "CAPINVIT",  "name": "Capital InvIT",                             "type": "InvIT"},
     {"symbol": "CUBEINVIT", "name": "Cube Highways Trust",                       "type": "InvIT"},
     {"symbol": "IRBINVIT",  "name": "IRB InvIT Fund",                            "type": "InvIT"},
     {"symbol": "PGINVIT",   "name": "PowerGrid Infrastructure Investment Trust", "type": "InvIT"},
