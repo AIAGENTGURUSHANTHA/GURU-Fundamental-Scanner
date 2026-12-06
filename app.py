@@ -13600,59 +13600,122 @@ def _render_reit_invit_tracker():
 
         # ── Results table ─────────────────────────────────────────────────────
         with st.expander(f"📊 REIT & InvIT Results ({len(data)} instruments)", expanded=True):
-            rows = []
-            for i, d in enumerate(data, 1):
-                pwh   = d.get("Prev Week High")
-                pwh_r = round(pwh) if pwh else None
-                units = None
-                if pwh_r and pwh_r > 0 and gtt_amt > 0:
-                    units = _math.ceil(gtt_amt / pwh_r)
 
-                rows.append({
-                    "#":                   i,
-                    "Symbol":              d.get("Symbol", ""),
-                    "Company":             d.get("Company Name", ""),
-                    "Type":                d.get("Type", ""),
-                    "Current Price (₹)":  d.get("Current Price"),
-                    "Prev Close (₹)":     d.get("Previous Close"),
-                    "% Chg":               d.get("% Change"),
-                    "52W Low (₹)":        d.get("52W Low"),
-                    "52W Low Date":       d.get("52W Low Date") or "—",
-                    "52W High (₹)":       d.get("52W High"),
-                    "52W High Date":      d.get("52W High Date") or "—",
-                    "Zone":                d.get("Zone", "—"),
-                    "Prev Wk High (₹)":   pwh,
-                    "Prev Wk High Date":  d.get("Prev Wk High Date") or "—",
-                    "Prev Wk High ₹↑":   pwh_r,
-                    "GTT Amt (₹)":        round(gtt_amt, 2) if gtt_amt else None,
-                    "Units":               units,
-                })
+            def _build_rows(src_data):
+                result = []
+                for i, d in enumerate(src_data, 1):
+                    pwh   = d.get("Prev Week High")
+                    pwh_r = round(pwh) if pwh else None
+                    units = None
+                    if pwh_r and pwh_r > 0 and gtt_amt > 0:
+                        units = _math.ceil(gtt_amt / pwh_r)
+                    result.append({
+                        "#":                   i,
+                        "Symbol":              d.get("Symbol", ""),
+                        "Company":             d.get("Company Name", ""),
+                        "Type":                d.get("Type", ""),
+                        "Current Price (₹)":  d.get("Current Price"),
+                        "Prev Close (₹)":     d.get("Previous Close"),
+                        "% Chg":               d.get("% Change"),
+                        "52W Low (₹)":        d.get("52W Low"),
+                        "52W Low Date":       d.get("52W Low Date") or "—",
+                        "52W High (₹)":       d.get("52W High"),
+                        "52W High Date":      d.get("52W High Date") or "—",
+                        "Zone":                d.get("Zone", "—"),
+                        "Prev Wk High (₹)":   pwh,
+                        "Prev Wk High Date":  d.get("Prev Wk High Date") or "—",
+                        "Prev Wk High ₹↑":   pwh_r,
+                        "GTT Amt (₹)":        round(gtt_amt, 2) if gtt_amt else None,
+                        "Units":               units,
+                    })
+                return result
 
-            df_show = pd.DataFrame(rows)
-            if not df_show.empty and "Zone" in df_show.columns:
-                zone_order = {"GREEN": 0, "RED": 1, "NEUTRAL": 2, "N/A": 3}
-                df_show = (
-                    df_show.assign(_zr=df_show["Zone"].map(zone_order))
-                           .sort_values(["_zr", "Symbol"])
-                           .drop(columns="_zr")
-                           .reset_index(drop=True)
-                )
-                df_show["#"] = range(1, len(df_show) + 1)
+            def _sort_and_show(rows, tab_key):
+                df_s = pd.DataFrame(rows)
+                if not df_s.empty and "Zone" in df_s.columns:
+                    zone_order = {"GREEN": 0, "RED": 1, "NEUTRAL": 2, "N/A": 3}
+                    df_s = (
+                        df_s.assign(_zr=df_s["Zone"].map(zone_order))
+                               .sort_values(["_zr", "Symbol"])
+                               .drop(columns="_zr")
+                               .reset_index(drop=True)
+                    )
+                    df_s["#"] = range(1, len(df_s) + 1)
+                if df_s.empty:
+                    st.info("No instruments match this filter.")
+                    return
+                def _reit_zone_color(val):
+                    if val == "GREEN":
+                        return ("background-color:#166534;color:#bbf7d0;"
+                                if dark else "background-color:#dcfce7;color:#14532d;")
+                    if val == "RED":
+                        return ("background-color:#7f1d1d;color:#fecaca;"
+                                if dark else "background-color:#fee2e2;color:#991b1b;")
+                    return ""
+                try:
+                    styled = df_s.style.map(_reit_zone_color, subset=["Zone"])
+                except AttributeError:
+                    styled = df_s.style.applymap(_reit_zone_color, subset=["Zone"])
+                st.dataframe(styled, use_container_width=True, hide_index=True)
 
-            def _reit_zone_color(val):
-                if val == "GREEN":
-                    return ("background-color:#166534;color:#bbf7d0;"
-                            if dark else "background-color:#dcfce7;color:#14532d;")
-                if val == "RED":
-                    return ("background-color:#7f1d1d;color:#fecaca;"
-                            if dark else "background-color:#fee2e2;color:#991b1b;")
-                return ""
+            n_all   = len(valid)
+            n_reit  = sum(1 for d in valid if d.get("Type") == "REIT")
+            n_invit = sum(1 for d in valid if d.get("Type") == "InvIT")
+            n_green = sum(1 for d in valid if d.get("Zone") == "GREEN")
+            n_red   = sum(1 for d in valid if d.get("Zone") == "RED")
 
-            try:
-                styled = df_show.style.map(_reit_zone_color, subset=["Zone"])
-            except AttributeError:
-                styled = df_show.style.applymap(_reit_zone_color, subset=["Zone"])
-            st.dataframe(styled, use_container_width=True, hide_index=True)
+            tab_all, tab_reit, tab_invit, tab_green, tab_red, tab_help = st.tabs([
+                f"🏢 All ({n_all})",
+                f"🏗️ REITs ({n_reit})",
+                f"⚡ InvITs ({n_invit})",
+                f"🟢 Green zone ({n_green})",
+                f"🔴 Red zone ({n_red})",
+                "❓ Help",
+            ])
+
+            with tab_all:
+                _sort_and_show(_build_rows(valid), "all")
+
+            with tab_reit:
+                reit_data = [d for d in valid if d.get("Type") == "REIT"]
+                _sort_and_show(_build_rows(reit_data), "reit")
+
+            with tab_invit:
+                invit_data = [d for d in valid if d.get("Type") == "InvIT"]
+                _sort_and_show(_build_rows(invit_data), "invit")
+
+            with tab_green:
+                green_data = [d for d in valid if d.get("Zone") == "GREEN"]
+                _sort_and_show(_build_rows(green_data), "green")
+
+            with tab_red:
+                red_data = [d for d in valid if d.get("Zone") == "RED"]
+                _sort_and_show(_build_rows(red_data), "red")
+
+            with tab_help:
+                st.markdown("""
+**Zone Classification**
+
+| Zone | Meaning |
+|------|---------|
+| 🟢 **GREEN** | 52-week **Low** date is **more recent** than the 52-week High date — instrument is near its yearly bottom, potentially a buying opportunity |
+| 🔴 **RED** | 52-week **High** date is **more recent** than the 52-week Low date — instrument is near its yearly top |
+| ⚪ **NEUTRAL** | 52-week High and Low occurred on the same date |
+
+**Column Guide**
+- **Current Price** — Latest available NSE closing price (official NSE equity history)
+- **Prev Close** — Previous trading day's closing price
+- **% Chg** — Day-over-day percentage change
+- **52W Low / High** — Official NSE 52-week low and high prices (from NSE's own CH_52WEEK data)
+- **52W Low / High Date** — The last trading date where the daily price touched the 52W extreme
+- **Prev Wk High** — Highest price traded during the previous full calendar week (Mon–Fri)
+- **Prev Wk High ₹↑** — Prev Wk High rounded up to nearest ₹1 (used for GTT order price)
+- **GTT Amt (₹)** — Amount allocated per instrument (Investment Amount ÷ 10)
+- **Units** — Number of units = GTT Amt ÷ Prev Wk High ₹↑ (rounded up)
+
+**Data Source**
+All prices fetched from **NSE India** via equity_history API (series RR for REITs, IV for InvITs). Falls back to NSE bhavcopy archives if equity_history is unavailable for a symbol.
+                """)
 
             if errors:
                 with st.expander(f"⚠️ {len(errors)} symbol(s) with errors"):
