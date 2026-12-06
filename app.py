@@ -2757,6 +2757,9 @@ section[data-testid="stSidebar"] .stButton > button p {
 
         # Navigation buttons — sorted alphabetically, inside collapsible section
         with st.expander("📂 Strategies", expanded=_nav_expanded):
+            if st.button("📦 Nicolas Darvas Box Strategy", use_container_width=True, type=nd_type,       key="nav_nd"):
+                st.session_state.section = "nicolas_darvas"
+                st.rerun()
             if st.button("📊 ALL ETF STRATEGY",          use_container_width=True, type=etf_strat_type, key="nav_etf_strat"):
                 st.session_state.section = "etf_strategy"
                 st.rerun()
@@ -2787,9 +2790,6 @@ section[data-testid="stSidebar"] .stButton > button p {
                 st.rerun()
             if st.button("🐢 Turtle Trading",            use_container_width=True, type=tt_type,        key="nav_tt"):
                 st.session_state.section = "turtle_trading"
-                st.rerun()
-            if st.button("📦 Nicolas Darvas Box Strategy", use_container_width=True, type=nd_type,       key="nav_nd"):
-                st.session_state.section = "nicolas_darvas"
                 st.rerun()
 
         st.markdown("---")
@@ -13290,7 +13290,7 @@ def render_valuation_stocks() -> None:
 
 # ── Nicolas Darvas Box Strategy (NSE REIT & InvIT Tracker) ───────────────────
 
-def render_nicolas_darvas():
+def _render_reit_invit_tracker():
     # Session-state keys prefixed with "nd_" to avoid collisions
     st.session_state.setdefault("nd_df",         None)
     st.session_state.setdefault("nd_failed",     [])
@@ -13495,6 +13495,19 @@ a fresh download.
 """)
 
 
+def render_nicolas_darvas():
+    """Nicolas Darvas Box Strategy: full Darvas scanner + REIT & InvIT tracker."""
+    st.markdown("## 📦 Nicolas Darvas Box Strategy")
+    _tab_darvas, _tab_reit = st.tabs([
+        "📦 Darvas Box Strategy",
+        "🏢 REIT & InvIT Tracker",
+    ])
+    with _tab_darvas:
+        _render_darvas_box()
+    with _tab_reit:
+        _render_reit_invit_tracker()
+
+
 # ── Page banner ───────────────────────────────────────────────────────────────
 
 _SECTION_INFO = {
@@ -13515,7 +13528,7 @@ _SECTION_INFO = {
     "zerodha_holdings":    ("🟡 Zerodha Holdings",            "Zerodha brokerage portfolio and P&L",                       ["Zerodha", "Portfolio"]),
     "paiso_ka_jungle":     ("🌳 Firstock Paiso Ka Jungle",    "Firstock brokerage portfolio overview",                     ["Firstock", "Portfolio"]),
     "admin":               ("⚙️ Admin Panel",                 "User management and system administration",                 ["Admin"]),
-    "nicolas_darvas":      ("📦 Nicolas Darvas Box Strategy", "NSE REIT & InvIT tracker — 52-week zone analysis",          ["NSE", "REIT", "InvIT"]),
+    "nicolas_darvas":      ("📦 Nicolas Darvas Box Strategy", "Darvas Box screener + NSE REIT & InvIT tracker", ["Darvas", "REIT", "InvIT"]),
 }
 
 
