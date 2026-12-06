@@ -13494,6 +13494,17 @@ a fresh download.
 *For information only. Not investment advice.*
 """)
 
+    # ── My REIT & InvIT Holdings ──────────────────────────────────────────────
+    st.markdown("---")
+    with st.expander("📂 My REIT & InvIT Holdings", expanded=False):
+        st.markdown(
+            "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
+            "Track your REIT and InvIT positions — add BUY entries and record SELL "
+            "transactions. Live NSE prices are fetched automatically for open positions.</p>",
+            unsafe_allow_html=True,
+        )
+        _render_holdings_tab("reits_invits")
+
 
 def render_nicolas_darvas():
     """Nicolas Darvas Box Strategy: full Darvas scanner + REIT & InvIT tracker."""
