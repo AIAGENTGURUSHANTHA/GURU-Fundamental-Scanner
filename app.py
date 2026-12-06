@@ -35,6 +35,7 @@ from src.auth.auth_manager import auth_manager
 from src.data.aggregator import DataAggregator
 from src.data.cache_manager import cache_manager
 from src.data.models import StockData
+from src.data import reit_invit_tracker as _nd
 from src.database.db_manager import db
 from src.ui.styles import get_theme_css
 from src.utils.file_parser import FileParser
@@ -262,7 +263,7 @@ def _init():
     _valid_sections = {
         "fundamentals", "technicals", "guru_smart_business",
         "base_price_screener", "rsi_screener", "turtle_trading",
-        "etf_strategy",
+        "etf_strategy", "nicolas_darvas",
         "my_holdings", "paiso_ka_jungle", "admin",
     }
     _qsec = st.query_params.get("_p", "")
@@ -2739,6 +2740,7 @@ section[data-testid="stSidebar"] .stButton > button p {
         rsi_type      = "primary" if active == "rsi_screener"           else "secondary"
         tt_type       = "primary" if active == "turtle_trading"         else "secondary"
         etf_strat_type = "primary" if active == "etf_strategy"          else "secondary"
+        nd_type        = "primary" if active == "nicolas_darvas"         else "secondary"
         holdings_type  = "primary" if active == "my_holdings"           else "secondary"
         gss_type       = "primary" if active == "general_strategy"      else "secondary"
         firstok_type   = "primary" if active == "firstok_holdings"      else "secondary"
@@ -2785,6 +2787,9 @@ section[data-testid="stSidebar"] .stButton > button p {
                 st.rerun()
             if st.button("🐢 Turtle Trading",            use_container_width=True, type=tt_type,        key="nav_tt"):
                 st.session_state.section = "turtle_trading"
+                st.rerun()
+            if st.button("📦 Nicolas Darvas Box Strategy", use_container_width=True, type=nd_type,       key="nav_nd"):
+                st.session_state.section = "nicolas_darvas"
                 st.rerun()
 
         st.markdown("---")
@@ -13282,6 +13287,214 @@ def render_valuation_stocks() -> None:
                 st.warning(f"{d.get('symbol')}: {d.get('error')}")
 
 
+
+# ── Nicolas Darvas Box Strategy (NSE REIT & InvIT Tracker) ───────────────────
+
+def render_nicolas_darvas():
+    # Session-state keys prefixed with "nd_" to avoid collisions
+    st.session_state.setdefault("nd_df",         None)
+    st.session_state.setdefault("nd_failed",     [])
+    st.session_state.setdefault("nd_info",       "")
+    st.session_state.setdefault("nd_fetched_at", "")
+    st.session_state.setdefault("nd_want_fetch", True)
+    st.session_state.setdefault("nd_use_demo",   False)
+
+    def _request_fetch():
+        _nd.load_nse_year.clear()
+        st.session_state.nd_want_fetch = True
+
+    # --- controls row ---
+    col_refresh, col_demo, col_search, col_sort = st.columns([1, 1, 2, 2])
+    with col_refresh:
+        st.button(
+            "Refresh data",
+            icon=":material/refresh:",
+            on_click=_request_fetch,
+            type="primary",
+            use_container_width=True,
+            key="nd_btn_refresh",
+        )
+    with col_demo:
+        st.checkbox(
+            "Demo data",
+            key="nd_use_demo",
+            on_change=_request_fetch,
+            help="Shows sample numbers so you can test the screen without internet.",
+        )
+    with col_search:
+        search = st.text_input(
+            "Search symbol / company",
+            placeholder="e.g. Embassy, REIT…",
+            label_visibility="collapsed",
+            key="nd_search",
+        )
+    with col_sort:
+        sort_by = st.selectbox(
+            "Sort by",
+            [
+                "52W High Date (oldest first)",
+                "Zone",
+                "Symbol",
+                "% Change (high to low)",
+                "% Change (low to high)",
+            ],
+            index=0,
+            label_visibility="collapsed",
+            key="nd_sort",
+        )
+
+    st.caption(
+        "🟢 **GREEN** – 52-week low date is more recent than the 52-week high.   "
+        "🔴 **RED** – 52-week high date is more recent than the 52-week low.   "
+        "All data sourced from NSE bhavcopy (official NSE end-of-day prices)."
+    )
+
+    # --- fetch ---
+    if st.session_state.nd_want_fetch:
+        bar = st.progress(0.0, text="Connecting to NSE archives…")
+        try:
+            df_new, failed, info = _nd.fetch_all(
+                st.session_state.get("nd_use_demo", False),
+                lambda frac, txt: bar.progress(min(frac, 1.0), text=txt),
+            )
+            st.session_state.nd_df         = df_new
+            st.session_state.nd_failed     = failed
+            st.session_state.nd_info       = info
+            st.session_state.nd_fetched_at = datetime.now(IST).strftime("%d-%b-%Y %H:%M:%S IST")
+        except Exception as exc:
+            st.session_state.nd_info = f"Fetch error: {exc}"
+        finally:
+            st.session_state.nd_want_fetch = False
+            bar.empty()
+
+    df_all   = st.session_state.nd_df
+    has_data = df_all is not None and not df_all.empty
+
+    if st.session_state.nd_fetched_at:
+        st.caption(
+            f":material/schedule: Last fetched: {st.session_state.nd_fetched_at}"
+            f"   •   {st.session_state.nd_info}"
+        )
+    if st.session_state.nd_failed:
+        st.warning(
+            "Could not fetch (no recent trade data): " + ", ".join(st.session_state.nd_failed),
+            title="Some symbols unavailable",
+        )
+    if not has_data:
+        st.error(
+            "No data loaded yet. Click **Refresh data** above. "
+            "If it keeps failing, tick *Demo data* to test the screen.",
+            title="No data",
+        )
+
+    # --- search & sort ---
+    view = _nd.prepare_df(df_all) if has_data else pd.DataFrame(columns=_nd.COLUMNS)
+    if has_data:
+        q = (search or "").strip()
+        if q:
+            mask = (
+                view["Symbol"].str.contains(q, case=False, na=False) |
+                view["Company Name"].str.contains(q, case=False, na=False)
+            )
+            view = view[mask]
+
+        if sort_by == "52W High Date (oldest first)":
+            view = view.sort_values("52W High Date", ascending=True, na_position="last")
+        elif sort_by == "% Change (high to low)":
+            view = view.sort_values("% Change", ascending=False)
+        elif sort_by == "% Change (low to high)":
+            view = view.sort_values("% Change", ascending=True)
+        elif sort_by == "Zone":
+            zone_order = {"GREEN": 0, "RED": 1, "NEUTRAL": 2, "N/A": 3}
+            view = (
+                view.assign(_zr=view["Zone"].map(zone_order))
+                    .sort_values(["_zr", "Symbol"])
+                    .drop(columns="_zr")
+            )
+        else:
+            view = view.sort_values("Symbol")
+
+    # --- download buttons ---
+    if has_data:
+        stamp = datetime.now(IST).strftime("%Y%m%d_%H%M")
+        dl1, dl2, _ = st.columns([1, 1, 4])
+        with dl1:
+            st.download_button(
+                "Download CSV",
+                icon=":material/download:",
+                data=view.to_csv(index=False).encode("utf-8"),
+                file_name=f"nse_reit_invit_{stamp}.csv",
+                mime="text/csv",
+                use_container_width=True,
+                key="nd_dl_csv",
+            )
+        with dl2:
+            st.download_button(
+                "Download Excel",
+                icon=":material/download:",
+                data=_nd.to_excel_bytes(view),
+                file_name=f"nse_reit_invit_{stamp}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+                key="nd_dl_xlsx",
+            )
+
+    # --- tabs ---
+    tab_all, tab_reit, tab_invit, tab_green, tab_red, tab_help = st.tabs([
+        ":material/bar_chart: All",
+        ":material/apartment: REITs",
+        ":material/construction: InvITs",
+        ":material/check_circle: Green zone",
+        ":material/cancel: Red zone",
+        ":material/info: Help",
+    ])
+
+    with tab_all:
+        _nd.show_reit_table(view, "No data yet. Click Refresh above.")
+    with tab_reit:
+        _nd.show_reit_table(view[view["Type"] == "REIT"] if has_data else view, "No REITs to show.")
+    with tab_invit:
+        _nd.show_reit_table(view[view["Type"] == "InvIT"] if has_data else view, "No InvITs to show.")
+    with tab_green:
+        _nd.show_reit_table(view[view["Zone"] == "GREEN"] if has_data else view, "No instruments in the green zone.")
+    with tab_red:
+        _nd.show_reit_table(view[view["Zone"] == "RED"] if has_data else view, "No instruments in the red zone.")
+    with tab_help:
+        st.markdown("""
+**Data source**
+
+All prices and 52-week metrics come exclusively from the
+**NSE bhavcopy** (official NSE end-of-day market data), downloaded from:
+`nsearchives.nseindia.com`
+
+The app downloads ~260 daily files (the past year of trading days) in
+parallel on first load, then caches the result for 20 hours. Click **Refresh data** to force
+a fresh download.
+
+**Instruments tracked**
+
+| Symbol | Company | Series |
+|--------|---------|--------|
+| EMBASSY | Embassy Office Parks REIT | RR |
+| KRT | Knowledge Realty Trust | RR |
+| BIRET | Brookfield India Real Estate Trust | RR |
+| NXST | Nexus Select Trust | RR |
+| MINDSPACE | Mindspace Business Parks REIT | RR |
+| BAGMANE | Bagmane Prime Office REIT | RR |
+| INDIGRID | IndiGrid Infrastructure Trust | IV |
+| CUBEINVIT | Cube Highways Trust | IV |
+| IRBINVIT | IRB InvIT Fund | IV |
+| PGINVIT | PowerGrid Infrastructure Investment Trust | IV |
+| NHIT | National Highways Infra Trust | IV |
+
+**Zone rule**
+- 52-week low date more recent than 52-week high date → 🟢 GREEN
+- 52-week high date more recent than 52-week low date → 🔴 RED
+
+*For information only. Not investment advice.*
+""")
+
+
 # ── Page banner ───────────────────────────────────────────────────────────────
 
 _SECTION_INFO = {
@@ -13302,6 +13515,7 @@ _SECTION_INFO = {
     "zerodha_holdings":    ("🟡 Zerodha Holdings",            "Zerodha brokerage portfolio and P&L",                       ["Zerodha", "Portfolio"]),
     "paiso_ka_jungle":     ("🌳 Firstock Paiso Ka Jungle",    "Firstock brokerage portfolio overview",                     ["Firstock", "Portfolio"]),
     "admin":               ("⚙️ Admin Panel",                 "User management and system administration",                 ["Admin"]),
+    "nicolas_darvas":      ("📦 Nicolas Darvas Box Strategy", "NSE REIT & InvIT tracker — 52-week zone analysis",          ["NSE", "REIT", "InvIT"]),
 }
 
 
@@ -13358,5 +13572,7 @@ else:
         render_broker_holdings(section)
     elif section == "paiso_ka_jungle":
         render_paiso_ka_jungle()
+    elif section == "nicolas_darvas":
+        render_nicolas_darvas()
     elif section == "admin" and st.session_state.user and st.session_state.user.get("is_admin"):
         render_admin()
