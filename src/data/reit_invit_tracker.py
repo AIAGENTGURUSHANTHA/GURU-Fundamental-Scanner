@@ -1,12 +1,14 @@
 """
 NSE REIT & InvIT data layer.
 
-Data source: NSE bhavcopy archives ONLY
-  URL: https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_DDMMYYYY.csv
+Primary source: NSE equity_history API (nsepython) with REIT/InvIT series.
+  - REITs trade in series "RR"
+  - InvITs trade in series "IV"
+Fallback: NSE bhavcopy archives (for symbols equity_history cannot serve).
 
-Call load_nse_year() to get a full year of bhavcopy data (cached 20 h via st.cache_data).
-Call fetch_all(use_demo, on_progress, ref_date) to get the processed metrics table.
-Call fetch_symbols(symbols, ref_date) for user-supplied symbol list.
+Call load_nse_year()     — 20h-cached bhavcopy DataFrame (used by live-price Layer 6)
+Call fetch_symbols(...)  — primary scanner using equity_history
+Call fetch_all(...)      — legacy wrapper (used by old Refresh Data flow)
 """
 
 import io
@@ -27,7 +29,10 @@ BHAVCOPY_HEADERS = {
     ),
     "Accept": "*/*",
 }
-REIT_INVIT_SERIES = {"RR", "IV"}
+REIT_INVIT_SERIES = {"RR", "IV", "IL"}
+
+# Maps instrument type → NSE equity_history series
+_TYPE_SERIES = {"REIT": "RR", "InvIT": "IV"}
 
 SYMBOL_REGISTRY = [
     {"symbol": "EMBASSY",   "name": "Embassy Office Parks REIT",                  "type": "REIT"},
@@ -102,26 +107,31 @@ def make_row(symbol, company_name, kind,
 
 
 # ------------------------------------------------------- NSE bhavcopy fetch
+# Used by load_nse_year() which feeds the holdings live-price Layer 6.
 
 def _fetch_one_bhavcopy(d):
     url = BHAVCOPY_URL.format(date=d.strftime("%d%m%Y"))
-    try:
-        r = requests.get(url, timeout=15, headers=BHAVCOPY_HEADERS)
-        if r.status_code != 200:
-            return None
-        df = pd.read_csv(io.StringIO(r.text))
-        df.columns = [c.strip() for c in df.columns]
-        df["SYMBOL"] = df["SYMBOL"].astype(str).str.strip()
-        df["SERIES"] = df["SERIES"].astype(str).str.strip()
-        df = df[df["SERIES"].isin(REIT_INVIT_SERIES)].copy()
-        if df.empty:
-            return None
-        for col in ["OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE", "CLOSE_PRICE", "PREV_CLOSE"]:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
-        df["_date"] = d
-        return df
-    except Exception:
-        return None
+    for attempt in range(3):
+        try:
+            r = requests.get(url, timeout=15, headers=BHAVCOPY_HEADERS)
+            if r.status_code != 200:
+                break
+            df = pd.read_csv(io.StringIO(r.text))
+            df.columns = [c.strip() for c in df.columns]
+            df["SYMBOL"] = df["SYMBOL"].astype(str).str.strip()
+            df["SERIES"] = df["SERIES"].astype(str).str.strip()
+            df = df[df["SERIES"].isin(REIT_INVIT_SERIES)].copy()
+            if df.empty:
+                return None
+            for col in ["OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE", "CLOSE_PRICE", "PREV_CLOSE"]:
+                if col in df.columns:
+                    df[col] = pd.to_numeric(df[col], errors="coerce")
+            df["_date"] = d
+            return df
+        except Exception:
+            if attempt == 2:
+                return None
+    return None
 
 
 def _all_weekdays(start: date, end: date):
@@ -138,12 +148,89 @@ def load_nse_year() -> pd.DataFrame:
     today    = datetime.now().date()
     yr_ago   = today - timedelta(days=366)
     weekdays = _all_weekdays(yr_ago, today)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
         parts = list(ex.map(_fetch_one_bhavcopy, weekdays))
     frames = [p for p in parts if p is not None]
     if not frames:
         return pd.DataFrame()
     return pd.concat(frames, ignore_index=True)
+
+
+# ------------------------------------------------------- equity_history fetch
+# Primary data source for the REIT & InvIT Tracker.
+
+def _fetch_equity_history(sym: str, series: str, ref_date: date) -> pd.DataFrame | None:
+    """
+    Fetch 380 days of equity_history for sym/series ending on ref_date.
+    Returns a cleaned DataFrame with columns:
+        _dt, Close, Prev, High, Low, Wk52High, Wk52Low
+    or None on failure.
+    """
+    try:
+        from nsepython import equity_history
+        start = ref_date - timedelta(days=380)
+        raw = equity_history(
+            sym, series,
+            start.strftime("%d-%m-%Y"),
+            ref_date.strftime("%d-%m-%Y"),
+        )
+        if raw is None or not isinstance(raw, pd.DataFrame) or raw.empty:
+            return None
+        df = pd.DataFrame({
+            "_dt":      pd.to_datetime(raw["CH_TIMESTAMP"], errors="coerce"),
+            "Close":    pd.to_numeric(raw["CH_CLOSING_PRICE"],        errors="coerce"),
+            "Prev":     pd.to_numeric(raw["CH_PREVIOUS_CLS_PRICE"],   errors="coerce"),
+            "High":     pd.to_numeric(raw["CH_TRADE_HIGH_PRICE"],     errors="coerce"),
+            "Low":      pd.to_numeric(raw["CH_TRADE_LOW_PRICE"],      errors="coerce"),
+            "Wk52High": pd.to_numeric(raw["CH_52WEEK_HIGH_PRICE"],    errors="coerce"),
+            "Wk52Low":  pd.to_numeric(raw["CH_52WEEK_LOW_PRICE"],     errors="coerce"),
+        }).dropna(subset=["_dt", "Close"]).sort_values("_dt")
+        df = df[df["_dt"].dt.date <= ref_date]
+        return df if not df.empty else None
+    except Exception:
+        return None
+
+
+def _process_equity_df(sym: str, company: str, kind: str,
+                        df: pd.DataFrame, ref_date: date,
+                        source: str = "NSE India") -> dict:
+    """
+    Build a make_row dict from a cleaned equity_history DataFrame.
+    Uses NSE's own CH_52WEEK_HIGH_PRICE / CH_52WEEK_LOW_PRICE for accuracy.
+    """
+    last       = df.iloc[-1]
+    cur_price  = round(float(last["Close"]), 2)
+    prev_close = round(float(last["Prev"]),  2) if not pd.isna(last["Prev"]) else cur_price
+    trade_date = last["_dt"].date()
+
+    # NSE's official 52W values from the most recent row
+    wk_high = round(float(last["Wk52High"]), 2) if not pd.isna(last["Wk52High"]) else round(float(df["High"].max()), 2)
+    wk_low  = round(float(last["Wk52Low"]),  2) if not pd.isna(last["Wk52Low"])  else round(float(df["Low"].min()),  2)
+
+    # Find most recent dates where daily high/low matched the 52W values
+    hi_rows = df[df["High"] >= wk_high * 0.9999]
+    lo_rows = df[df["Low"]  <= wk_low  * 1.0001]
+    wk_high_d = hi_rows.iloc[-1]["_dt"].date() if not hi_rows.empty else trade_date
+    wk_low_d  = lo_rows.iloc[-1]["_dt"].date() if not lo_rows.empty else trade_date
+
+    # Prev week high
+    pw_start, pw_end = _get_prev_week_range(ref_date)
+    pw_df = df[(df["_dt"].dt.date >= pw_start) & (df["_dt"].dt.date <= pw_end)]
+    if not pw_df.empty:
+        pw_idx            = pw_df["High"].idxmax()
+        prev_week_high    = round(float(pw_df.loc[pw_idx, "High"]), 2)
+        prev_wk_high_date = pw_df.loc[pw_idx, "_dt"].date()
+    else:
+        prev_week_high, prev_wk_high_date = None, None
+
+    return make_row(
+        sym, company, kind,
+        prev_close, cur_price,
+        wk_low, wk_low_d,
+        wk_high, wk_high_d,
+        prev_week_high, prev_wk_high_date,
+        source, trade_date,
+    )
 
 
 # ---------------------------------------------------------------- demo data
@@ -176,153 +263,108 @@ def demo_rows(today):
 
 # ---------------------------------------------------------------- main fetch
 
-def fetch_all(use_demo, on_progress, ref_date=None):
-    """Returns (DataFrame, failed_symbols_list, info_message)."""
-    today = ref_date or datetime.now().date()
+def fetch_symbols(symbols: list, ref_date=None) -> tuple:
+    """
+    Scan REIT/InvIT symbols using equity_history (IV/RR series) as primary source.
+    Falls back to bhavcopy for symbols that equity_history cannot serve.
+    Returns (rows: list[dict], failed: list[str], info: str).
+    """
+    today    = ref_date or datetime.now().date()
+    name_map = {e["symbol"]: (e["name"], e["type"]) for e in SYMBOL_REGISTRY}
+    rows, failed = [], []
 
+    def _fetch_one(sym: str) -> dict | None:
+        sym = sym.strip().upper()
+        company, kind = name_map.get(sym, (sym, "REIT/InvIT"))
+
+        # Try known series first (IV for InvIT, RR for REIT), then the other
+        if kind == "REIT":
+            series_order = ["RR", "IV"]
+        else:
+            series_order = ["IV", "RR"]
+
+        for series in series_order:
+            df = _fetch_equity_history(sym, series, today)
+            if df is not None:
+                return _process_equity_df(sym, company, kind, df, today, "NSE India")
+
+        # Fallback: bhavcopy (uses cached load_nse_year)
+        try:
+            all_data = load_nse_year()
+            if not all_data.empty:
+                sym_all = all_data[all_data["SYMBOL"] == sym]
+                if not sym_all.empty:
+                    recent = None
+                    for offset in range(10):
+                        check  = today - timedelta(days=offset)
+                        day_df = sym_all[sym_all["_date"] == check]
+                        if not day_df.empty:
+                            recent = day_df.iloc[0]
+                            break
+                    if recent is None:
+                        lat = sym_all[sym_all["_date"] == sym_all["_date"].max()]
+                        if not lat.empty:
+                            recent = lat.iloc[0]
+                    if recent is not None:
+                        prev_close = float(recent.get("PREV_CLOSE") or 0)
+                        cur_price  = float(recent.get("CLOSE_PRICE") or 0)
+                        trade_date = recent["_date"]
+                        high_idx   = sym_all["HIGH_PRICE"].idxmax()
+                        low_idx    = sym_all["LOW_PRICE"].idxmin()
+                        wk_high    = float(sym_all.loc[high_idx, "HIGH_PRICE"])
+                        wk_high_d  = sym_all.loc[high_idx, "_date"]
+                        wk_low     = float(sym_all.loc[low_idx,  "LOW_PRICE"])
+                        wk_low_d   = sym_all.loc[low_idx,  "_date"]
+                        pw_start, pw_end = _get_prev_week_range(today)
+                        pw_df = sym_all[(sym_all["_date"] >= pw_start) & (sym_all["_date"] <= pw_end)]
+                        if not pw_df.empty:
+                            pw_idx = pw_df["HIGH_PRICE"].idxmax()
+                            prev_week_high    = round(float(pw_df.loc[pw_idx, "HIGH_PRICE"]), 2)
+                            prev_wk_high_date = pw_df.loc[pw_idx, "_date"]
+                        else:
+                            prev_week_high, prev_wk_high_date = None, None
+                        return make_row(
+                            sym, company, kind,
+                            prev_close, cur_price,
+                            wk_low, wk_low_d,
+                            wk_high, wk_high_d,
+                            prev_week_high, prev_wk_high_date,
+                            "NSE Bhavcopy", trade_date,
+                        )
+        except Exception:
+            pass
+        return None  # failed
+
+    # Parallel fetch (equity_history is one HTTP request per symbol)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        futures = {ex.submit(_fetch_one, s): s for s in symbols}
+        for fut, sym in futures.items():
+            try:
+                result = fut.result(timeout=30)
+                if result is not None:
+                    rows.append(result)
+                else:
+                    failed.append(sym.strip().upper())
+            except Exception:
+                failed.append(sym.strip().upper())
+
+    info = f"NSE India equity history — as of {today:%d-%b-%Y}"
+    return rows, failed, info
+
+
+def fetch_all(use_demo, on_progress, ref_date=None):
+    """Wrapper used by legacy Refresh Data flow. Delegates to fetch_symbols."""
+    today = ref_date or datetime.now().date()
     if use_demo:
         return pd.DataFrame(demo_rows(today), columns=COLUMNS), [], "DEMO data (not real prices)"
 
-    on_progress(0.05, "Downloading NSE bhavcopy data (cached for 20 h)…")
-    all_data = load_nse_year()
-    on_progress(0.90, "Computing prices and 52-week metrics…")
+    on_progress(0.05, "Fetching NSE REIT & InvIT data…")
+    syms = [e["symbol"] for e in SYMBOL_REGISTRY]
 
-    if all_data.empty:
-        return (
-            pd.DataFrame(columns=COLUMNS),
-            [e["symbol"] for e in SYMBOL_REGISTRY],
-            "NSE archive unavailable",
-        )
-
-    latest_date = all_data["_date"].max()
-    rows, failed = [], []
-    total = len(SYMBOL_REGISTRY)
-
-    for i, entry in enumerate(SYMBOL_REGISTRY, start=1):
-        sym     = entry["symbol"]
-        company = entry["name"]
-        kind    = entry["type"]
-        on_progress(0.90 + 0.10 * i / total, f"Processing {sym}…")
-
-        sym_all = all_data[all_data["SYMBOL"] == sym]
-        if sym_all.empty:
-            failed.append(f"{sym} ({company})")
-            continue
-
-        recent = None
-        for offset in range(10):
-            check  = today - timedelta(days=offset)
-            day_df = sym_all[sym_all["_date"] == check]
-            if not day_df.empty:
-                recent = day_df.iloc[0]
-                break
-
-        if recent is None:
-            latest_sym = sym_all[sym_all["_date"] == sym_all["_date"].max()]
-            if latest_sym.empty:
-                failed.append(f"{sym} ({company})")
-                continue
-            recent = latest_sym.iloc[0]
-
-        prev_close = recent["PREV_CLOSE"]
-        cur_price  = recent["CLOSE_PRICE"]
-        trade_date = recent["_date"]
-
-        high_idx  = sym_all["HIGH_PRICE"].idxmax()
-        low_idx   = sym_all["LOW_PRICE"].idxmin()
-        wk_high   = sym_all.loc[high_idx, "HIGH_PRICE"]
-        wk_high_d = sym_all.loc[high_idx, "_date"]
-        wk_low    = sym_all.loc[low_idx,  "LOW_PRICE"]
-        wk_low_d  = sym_all.loc[low_idx,  "_date"]
-
-        # Prev week high — highest HIGH_PRICE in last full Mon-Fri week
-        pw_start, pw_end = _get_prev_week_range(today)
-        pw_df = sym_all[(sym_all["_date"] >= pw_start) & (sym_all["_date"] <= pw_end)]
-        if not pw_df.empty:
-            pw_idx            = pw_df["HIGH_PRICE"].idxmax()
-            prev_week_high    = round(float(pw_df.loc[pw_idx, "HIGH_PRICE"]), 2)
-            prev_wk_high_date = pw_df.loc[pw_idx, "_date"]
-        else:
-            prev_week_high, prev_wk_high_date = None, None
-
-        rows.append(make_row(
-            sym, company, kind,
-            float(prev_close), float(cur_price),
-            float(wk_low),  wk_low_d,
-            float(wk_high), wk_high_d,
-            prev_week_high, prev_wk_high_date,
-            "NSE", trade_date,
-        ))
-
+    rows, failed, info = fetch_symbols(syms, ref_date=today)
     on_progress(1.0, "Done")
-    info = f"NSE bhavcopy — latest data: {latest_date:%d-%b-%Y}"
+
     return pd.DataFrame(rows, columns=COLUMNS), failed, info
-
-
-def fetch_symbols(symbols: list, ref_date=None) -> tuple:
-    """Scan user-supplied REIT/InvIT symbols from bhavcopy. Returns (rows, failed, info)."""
-    today    = ref_date or datetime.now().date()
-    all_data = load_nse_year()
-    if all_data.empty:
-        return [], [str(s) for s in symbols], "NSE archive unavailable"
-
-    name_map    = {e["symbol"]: (e["name"], e["type"]) for e in SYMBOL_REGISTRY}
-    latest_date = all_data["_date"].max()
-    rows, failed = [], []
-
-    for raw_sym in symbols:
-        sym     = str(raw_sym).strip().upper()
-        sym_all = all_data[all_data["SYMBOL"] == sym]
-        if sym_all.empty:
-            failed.append(sym)
-            continue
-
-        company, kind = name_map.get(sym, (sym, "REIT/InvIT"))
-
-        recent = None
-        for offset in range(10):
-            check  = today - timedelta(days=offset)
-            day_df = sym_all[sym_all["_date"] == check]
-            if not day_df.empty:
-                recent = day_df.iloc[0]
-                break
-        if recent is None:
-            lat = sym_all[sym_all["_date"] == sym_all["_date"].max()]
-            if lat.empty:
-                failed.append(sym)
-                continue
-            recent = lat.iloc[0]
-
-        prev_close = recent.get("PREV_CLOSE") or 0
-        cur_price  = recent.get("CLOSE_PRICE") or 0
-        trade_date = recent["_date"]
-
-        high_idx  = sym_all["HIGH_PRICE"].idxmax()
-        low_idx   = sym_all["LOW_PRICE"].idxmin()
-        wk_high   = sym_all.loc[high_idx, "HIGH_PRICE"]
-        wk_high_d = sym_all.loc[high_idx, "_date"]
-        wk_low    = sym_all.loc[low_idx,  "LOW_PRICE"]
-        wk_low_d  = sym_all.loc[low_idx,  "_date"]
-
-        pw_start, pw_end = _get_prev_week_range(today)
-        pw_df = sym_all[(sym_all["_date"] >= pw_start) & (sym_all["_date"] <= pw_end)]
-        if not pw_df.empty:
-            pw_idx            = pw_df["HIGH_PRICE"].idxmax()
-            prev_week_high    = round(float(pw_df.loc[pw_idx, "HIGH_PRICE"]), 2)
-            prev_wk_high_date = pw_df.loc[pw_idx, "_date"]
-        else:
-            prev_week_high, prev_wk_high_date = None, None
-
-        rows.append(make_row(
-            sym, company, kind,
-            float(prev_close), float(cur_price),
-            float(wk_low), wk_low_d,
-            float(wk_high), wk_high_d,
-            prev_week_high, prev_wk_high_date,
-            "NSE", trade_date,
-        ))
-
-    return rows, failed, f"NSE bhavcopy — latest: {latest_date:%d-%b-%Y}"
 
 
 # ----------------------------------------------------------- display helpers
@@ -368,14 +410,16 @@ def show_reit_table(df, empty_msg="No rows to show."):
         "% Change":          "{:+.2f}%",
         "52W Low":           "{:.2f}",
         "52W High":          "{:.2f}",
-        "52W Low Date":      "{:%d-%b-%Y}",
-        "52W High Date":     "{:%d-%b-%Y}",
-        "Current Date":      "{:%d-%b-%Y}",
     }
-    if "Prev Week High" in df.columns:
-        fmt["Prev Week High"]    = "{:.2f}"
-    if "Prev Wk High Date" in df.columns:
-        fmt["Prev Wk High Date"] = "{:%d-%b-%Y}"
+    for col, spec in [
+        ("52W Low Date",      "{:%d-%b-%Y}"),
+        ("52W High Date",     "{:%d-%b-%Y}"),
+        ("Current Date",      "{:%d-%b-%Y}"),
+        ("Prev Week High",    "{:.2f}"),
+        ("Prev Wk High Date", "{:%d-%b-%Y}"),
+    ]:
+        if col in df.columns:
+            fmt[col] = spec
 
     styler   = df.style
     cell_map = getattr(styler, "map", None) or styler.applymap
