@@ -1445,24 +1445,21 @@ def _load_etf_dma_session(s: dict) -> None:
     st.session_state.etf_dma_last_scan_symbols = [r.symbol for r in results]
 
 
-def _load_darvas_session(s: dict) -> None:
+def _load_darvas_session(s: dict, prefix: str = "darvas") -> None:
     raw = json.loads(s["results_json"])
-    st.session_state["darvas_data"]              = raw if isinstance(raw, list) else []
-    st.session_state["darvas_active_scan_name"]  = s["scan_name"]
-    st.session_state["darvas_last_fetched_at"]   = None
-    st.session_state["darvas_last_scan_symbols"] = [r.get("symbol", "") for r in (raw or [])]
-    # Snap the reference date picker to match the actual trading day of the restored data
-    # so the date picker and Trading Day metric are always in sync after a page refresh.
+    st.session_state[f"{prefix}_data"]              = raw if isinstance(raw, list) else []
+    st.session_state[f"{prefix}_active_scan_name"]  = s["scan_name"]
+    st.session_state[f"{prefix}_last_fetched_at"]   = None
+    st.session_state[f"{prefix}_last_scan_symbols"] = [r.get("symbol", "") for r in (raw or [])]
     _rdates = [r.get("ref_date") for r in (raw or []) if r.get("ref_date") and not r.get("error")]
     if _rdates:
         from collections import Counter as _C
         from datetime import date as _d
         try:
-            st.session_state["darvas_ref_date"] = _d.fromisoformat(_C(_rdates).most_common(1)[0][0])
+            st.session_state[f"{prefix}_ref_date"] = _d.fromisoformat(_C(_rdates).most_common(1)[0][0])
         except Exception:
             pass
-    # Clear auto-fetch cache so new symbols get fresh prices
-    st.session_state.pop("darvas_holdings_live_prices", None)
+    st.session_state.pop(f"{prefix}_holdings_live_prices", None)
 
 
 def _load_reit_session(s: dict) -> None:
@@ -11770,7 +11767,7 @@ def _render_etf_dma_table(data: list) -> None:
 
 
 
-def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
+def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None, prefix: str = "darvas") -> None:
     """Fetch Darvas Box data via yfinance (thread-safe, no NSE session needed)."""
     import threading, math
 
@@ -11994,14 +11991,14 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
             )
 
     slot.empty()
-    st.session_state["darvas_data"]              = [r for r in results if r is not None]
-    st.session_state["darvas_last_fetched_at"]   = _now_ist()
-    st.session_state["darvas_last_scan_symbols"] = symbols
-    st.session_state["darvas_active_scan_name"]  = scan_name
-    st.session_state.pop("darvas_holdings_live_prices", None)  # force price refresh
+    st.session_state[f"{prefix}_data"]              = [r for r in results if r is not None]
+    st.session_state[f"{prefix}_last_fetched_at"]   = _now_ist()
+    st.session_state[f"{prefix}_last_scan_symbols"] = symbols
+    st.session_state[f"{prefix}_active_scan_name"]  = scan_name
+    st.session_state.pop(f"{prefix}_holdings_live_prices", None)
 
 
-def _render_advanced_darvas_range(open_buy_rows: list) -> None:
+def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas") -> None:
     """
     'Advanced Darvas Box Range' section — shown between Open Positions and
     All Transactions in the Darvas Box holdings tab.
@@ -12013,7 +12010,7 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
     dark = st.session_state.get("dark_mode", False)
 
     # Build prev_week_high lookup from screener session state
-    _screener = st.session_state.get("darvas_data", [])
+    _screener = st.session_state.get(f"{prefix}_data", [])
     _pwh_map  = {d.get("symbol", ""): d.get("prev_week_high") for d in _screener if d.get("symbol")}
 
     with st.expander("📊 Advanced Darvas Box Range", expanded=True):
@@ -12297,7 +12294,8 @@ def _render_advanced_darvas_range(open_buy_rows: list) -> None:
                         st.rerun()
 
 
-def _render_darvas_box() -> None:
+def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Darvas Box",
+                       scan_type: str = "darvas", holdings_key: str = "darvas_equity") -> None:
     """Darvas Box methodology screener tab."""
     import math
 
@@ -12308,7 +12306,7 @@ def _render_darvas_box() -> None:
     val_c    = "#f1f5f9" if dark else "#0f172a"
 
     # Auto-restore last saved scan on page load / refresh
-    _auto_restore_scan("darvas_data", _load_darvas_session, "darvas")
+    _auto_restore_scan(f"{prefix}_data", lambda s: _load_darvas_session(s, prefix), scan_type)
 
     st.markdown(
         f"<p style='color:{lbl_c};font-size:0.9rem;margin-bottom:0.5rem;'>"
@@ -12320,19 +12318,19 @@ def _render_darvas_box() -> None:
     # ── Reference date ────────────────────────────────────────────────────────
     from datetime import date as _date_cls
     today = _date_cls.today()
-    if st.session_state.pop("_live_pending_darvas", False):
-        st.session_state["darvas_date_picker"] = today
+    if st.session_state.pop(f"_live_pending_{prefix}", False):
+        st.session_state[f"{prefix}_date_picker"] = today
     dcol1, dcol2 = st.columns([2, 5])
     with dcol1:
-        saved_date   = st.session_state.get("darvas_ref_date") or today
+        saved_date   = st.session_state.get(f"{prefix}_ref_date") or today
         ref_date_val = st.date_input(
             "Reference Date",
             value=saved_date,
             max_value=today,
             help="Darvas Box data is calculated as of this date. Weekends / market holidays automatically fall back to the previous available trading day.",
-            key="darvas_date_picker",
+            key=f"{prefix}_date_picker",
         )
-        st.session_state.darvas_ref_date = ref_date_val
+        st.session_state[f"{prefix}_ref_date"] = ref_date_val
     with dcol2:
         st.markdown(
             "<p style='color:gray;font-size:0.85rem;margin-top:1.9rem;'>"
@@ -12352,71 +12350,71 @@ def _render_darvas_box() -> None:
             placeholder="Single stock:  RELIANCE\nMultiple:  RELIANCE, INFY, TCS\nOne per line also works",
             height=100,
             label_visibility="collapsed",
-            key="darvas_manual_input",
+            key=f"{prefix}_manual_input",
         )
         c1, c2 = st.columns([1, 5])
         with c1:
-            scan_btn = st.button("🔍 Scan", type="primary", use_container_width=True, key="darvas_scan_m")
+            scan_btn = st.button("🔍 Scan", type="primary", use_container_width=True, key=f"{prefix}_scan_m")
         with c2:
             st.caption("Use NSE symbols (equity stocks). Data fetched via NSE/Yahoo Finance.")
         if scan_btn and txt.strip():
-            st.session_state["_darvas_pending_scan_name"] = (
-                f"Darvas Box — {_now_ist().strftime('%d %b %H:%M')}"
+            st.session_state[f"_{prefix}_pending_scan_name"] = (
+                f"{label} — {_now_ist().strftime('%d %b %H:%M')}"
             )
             symbols = _parser.parse_text_input(txt)
 
     with tab_file:
         up = st.file_uploader(
             "Upload CSV / Excel / TXT", type=["csv", "xlsx", "xls", "txt"],
-            label_visibility="collapsed", key="darvas_file_uploader",
+            label_visibility="collapsed", key=f"{prefix}_file_uploader",
         )
         c1, c2, c3 = st.columns([1, 1, 4])
         with c1:
-            scan_f = st.button("🔍 Scan File", type="primary", use_container_width=True, key="darvas_scan_f")
+            scan_f = st.button("🔍 Scan File", type="primary", use_container_width=True, key=f"{prefix}_scan_f")
         with c2:
             _samp = pd.DataFrame({"symbol": ["RELIANCE", "INFY", "TCS", "HDFCBANK", "WIPRO"]})
             st.download_button(
                 "📥 Sample", _samp.to_csv(index=False).encode(),
-                "sample_darvas.csv", "text/csv", key="darvas_sample_dl",
+                "sample_darvas.csv", "text/csv", key=f"{prefix}_sample_dl",
             )
         with c3:
             st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
         if scan_f and up:
-            st.session_state["_darvas_pending_scan_name"] = up.name
+            st.session_state[f"_{prefix}_pending_scan_name"] = up.name
             symbols = _parser.parse_file(up)
             if not symbols:
                 st.warning("⚠️ No valid symbols found in file.")
 
     # ── Trigger fetch ─────────────────────────────────────────────────────────
     if symbols:
-        scan_name = st.session_state.pop("_darvas_pending_scan_name", "Darvas Box")
+        scan_name = st.session_state.pop(f"_{prefix}_pending_scan_name", label)
         st.markdown(
-            f"**Fetching Darvas data for {len(symbols)} symbol(s):** "
+            f"**Fetching {label} data for {len(symbols)} symbol(s):** "
             f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
         )
-        _do_darvas_fetch(symbols, scan_name, ref_date=ref_date_val)
+        _do_darvas_fetch(symbols, scan_name, ref_date=ref_date_val, prefix=prefix)
 
     # ── Refresh trigger ───────────────────────────────────────────────────────
-    if st.session_state.get("darvas_do_refresh"):
-        st.session_state.darvas_do_refresh = False
-        syms = st.session_state.get("darvas_last_scan_symbols") or [
-            d["symbol"] for d in st.session_state.get("darvas_data", [])
+    if st.session_state.get(f"{prefix}_do_refresh"):
+        st.session_state[f"{prefix}_do_refresh"] = False
+        syms = st.session_state.get(f"{prefix}_last_scan_symbols") or [
+            d["symbol"] for d in st.session_state.get(f"{prefix}_data", [])
         ]
         if syms:
-            _do_darvas_fetch(syms, st.session_state.get("darvas_active_scan_name") or "Darvas Box",
-                             ref_date=ref_date_val)
+            _do_darvas_fetch(syms, st.session_state.get(f"{prefix}_active_scan_name") or label,
+                             ref_date=ref_date_val, prefix=prefix)
     # ── Results ───────────────────────────────────────────────────────────────
-    data = st.session_state.get("darvas_data", [])
+    data = st.session_state.get(f"{prefix}_data", [])
     if not data:
         return
 
-    fetched_at = st.session_state.get("darvas_last_fetched_at")
+    fetched_at = st.session_state.get(f"{prefix}_last_fetched_at")
     valid      = [d for d in data if not d.get("error")]
     errors     = [d for d in data if d.get("error")]
-    _dsn       = st.session_state.get("darvas_active_scan_name", "")
+    _dsn       = st.session_state.get(f"{prefix}_active_scan_name", "")
 
     # ── Collapsible "Darvas Box Strategy" section ─────────────────────────────
-    with st.expander("📦 Darvas Box Strategy", expanded=True):
+    with st.expander(f"📦 {label} Strategy", expanded=True):
 
         _dsn_display = _dsn.rsplit(".", 1)[0] if _dsn and "." in _dsn else _dsn
         if _dsn_display:
@@ -12443,19 +12441,19 @@ def _render_darvas_box() -> None:
 
         rb1, rb2, rb3, rb4 = st.columns([1, 1, 1, 3])
         with rb1:
-            if st.button("💾 Save", use_container_width=True, key="darvas_save_btn",
+            if st.button("💾 Save", use_container_width=True, key=f"{prefix}_save_btn",
                          help="Save current results to your account"):
                 if data and st.session_state.get("user"):
                     _u = st.session_state.user["phone_number"]
-                    _n = _dsn or "Darvas Box"
-                    _save_scan(_u, _n, data, scan_type="darvas")
+                    _n = _dsn or label
+                    _save_scan(_u, _n, data, scan_type=scan_type)
                     st.toast("✅ Saved! Data will auto-load on your next login.", icon="💾")
         with rb2:
-            if st.button("🔄 Refresh", use_container_width=True, key="darvas_refresh_btn"):
-                st.session_state.darvas_do_refresh = True
+            if st.button("🔄 Refresh", use_container_width=True, key=f"{prefix}_refresh_btn"):
+                st.session_state[f"{prefix}_do_refresh"] = True
                 st.rerun()
         with rb3:
-            _live_btn("darvas", "darvas_do_refresh", "darvas_live_btn")
+            _live_btn(prefix, f"{prefix}_do_refresh", f"{prefix}_live_btn")
         with rb4:
             if _is_market_open():
                 st.success("🟢 **MARKET OPEN** — Live fetches real-time NSE prices.")
@@ -12475,12 +12473,12 @@ def _render_darvas_box() -> None:
             invest_amt = st.number_input(
                 "💰 Amount to Invest (₹)",
                 min_value=0.0,
-                value=float(st.session_state.get("darvas_invest_amt", 30000)),
+                value=float(st.session_state.get(f"{prefix}_invest_amt", 30000)),
                 step=1000.0,
                 format="%.2f",
-                key="darvas_invest_input",
+                key=f"{prefix}_invest_input",
             )
-            st.session_state["darvas_invest_amt"] = invest_amt
+            st.session_state[f"{prefix}_invest_amt"] = invest_amt
 
         gtt_amt = invest_amt / 10 if invest_amt else 0.0
 
@@ -12508,12 +12506,12 @@ def _render_darvas_box() -> None:
         st.markdown("<br>", unsafe_allow_html=True)
 
         # Results table (collapsible)
-        with st.expander(f"📊 Darvas Box Screener Results ({len(data)} stocks)", expanded=True):
+        with st.expander(f"📊 {label} Screener Results ({len(data)} stocks)", expanded=True):
             # Build Accumulate lookup from darvas_equity holdings (open positions)
             _acc_buy_price: dict = {}
             if st.session_state.get("user"):
                 _acc_phone = st.session_state.user["phone_number"]
-                _acc_hlds  = db.get_holdings(_acc_phone, "darvas_equity")
+                _acc_hlds  = db.get_holdings(_acc_phone, holdings_key)
                 _acc_open  = [h for h in _acc_hlds
                               if h.get("transaction_type", "BUY") == "BUY"
                               and (h.get("remaining_qty") or 0) > 0.0001]
@@ -14036,25 +14034,28 @@ All prices fetched from **NSE India** via equity_history API (series RR for REIT
 def render_nicolas_darvas():
     """Nicolas Darvas Box Strategy: full Darvas scanner + REIT & InvIT tracker."""
     st.markdown("## 📦 Nicolas Darvas Box Strategy")
-    _tab_darvas, _tab_darvas_h, _tab_reit, _tab_reit_h, _tab_reit_ref = st.tabs([
+    _tab_darvas, _tab_darvas_h, _tab_reit, _tab_reit_h, _tab_reit_ref, _tab_nn50, _tab_nn50_h = st.tabs([
         "📦 NIFTY50 Darvas Box Strategy",
         "📂 NIFTY50 Darvas Box Holdings",
         "🏢 REIT & InvIT Darvas Box Strategy",
         "📂 REIT & InvIT Darvas Box Holdings",
         "🏠 REIT & InvIT Reference",
+        "📦 NIFTYNEXT50 Darvas Box Strategy",
+        "📂 NIFTYNEXT50 Darvas Box Holdings",
     ])
     with _tab_darvas:
-        _render_darvas_box()
+        _render_darvas_box(prefix="darvas", label="NIFTY50 Darvas Box",
+                           scan_type="darvas", holdings_key="darvas_equity")
     with _tab_darvas_h:
         st.markdown(
             "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
-            "Track your Darvas Box positions — add BUY entries and record SELL "
+            "Track your NIFTY50 Darvas Box positions — add BUY entries and record SELL "
             "transactions based on the screener recommendations above.</p>",
             unsafe_allow_html=True,
         )
         _render_holdings_tab(
             "darvas_equity",
-            after_open_positions_fn=_render_advanced_darvas_range,
+            after_open_positions_fn=lambda rows: _render_advanced_darvas_range(rows, prefix="darvas"),
             wrap_transactions=True,
         )
     with _tab_reit:
@@ -14069,6 +14070,21 @@ def render_nicolas_darvas():
         _render_holdings_tab("reits_invits")
     with _tab_reit_ref:
         render_reit_reference()
+    with _tab_nn50:
+        _render_darvas_box(prefix="darvas_nn50", label="NIFTYNEXT50 Darvas Box",
+                           scan_type="darvas_nn50", holdings_key="darvas_equity_nn50")
+    with _tab_nn50_h:
+        st.markdown(
+            "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
+            "Track your NIFTYNEXT50 Darvas Box positions — add BUY entries and record SELL "
+            "transactions based on the screener recommendations above.</p>",
+            unsafe_allow_html=True,
+        )
+        _render_holdings_tab(
+            "darvas_equity_nn50",
+            after_open_positions_fn=lambda rows: _render_advanced_darvas_range(rows, prefix="darvas_nn50"),
+            wrap_transactions=True,
+        )
 
 
 # ── REIT & InvIT Reference Tracker (pure bhavcopy, exact reference logic) ────
