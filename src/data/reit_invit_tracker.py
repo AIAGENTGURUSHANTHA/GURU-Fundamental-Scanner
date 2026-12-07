@@ -396,9 +396,13 @@ def fetch_symbols(symbols: list, ref_date=None) -> tuple:
             if _q52w:
                 break
 
-        if _q52w and _q52w.get("cur_price"):
-            cur_price  = _q52w["cur_price"]
-            prev_close = _q52w.get("prev_close") or cur_price
+        # On weekends/holidays lastPrice is null — use prev_close as cur_price fallback
+        _qcur  = _q52w.get("cur_price")  if _q52w else None
+        _qprev = _q52w.get("prev_close") if _q52w else None
+
+        if _q52w and _q52w.get("wk_high") and _q52w.get("wk_low") and (_qcur or _qprev):
+            cur_price  = _qcur or _qprev
+            prev_close = _qprev or cur_price
             wk_high    = _q52w["wk_high"]
             wk_high_d  = _q52w["wk_high_d"]
             wk_low     = _q52w["wk_low"]
