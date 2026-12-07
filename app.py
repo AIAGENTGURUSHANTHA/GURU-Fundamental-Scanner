@@ -2933,7 +2933,6 @@ section[data-testid="stSidebar"] .stButton > button p {
         tt_type       = "primary" if active == "turtle_trading"         else "secondary"
         etf_strat_type = "primary" if active == "etf_strategy"          else "secondary"
         nd_type        = "primary" if active == "nicolas_darvas"         else "secondary"
-        rr_type        = "primary" if active == "reit_reference"          else "secondary"
         holdings_type  = "primary" if active == "my_holdings"           else "secondary"
         gss_type       = "primary" if active == "general_strategy"      else "secondary"
         firstok_type   = "primary" if active == "firstok_holdings"      else "secondary"
@@ -2952,9 +2951,6 @@ section[data-testid="stSidebar"] .stButton > button p {
         with st.expander("📂 Strategies", expanded=_nav_expanded):
             if st.button("📦 Nicolas Darvas Box Strategy", use_container_width=True, type=nd_type,       key="nav_nd"):
                 st.session_state.section = "nicolas_darvas"
-                st.rerun()
-            if st.button("🏠 REIT & InvIT Reference",      use_container_width=True, type=rr_type,        key="nav_rr"):
-                st.session_state.section = "reit_reference"
                 st.rerun()
             if st.button("📊 ALL ETF STRATEGY",          use_container_width=True, type=etf_strat_type, key="nav_etf_strat"):
                 st.session_state.section = "etf_strategy"
