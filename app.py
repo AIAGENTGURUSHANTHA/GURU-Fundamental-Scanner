@@ -265,7 +265,7 @@ def _init():
     _valid_sections = {
         "fundamentals", "technicals", "guru_smart_business",
         "base_price_screener", "rsi_screener", "turtle_trading",
-        "etf_strategy", "nicolas_darvas",
+        "etf_strategy", "nicolas_darvas", "reit_reference",
         "my_holdings", "paiso_ka_jungle", "admin",
     }
     _qsec = st.query_params.get("_p", "")
@@ -2876,6 +2876,7 @@ section[data-testid="stSidebar"] .stButton > button p {
         tt_type       = "primary" if active == "turtle_trading"         else "secondary"
         etf_strat_type = "primary" if active == "etf_strategy"          else "secondary"
         nd_type        = "primary" if active == "nicolas_darvas"         else "secondary"
+        rr_type        = "primary" if active == "reit_reference"          else "secondary"
         holdings_type  = "primary" if active == "my_holdings"           else "secondary"
         gss_type       = "primary" if active == "general_strategy"      else "secondary"
         firstok_type   = "primary" if active == "firstok_holdings"      else "secondary"
@@ -2894,6 +2895,9 @@ section[data-testid="stSidebar"] .stButton > button p {
         with st.expander("📂 Strategies", expanded=_nav_expanded):
             if st.button("📦 Nicolas Darvas Box Strategy", use_container_width=True, type=nd_type,       key="nav_nd"):
                 st.session_state.section = "nicolas_darvas"
+                st.rerun()
+            if st.button("🏠 REIT & InvIT Reference",      use_container_width=True, type=rr_type,        key="nav_rr"):
+                st.session_state.section = "reit_reference"
                 st.rerun()
             if st.button("📊 ALL ETF STRATEGY",          use_container_width=True, type=etf_strat_type, key="nav_etf_strat"):
                 st.session_state.section = "etf_strategy"
@@ -14003,6 +14007,217 @@ def render_nicolas_darvas():
         _render_reit_invit_tracker()
 
 
+# ── REIT & InvIT Reference Tracker (pure bhavcopy, exact reference logic) ────
+
+def render_reit_reference():
+    """
+    Standalone REIT & InvIT Reference Tracker.
+    Replicates the reference app exactly: pure NSE bhavcopy, no equity_history,
+    5 parallel workers, All / REITs / InvITs / Green zone / Red zone / Help tabs.
+    """
+    from src.data import reit_reference_tracker as _rrt
+
+    st.markdown("## 🏠 REIT & InvIT Reference Tracker")
+    st.caption(
+        "🟢 **GREEN** – 52-week low date is more recent than the 52-week high.   "
+        "🔴 **RED** – 52-week high date is more recent than the 52-week low.   "
+        "All data sourced exclusively from **NSE bhavcopy** (official NSE end-of-day prices)."
+    )
+
+    # ── Session state ─────────────────────────────────────────────────────────
+    st.session_state.setdefault("rr_df",         None)
+    st.session_state.setdefault("rr_raw_df",     None)
+    st.session_state.setdefault("rr_failed",     [])
+    st.session_state.setdefault("rr_info",       "")
+    st.session_state.setdefault("rr_fetched_at", "")
+    st.session_state.setdefault("rr_want_fetch", True)
+    st.session_state.setdefault("rr_use_demo",   False)
+
+    # ── Controls row ──────────────────────────────────────────────────────────
+    _c1, _c2, _c3, _c4 = st.columns([1, 1, 2, 2])
+    with _c1:
+        if st.button("🔄 Refresh Data", key="rr_refresh", type="primary", use_container_width=True):
+            _rrt.load_nse_year_ref.clear()
+            st.session_state.rr_want_fetch = True
+            st.rerun()
+    with _c2:
+        demo_val = st.checkbox("Demo mode", key="rr_demo", value=st.session_state.rr_use_demo)
+        if demo_val != st.session_state.rr_use_demo:
+            st.session_state.rr_use_demo   = demo_val
+            st.session_state.rr_want_fetch = True
+            st.rerun()
+    with _c3:
+        rr_search = st.text_input("🔍 Search symbol / company", placeholder="e.g. Embassy, REIT…", key="rr_search")
+    with _c4:
+        rr_sort = st.selectbox(
+            "Sort by",
+            [
+                "52W High Date (oldest first)",
+                "Zone",
+                "Symbol",
+                "% Change (high to low)",
+                "% Change (low to high)",
+            ],
+            key="rr_sort",
+        )
+
+    # ── Fetch ─────────────────────────────────────────────────────────────────
+    if st.session_state.rr_want_fetch:
+        _bar = st.progress(0.0, text="Connecting to NSE archives…")
+        try:
+            _df_new, _failed, _info = _rrt.fetch_all_ref(
+                st.session_state.rr_use_demo,
+                lambda frac, txt: _bar.progress(min(frac, 1.0), text=txt),
+            )
+            st.session_state.rr_df         = _df_new
+            st.session_state.rr_failed     = _failed
+            st.session_state.rr_info       = _info
+            st.session_state.rr_fetched_at = datetime.now().strftime("%d-%b-%Y %H:%M:%S")
+            st.session_state.rr_raw_df     = None if st.session_state.rr_use_demo else _rrt.load_nse_year_ref()
+        except Exception as _exc:
+            st.session_state.rr_info = f"Fetch error: {_exc}"
+        finally:
+            st.session_state.rr_want_fetch = False
+            _bar.empty()
+
+    _df_all   = st.session_state.rr_df
+    _has_data = _df_all is not None and not _df_all.empty
+
+    if st.session_state.rr_fetched_at:
+        st.caption(
+            f"⏱ Last fetched: {st.session_state.rr_fetched_at}"
+            f"   •   {st.session_state.rr_info}"
+        )
+    if st.session_state.rr_failed:
+        st.warning("Could not fetch: " + ", ".join(st.session_state.rr_failed))
+    if not _has_data:
+        st.info("No data yet — click **Refresh Data** above.")
+        return
+
+    # ── Search & sort ─────────────────────────────────────────────────────────
+    _view = _rrt.prepare(_df_all)
+    if rr_search:
+        _q    = rr_search.strip()
+        _mask = (
+            _view["Symbol"].str.contains(_q, case=False, na=False) |
+            _view["Company Name"].str.contains(_q, case=False, na=False)
+        )
+        _view = _view[_mask]
+
+    if rr_sort == "52W High Date (oldest first)":
+        _view = _view.sort_values("52W High Date", ascending=True, na_position="last")
+    elif rr_sort == "% Change (high to low)":
+        _view = _view.sort_values("% Change", ascending=False)
+    elif rr_sort == "% Change (low to high)":
+        _view = _view.sort_values("% Change", ascending=True)
+    elif rr_sort == "Zone":
+        _zo = {"GREEN": 0, "RED": 1, "NEUTRAL": 2, "N/A": 3}
+        _view = (
+            _view.assign(_zr=_view["Zone"].map(_zo))
+                 .sort_values(["_zr", "Symbol"])
+                 .drop(columns="_zr")
+        )
+    else:
+        _view = _view.sort_values("Symbol")
+
+    # ── Download buttons ──────────────────────────────────────────────────────
+    _stamp = datetime.now().strftime("%Y%m%d_%H%M")
+    _dl1, _dl2, _dl3, _ = st.columns([1, 1, 1, 3])
+    with _dl1:
+        st.download_button(
+            "⬇ CSV",
+            data=_view.to_csv(index=False).encode("utf-8"),
+            file_name=f"reit_invit_ref_{_stamp}.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+    with _dl2:
+        st.download_button(
+            "⬇ Excel",
+            data=_rrt.to_excel_bytes(_view),
+            file_name=f"reit_invit_ref_{_stamp}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True,
+        )
+    _raw_df = st.session_state.get("rr_raw_df")
+    if _raw_df is not None and not _raw_df.empty:
+        with _dl3:
+            st.download_button(
+                "⬇ Raw Bhavcopy",
+                data=_rrt.raw_to_csv_bytes(_raw_df),
+                file_name=f"bhavcopy_raw_{_stamp}.csv",
+                mime="text/csv",
+                use_container_width=True,
+                help="Complete bhavcopy for all 11 symbols — one row per symbol per trading day.",
+            )
+
+    # ── Tabs ──────────────────────────────────────────────────────────────────
+    _n_all   = len(_view)
+    _n_reit  = int((_view["Type"] == "REIT").sum())
+    _n_invit = int((_view["Type"] == "InvIT").sum())
+    _n_green = int((_view["Zone"] == "GREEN").sum())
+    _n_red   = int((_view["Zone"] == "RED").sum())
+
+    _t_all, _t_reit, _t_invit, _t_green, _t_red, _t_help = st.tabs([
+        f"📊 All ({_n_all})",
+        f"🏢 REITs ({_n_reit})",
+        f"⚡ InvITs ({_n_invit})",
+        f"🟢 Green zone ({_n_green})",
+        f"🔴 Red zone ({_n_red})",
+        "ℹ Help",
+    ])
+
+    with _t_all:
+        _rrt.show_table(_view, "No data yet.")
+    with _t_reit:
+        _rrt.show_table(_view[_view["Type"] == "REIT"], "No REITs to show.")
+    with _t_invit:
+        _rrt.show_table(_view[_view["Type"] == "InvIT"], "No InvITs to show.")
+    with _t_green:
+        _rrt.show_table(_view[_view["Zone"] == "GREEN"], "No instruments in the green zone.")
+    with _t_red:
+        _rrt.show_table(_view[_view["Zone"] == "RED"], "No instruments in the red zone.")
+    with _t_help:
+        st.markdown("""
+**Data source**
+
+All prices and 52-week metrics come exclusively from the
+**NSE bhavcopy** (official NSE end-of-day market data), downloaded from:
+`nsearchives.nseindia.com`
+
+The app downloads ~260 daily files (the past year of trading days) in
+parallel on first load, then caches the result for 20 hours. Click
+**Refresh Data** to force a fresh download.
+
+**Instruments tracked (all from NSE bhavcopy)**
+
+| Symbol | Company | Series |
+|--------|---------|--------|
+| EMBASSY | Embassy Office Parks REIT | RR |
+| KRT | Knowledge Realty Trust | RR |
+| BIRET | Brookfield India Real Estate Trust | RR |
+| NXST | Nexus Select Trust | RR |
+| MINDSPACE | Mindspace Business Parks REIT | RR |
+| BAGMANE | Bagmane Prime Office REIT | RR |
+| INDIGRID | IndiGrid Infrastructure Trust | IV |
+| CUBEINVIT | Cube Highways Trust | IV |
+| IRBINVIT | IRB InvIT Fund | IV |
+| PGINVIT | PowerGrid Infrastructure Investment Trust | IV |
+| NHIT | National Highways Infra Trust | IV |
+
+**Price columns**
+- **Open / Previous Close / Current Price** — from the most recent trading day's bhavcopy
+- **52W Low / High** — min/max of daily high–low prices over the past 365 days
+- **52W Low Date / High Date** — the exact trading day those extremes occurred
+
+**Zone rule**
+- 52-week low date more recent than 52-week high date → 🟢 GREEN
+- 52-week high date more recent than 52-week low date → 🔴 RED
+
+*For information only. Not investment advice.*
+""")
+
+
 # ── Page banner ───────────────────────────────────────────────────────────────
 
 _SECTION_INFO = {
@@ -14024,6 +14239,7 @@ _SECTION_INFO = {
     "paiso_ka_jungle":     ("🌳 Firstock Paiso Ka Jungle",    "Firstock brokerage portfolio overview",                     ["Firstock", "Portfolio"]),
     "admin":               ("⚙️ Admin Panel",                 "User management and system administration",                 ["Admin"]),
     "nicolas_darvas":      ("📦 Nicolas Darvas Box Strategy", "Darvas Box screener + NSE REIT & InvIT tracker", ["Darvas", "REIT", "InvIT"]),
+    "reit_reference":      ("🏠 REIT & InvIT Reference",      "Pure NSE bhavcopy REIT/InvIT tracker — reference implementation", ["Bhavcopy", "REIT", "InvIT"]),
 }
 
 
@@ -14082,5 +14298,7 @@ else:
         render_paiso_ka_jungle()
     elif section == "nicolas_darvas":
         render_nicolas_darvas()
+    elif section == "reit_reference":
+        render_reit_reference()
     elif section == "admin" and st.session_state.user and st.session_state.user.get("is_admin"):
         render_admin()
