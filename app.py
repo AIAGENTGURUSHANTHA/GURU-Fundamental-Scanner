@@ -3456,11 +3456,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                     db.delete_scan_session(s["id"], user_phone)
                                     st.rerun()
                     else:
-                        _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="reit")
-                        if _sh:
-                            st.caption("📌 Admin default data loaded automatically.")
-                        else:
-                            st.caption("No REIT & InvIT scans saved yet.")
+                        st.caption("No REIT & InvIT scans saved yet.")
             st.markdown("---")
 
         if user.get("is_admin"):
@@ -13654,8 +13650,6 @@ def _render_reit_invit_tracker():
     st.session_state.setdefault("reit_fetched_at",        None)
     st.session_state.setdefault("reit_do_refresh",        False)
     st.session_state.setdefault("reit_ref_date",          None)
-
-    _auto_restore_scan("reit_data", _load_reit_session, "reit")
 
     st.markdown(
         f"<p style='color:{lbl_c};font-size:0.9rem;margin-bottom:0.5rem;'>"
