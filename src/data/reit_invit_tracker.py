@@ -225,17 +225,19 @@ def _get_nse_52w(sym: str, series: str) -> dict | None:
             )
             r = sess.get(url, headers={**_h, "Referer": f"https://{base}/"}, timeout=8)
             if r.status_code == 200:
-                j   = r.json()
-                eq  = (j.get("equityResponse") or [{}])[0]
-                pi  = eq.get("priceInfo") or {}
-                trd = ((eq.get("marketDeptOrderBook") or {}).get("tradeInfo") or {})
-                wh  = _sf(pi.get("yearHigh"))
-                wl  = _sf(pi.get("yearLow"))
+                j    = r.json()
+                eq   = (j.get("equityResponse") or [{}])[0]
+                pi   = eq.get("priceInfo") or {}
+                trd  = eq.get("tradeInfo") or {}
+                meta = eq.get("metaData") or {}
+                wh   = _sf(pi.get("yearHigh"))
+                wl   = _sf(pi.get("yearLow"))
                 if wh and wl:
-                    cur  = (_sf(trd.get("lastPrice")) or _sf(pi.get("lastPrice"))
-                            or _sf(pi.get("close")))
-                    prev = (_sf(trd.get("previousPrice")) or _sf(trd.get("previousClose"))
-                            or _sf(pi.get("previousClose")))
+                    cur  = (_sf(trd.get("lastPrice"))
+                            or _sf(meta.get("closePrice"))
+                            or _sf(meta.get("lastPrice")))
+                    prev = (_sf(meta.get("previousClose"))
+                            or _sf(trd.get("previousPrice")))
                     return {
                         "wk_high":    wh,  "wk_high_d": _pd(pi.get("yearHightDt")),
                         "wk_low":     wl,  "wk_low_d":  _pd(pi.get("yearLowDt")),
