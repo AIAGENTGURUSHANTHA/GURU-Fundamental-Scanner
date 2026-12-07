@@ -469,6 +469,22 @@ class DatabaseManager:
                 return True
         return False
 
+    def delete_scan_sessions_by_type(self, user_phone: str, scan_type: str) -> int:
+        """Delete all scan sessions of a given type for a user. Returns count deleted."""
+        with self.get_session() as session:
+            rows = (
+                session.query(ScanSession)
+                .filter(
+                    ScanSession.user_phone == user_phone,
+                    ScanSession.scan_type == scan_type,
+                )
+                .all()
+            )
+            count = len(rows)
+            for row in rows:
+                session.delete(row)
+        return count
+
     # ── Holdings operations ──────────────────────────────────────────────────
 
     def add_holding(self, user_phone: str, asset_type: str, data: Dict[str, Any]) -> int:

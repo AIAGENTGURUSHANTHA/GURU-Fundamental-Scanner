@@ -13702,6 +13702,7 @@ def _render_reit_invit_tracker():
     # ── Refresh trigger ───────────────────────────────────────────────────────
     if st.session_state.get("reit_do_refresh"):
         st.session_state.reit_do_refresh = False
+        st.session_state["_reit_session_fetched"] = True  # prevents double-fetch below
         syms = st.session_state.get("reit_last_scan_symbols") or _default_syms
         _do_reit_fetch(
             syms,
@@ -13757,9 +13758,15 @@ def _render_reit_invit_tracker():
                     _save_scan(_u, _n, data, scan_type="reit")
                     st.toast("✅ Saved! Data will auto-load on your next login.", icon="💾")
         with rb2:
-            if st.button("🔄 Refresh", use_container_width=True, key="reit_refresh_btn"):
+            if st.button("🔄 Refresh & Clear", use_container_width=True, key="reit_refresh_btn",
+                         help="Delete old saved entries, clear bhavcopy cache, and fetch fresh NSE data"):
+                if st.session_state.get("user"):
+                    db.delete_scan_sessions_by_type(
+                        st.session_state.user["phone_number"], "reit"
+                    )
                 _nd.load_nse_year.clear()
                 st.session_state.pop("_reit_session_fetched", None)
+                st.session_state["reit_data"] = []
                 st.session_state.reit_do_refresh = True
                 st.rerun()
         with rb3:
