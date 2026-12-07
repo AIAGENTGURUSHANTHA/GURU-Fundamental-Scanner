@@ -583,10 +583,12 @@ _FMT = {
 }
 
 
-def show_table(df: pd.DataFrame, empty_msg: str = "No rows to show."):
+def show_table(df: pd.DataFrame, empty_msg: str = "No rows to show.", key_prefix: str = "ref"):
     if df.empty:
         st.info(empty_msg)
         return
+
+    df = df.reset_index(drop=True)
 
     c1, c2, c3 = st.columns(3)
     c1.metric("Total",          len(df))
@@ -599,7 +601,34 @@ def show_table(df: pd.DataFrame, empty_msg: str = "No rows to show."):
     cell_map = getattr(styler, "map", None) or styler.applymap
     styler   = cell_map(_style_pct,  subset=["% Change"])
     styler   = styler.format(_FMT, na_rep="-")
-    st.dataframe(styler, hide_index=True, use_container_width=True)
+    evt = st.dataframe(styler, hide_index=True, use_container_width=True,
+                       on_select="rerun", selection_mode="single-row",
+                       key=f"{key_prefix}_tbl")
+
+    _sr = evt.selection.rows if hasattr(evt, "selection") else []
+    _ss = df.iloc[_sr[0]]["Symbol"] if _sr else None
+    _nc1, _nc2, _nc3 = st.columns(3)
+    if _ss:
+        with _nc1:
+            st.link_button("📈 NSE Chart",
+                           f"https://www.nseindia.in/get-quotes/equity?symbol={_ss}",
+                           use_container_width=True, type="primary")
+        with _nc2:
+            st.link_button("📊 TradingView",
+                           f"https://in.tradingview.com/chart/?symbol=NSE%3A{_ss}&interval=D",
+                           use_container_width=True)
+        with _nc3:
+            st.link_button("🔍 Screener.in",
+                           f"https://www.screener.in/company/{_ss}/",
+                           use_container_width=True)
+    else:
+        with _nc1:
+            st.button("📈 NSE Chart",    disabled=True, use_container_width=True, key=f"{key_prefix}_nse_dis")
+        with _nc2:
+            st.button("📊 TradingView", disabled=True, use_container_width=True, key=f"{key_prefix}_tv_dis")
+        with _nc3:
+            st.link_button("🔍 Screener.in", "https://www.screener.in", use_container_width=True)
+        st.caption("⬆️ Click a row in the table above to enable navigation buttons")
 
 
 def raw_to_csv_bytes(raw_df: pd.DataFrame) -> bytes:

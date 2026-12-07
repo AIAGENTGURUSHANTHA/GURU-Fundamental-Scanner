@@ -12619,7 +12619,35 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Darvas Box"
                           .applymap(_pct52_color, subset=["% from 52W Low"])
                           .applymap(_pct_clr,     subset=["% Chg"]))
             styled = styled.format(_dfmt, na_rep="—")
-            st.dataframe(styled, use_container_width=True, hide_index=True)
+            _evt_dvs = st.dataframe(
+                styled, use_container_width=True, hide_index=True,
+                on_select="rerun", selection_mode="single-row",
+                key=f"{prefix}_main_tbl",
+            )
+            _dvs_sel = _evt_dvs.selection.rows if hasattr(_evt_dvs, "selection") else []
+            _dvs_sym = df_show.iloc[_dvs_sel[0]]["Symbol"] if _dvs_sel else None
+            _dv1, _dv2, _dv3 = st.columns(3)
+            if _dvs_sym:
+                with _dv1:
+                    st.link_button("📈 NSE Chart",
+                                   f"https://www.nseindia.in/get-quotes/equity?symbol={_dvs_sym}",
+                                   use_container_width=True, type="primary")
+                with _dv2:
+                    st.link_button("📊 TradingView",
+                                   f"https://in.tradingview.com/chart/?symbol=NSE%3A{_dvs_sym}&interval=D",
+                                   use_container_width=True)
+                with _dv3:
+                    st.link_button("🔍 Screener.in",
+                                   f"https://www.screener.in/company/{_dvs_sym}/",
+                                   use_container_width=True)
+            else:
+                with _dv1:
+                    st.button("📈 NSE Chart",    disabled=True, use_container_width=True, key=f"{prefix}_nse_dis")
+                with _dv2:
+                    st.button("📊 TradingView", disabled=True, use_container_width=True, key=f"{prefix}_tv_dis")
+                with _dv3:
+                    st.button("🔍 Screener.in", disabled=True, use_container_width=True, key=f"{prefix}_sc_dis")
+                st.caption("⬆️ Click a row in the table above to enable navigation buttons")
 
             if errors:
                 with st.expander(f"⚠️ {len(errors)} symbol(s) with errors"):
@@ -13939,7 +13967,35 @@ def _render_reit_invit_tracker():
                     styled = df_s.style.applymap(_reit_zone_color, subset=["Zone"])
                     styled = styled.applymap(_pct_color, subset=["% Chg"])
                 styled = styled.format(_fmt, na_rep="—")
-                st.dataframe(styled, use_container_width=True, hide_index=True)
+                _evt_reit = st.dataframe(
+                    styled, use_container_width=True, hide_index=True,
+                    on_select="rerun", selection_mode="single-row",
+                    key=f"reit_tbl_{tab_key}",
+                )
+                _reit_sel = _evt_reit.selection.rows if hasattr(_evt_reit, "selection") else []
+                _reit_sym = df_s.iloc[_reit_sel[0]]["Symbol"] if _reit_sel else None
+                _rt1, _rt2, _rt3 = st.columns(3)
+                if _reit_sym:
+                    with _rt1:
+                        st.link_button("📈 NSE Chart",
+                                       f"https://www.nseindia.in/get-quotes/equity?symbol={_reit_sym}",
+                                       use_container_width=True, type="primary")
+                    with _rt2:
+                        st.link_button("📊 TradingView",
+                                       f"https://in.tradingview.com/chart/?symbol=NSE%3A{_reit_sym}&interval=D",
+                                       use_container_width=True)
+                    with _rt3:
+                        st.link_button("🔍 Screener.in",
+                                       f"https://www.screener.in/company/{_reit_sym}/",
+                                       use_container_width=True)
+                else:
+                    with _rt1:
+                        st.button("📈 NSE Chart",    disabled=True, use_container_width=True, key=f"reit_nse_dis_{tab_key}")
+                    with _rt2:
+                        st.button("📊 TradingView", disabled=True, use_container_width=True, key=f"reit_tv_dis_{tab_key}")
+                    with _rt3:
+                        st.button("🔍 Screener.in", disabled=True, use_container_width=True, key=f"reit_sc_dis_{tab_key}")
+                    st.caption("⬆️ Click a row in the table above to enable navigation buttons")
 
             n_all   = len(valid)
             n_reit  = sum(1 for d in valid if d.get("Type") == "REIT")
@@ -14034,14 +14090,14 @@ All prices fetched from **NSE India** via equity_history API (series RR for REIT
 def render_nicolas_darvas():
     """Nicolas Darvas Box Strategy: full Darvas scanner + REIT & InvIT tracker."""
     st.markdown("## 📦 Nicolas Darvas Box Strategy")
-    _tab_darvas, _tab_darvas_h, _tab_reit, _tab_reit_h, _tab_reit_ref, _tab_nn50, _tab_nn50_h = st.tabs([
+    _tab_darvas, _tab_darvas_h, _tab_reit, _tab_reit_h, _tab_nn50, _tab_nn50_h, _tab_reit_ref = st.tabs([
         "📦 NIFTY50 Darvas Box Strategy",
         "📂 NIFTY50 Darvas Box Holdings",
         "🏢 REIT & InvIT Darvas Box Strategy",
         "📂 REIT & InvIT Darvas Box Holdings",
-        "🏠 REIT & InvIT Reference",
         "📦 NIFTYNEXT50 Darvas Box Strategy",
         "📂 NIFTYNEXT50 Darvas Box Holdings",
+        "🏠 REIT & InvIT Reference",
     ])
     with _tab_darvas:
         _render_darvas_box(prefix="darvas", label="NIFTY50 Darvas Box",
@@ -14068,8 +14124,6 @@ def render_nicolas_darvas():
             unsafe_allow_html=True,
         )
         _render_holdings_tab("reits_invits")
-    with _tab_reit_ref:
-        render_reit_reference()
     with _tab_nn50:
         _render_darvas_box(prefix="darvas_nn50", label="NIFTYNEXT50 Darvas Box",
                            scan_type="darvas_nn50", holdings_key="darvas_equity_nn50")
@@ -14085,6 +14139,8 @@ def render_nicolas_darvas():
             after_open_positions_fn=lambda rows: _render_advanced_darvas_range(rows, prefix="darvas_nn50"),
             wrap_transactions=True,
         )
+    with _tab_reit_ref:
+        render_reit_reference()
 
 
 # ── REIT & InvIT Reference Tracker (pure bhavcopy, exact reference logic) ────
@@ -14248,15 +14304,15 @@ def render_reit_reference():
     ])
 
     with _t_all:
-        _rrt.show_table(_view, "No data yet.")
+        _rrt.show_table(_view, "No data yet.", key_prefix="rr_all")
     with _t_reit:
-        _rrt.show_table(_view[_view["Type"] == "REIT"], "No REITs to show.")
+        _rrt.show_table(_view[_view["Type"] == "REIT"], "No REITs to show.", key_prefix="rr_reit")
     with _t_invit:
-        _rrt.show_table(_view[_view["Type"] == "InvIT"], "No InvITs to show.")
+        _rrt.show_table(_view[_view["Type"] == "InvIT"], "No InvITs to show.", key_prefix="rr_invit")
     with _t_green:
-        _rrt.show_table(_view[_view["Zone"] == "GREEN"], "No instruments in the green zone.")
+        _rrt.show_table(_view[_view["Zone"] == "GREEN"], "No instruments in the green zone.", key_prefix="rr_green")
     with _t_red:
-        _rrt.show_table(_view[_view["Zone"] == "RED"], "No instruments in the red zone.")
+        _rrt.show_table(_view[_view["Zone"] == "RED"], "No instruments in the red zone.", key_prefix="rr_red")
     with _t_help:
         st.markdown("""
 **Data source**
