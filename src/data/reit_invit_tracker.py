@@ -413,19 +413,34 @@ def _fetch_yfinance_bulk(symbols: list) -> dict:
     Returns {sym: {wk_high, wk_high_d, wk_low, wk_low_d, cur_price, prev_close}}.
     Far more reliable than 12 separate Ticker.history() calls (no rate-limiting).
     """
+    result = {}
     try:
         import yfinance as _yf
         tickers = [f"{s}.NS" for s in symbols]
         raw = _yf.download(
             tickers, period="1y", auto_adjust=True,
-            group_by="ticker", threads=True, progress=False,
+            group_by="ticker", progress=False,
         )
-        result = {}
+        if raw.empty:
+            return result
+
         for sym in symbols:
+            ticker = f"{sym}.NS"
             try:
-                df = raw[f"{sym}.NS"] if len(symbols) > 1 else raw
-                df = df.dropna(how="all")
-                if df.empty:
+                # yfinance MultiIndex: level-0 = ticker, level-1 = OHLCV
+                if isinstance(raw.columns, __import__("pandas").MultiIndex):
+                    lvl0 = raw.columns.get_level_values(0).unique()
+                    lvl1 = raw.columns.get_level_values(1).unique()
+                    if ticker in lvl0:
+                        df = raw[ticker].dropna(how="all")
+                    elif ticker in lvl1:
+                        df = raw.xs(ticker, level=1, axis=1).dropna(how="all")
+                    else:
+                        continue
+                else:
+                    df = raw.dropna(how="all")  # single-ticker flat columns
+
+                if df.empty or "High" not in df.columns or "Low" not in df.columns:
                     continue
                 hi_idx = df["High"].idxmax()
                 lo_idx = df["Low"].idxmin()
@@ -434,15 +449,49 @@ def _fetch_yfinance_bulk(symbols: list) -> dict:
                     "wk_high_d":  hi_idx.date() if hasattr(hi_idx, "date") else None,
                     "wk_low":     round(float(df.loc[lo_idx, "Low"]),  2),
                     "wk_low_d":   lo_idx.date() if hasattr(lo_idx, "date") else None,
-                    "cur_price":  round(float(df.iloc[-1]["Close"]), 2),
-                    "prev_close": round(float(df.iloc[-2]["Close"]), 2) if len(df) > 1
-                                  else round(float(df.iloc[-1]["Close"]), 2),
+                    "cur_price":  round(float(df["Close"].iloc[-1]), 2),
+                    "prev_close": round(float(df["Close"].iloc[-2]), 2) if len(df) > 1
+                                  else round(float(df["Close"].iloc[-1]), 2),
                 }
             except Exception:
                 pass
-        return result
     except Exception:
-        return {}
+        pass
+
+    # Per-symbol fallback for anything the bulk call missed
+    missing = [s for s in symbols if s.strip().upper() not in result]
+    if missing:
+        def _single(sym):
+            try:
+                import yfinance as _yf2
+                h = _yf2.Ticker(f"{sym}.NS").history(period="1y", auto_adjust=True)
+                if h.empty:
+                    return sym, None
+                hi_idx = h["High"].idxmax()
+                lo_idx = h["Low"].idxmin()
+                return sym, {
+                    "wk_high":    round(float(h.loc[hi_idx, "High"]), 2),
+                    "wk_high_d":  hi_idx.date() if hasattr(hi_idx, "date") else None,
+                    "wk_low":     round(float(h.loc[lo_idx, "Low"]),  2),
+                    "wk_low_d":   lo_idx.date() if hasattr(lo_idx, "date") else None,
+                    "cur_price":  round(float(h["Close"].iloc[-1]), 2),
+                    "prev_close": round(float(h["Close"].iloc[-2]), 2) if len(h) > 1
+                                  else round(float(h["Close"].iloc[-1]), 2),
+                }
+            except Exception:
+                return sym, None
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as _ex:
+            _futs = {_ex.submit(_single, s.strip().upper()): s for s in missing}
+            for _f in concurrent.futures.as_completed(_futs, timeout=45):
+                try:
+                    _sym, _data = _f.result()
+                    if _data:
+                        result[_sym] = _data
+                except Exception:
+                    pass
+
+    return result
 
 
 # ---------------------------------------------------------------- main fetch
@@ -492,16 +541,19 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
         else:
             series_order = ["IV", "RR"]
 
-        # PRIMARY: NSE GetQuoteApi — real-time price + official 52W values
-        _q52w = None
-        for _ser in series_order:
-            _q52w = _get_nse_52w(sym, _ser)
-            if _q52w:
-                break
-
-        # FALLBACK: use bulk-prefetched Yahoo Finance data (already downloaded)
-        if not _q52w and sym in _yf_cache:
-            _q52w = _yf_cache[sym]
+        # If bulk yfinance pre-fetch already has this symbol, use it directly —
+        # no NSE attempt needed, avoids ~116s timeout waiting for blocked NSE APIs.
+        if sym in _yf_cache:
+            _q52w  = _yf_cache[sym]
+            source = "Yahoo Finance"
+        else:
+            # NSE GetQuoteApi — fast when not blocked; also tries yfinance per-symbol
+            _q52w  = None
+            source = "NSE GetQuoteApi"
+            for _ser in series_order:
+                _q52w = _get_nse_52w(sym, _ser)
+                if _q52w:
+                    break
 
         # On weekends/holidays lastPrice is null — use prev_close as cur_price fallback
         _qcur  = _q52w.get("cur_price")  if _q52w else None
@@ -515,7 +567,6 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
             wk_low     = _q52w["wk_low"]
             wk_low_d   = _q52w["wk_low_d"]
             trade_date = today
-            source     = "NSE GetQuoteApi" if _q52w not in _yf_cache.values() else "Yahoo Finance"
         else:
             # LAST RESORT: equity_history (nsepython)
             eq_df = None
