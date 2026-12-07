@@ -12566,10 +12566,10 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Darvas Box"
                 })
 
             df_show = pd.DataFrame(rows)
-            # Sort by 52W High Date ascending (oldest high first)
-            df_show["_sort_hd"] = pd.to_datetime(df_show["52W High Date"], errors="coerce")
-            df_show = (df_show.sort_values("_sort_hd", ascending=True, na_position="last")
-                              .drop(columns="_sort_hd")
+            # Sort by 52W Low Date descending (most recent low first)
+            df_show["_sort_ld"] = pd.to_datetime(df_show["52W Low Date"], errors="coerce")
+            df_show = (df_show.sort_values("_sort_ld", ascending=False, na_position="last")
+                              .drop(columns="_sort_ld")
                               .reset_index(drop=True))
             df_show["#"] = range(1, len(df_show) + 1)
 
@@ -13924,10 +13924,10 @@ def _render_reit_invit_tracker():
             def _sort_and_show(rows, tab_key):
                 df_s = pd.DataFrame(rows)
                 if not df_s.empty:
-                    # Sort by 52W High Date ascending (oldest high first)
-                    df_s["_sort_hd"] = pd.to_datetime(df_s.get("52W High Date", pd.Series()), errors="coerce")
-                    df_s = (df_s.sort_values("_sort_hd", ascending=True, na_position="last")
-                                .drop(columns="_sort_hd")
+                    # Sort by 52W Low Date descending (most recent low first)
+                    df_s["_sort_ld"] = pd.to_datetime(df_s.get("52W Low Date", pd.Series()), errors="coerce")
+                    df_s = (df_s.sort_values("_sort_ld", ascending=False, na_position="last")
+                                .drop(columns="_sort_ld")
                                 .reset_index(drop=True))
                     df_s["#"] = range(1, len(df_s) + 1)
                 if df_s.empty:
@@ -14188,6 +14188,7 @@ def render_reit_reference():
         rr_sort = st.selectbox(
             "Sort by",
             [
+                "52W Low Date (newest first)",
                 "52W High Date (oldest first)",
                 "Zone",
                 "Symbol",
@@ -14240,7 +14241,9 @@ def render_reit_reference():
         )
         _view = _view[_mask]
 
-    if rr_sort == "52W High Date (oldest first)":
+    if rr_sort == "52W Low Date (newest first)":
+        _view = _view.sort_values("52W Low Date", ascending=False, na_position="last")
+    elif rr_sort == "52W High Date (oldest first)":
         _view = _view.sort_values("52W High Date", ascending=True, na_position="last")
     elif rr_sort == "% Change (high to low)":
         _view = _view.sort_values("% Change", ascending=False)
