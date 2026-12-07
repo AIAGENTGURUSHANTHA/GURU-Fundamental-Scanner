@@ -145,10 +145,10 @@ def demo_rows(today):
 # ---------------------------------------------------- NSE bhavcopy download
 def _fetch_one_bhavcopy(d: date):
     date_str = d.strftime("%d%m%Y")
-    # Try new domain (nseindia.in) first, fall back to old domain (nseindia.com)
+    # Try .com first (known bhavcopy format), fall back to .in
     _urls = [
-        f"https://nsearchives.nseindia.in/products/content/sec_bhavdata_full_{date_str}.csv",
         _BHAVCOPY_URL.format(date=date_str),
+        f"https://nsearchives.nseindia.in/products/content/sec_bhavdata_full_{date_str}.csv",
     ]
     for url in _urls:
         try:
@@ -157,11 +157,14 @@ def _fetch_one_bhavcopy(d: date):
                 continue
             df = pd.read_csv(io.StringIO(r.text))
             df.columns = [c.strip() for c in df.columns]
+            # Validate expected columns (guards against HTML error pages parsed as CSV)
+            if "SYMBOL" not in df.columns or "SERIES" not in df.columns:
+                continue  # wrong format — try next domain
             df["SYMBOL"] = df["SYMBOL"].astype(str).str.strip()
             df["SERIES"] = df["SERIES"].astype(str).str.strip()
             df = df[df["SERIES"].isin(_REIT_INVIT_SERIES)].copy()
             if df.empty:
-                return None
+                continue  # file valid but no REIT/InvIT data — try next domain
             for col in ["OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE", "CLOSE_PRICE", "PREV_CLOSE"]:
                 df[col] = pd.to_numeric(df[col], errors="coerce")
             df["_date"] = d
@@ -212,14 +215,21 @@ def _get_nse_52w(sym: str, series: str) -> dict | None:
             sess.get(f"https://{base}", headers=_h, timeout=10)
             r = sess.get(url, headers={**_h, "Referer": f"https://{base}/"}, timeout=10)
             if r.status_code == 200:
-                j = r.json()
-                pi = ((j.get("equityResponse") or [{}])[0]).get("priceInfo") or {}
-                wh = _sf(pi.get("yearHigh"))
-                wl = _sf(pi.get("yearLow"))
+                j   = r.json()
+                eq  = (j.get("equityResponse") or [{}])[0]
+                pi  = eq.get("priceInfo") or {}
+                trd = ((eq.get("marketDeptOrderBook") or {}).get("tradeInfo") or {})
+                wh  = _sf(pi.get("yearHigh"))
+                wl  = _sf(pi.get("yearLow"))
                 if wh and wl:
+                    cur  = (_sf(trd.get("lastPrice")) or _sf(pi.get("lastPrice"))
+                            or _sf(pi.get("close")))
+                    prev = (_sf(trd.get("previousPrice")) or _sf(trd.get("previousClose"))
+                            or _sf(pi.get("previousClose")))
                     return {
-                        "wk_high": wh, "wk_high_d": _pd(pi.get("yearHightDt")),
-                        "wk_low":  wl, "wk_low_d":  _pd(pi.get("yearLowDt")),
+                        "wk_high":    wh,  "wk_high_d": _pd(pi.get("yearHightDt")),
+                        "wk_low":     wl,  "wk_low_d":  _pd(pi.get("yearLowDt")),
+                        "cur_price":  cur, "prev_close": prev,
                     }
         except Exception:
             pass
@@ -313,8 +323,27 @@ def fetch_all_ref(use_demo: bool, on_progress) -> tuple:
         on_progress(0.90 + 0.10 * i / total, f"Processing {sym}…")
 
         sym_all = all_data[all_data["SYMBOL"] == sym]
+        series_order = ["RR", "IV"] if kind == "REIT" else ["IV", "RR"]
+
         if sym_all.empty:
-            failed.append(f"{sym} ({company})")
+            # Bhavcopy has no data for this symbol — try GetQuoteApi for all data
+            _q52w = None
+            for _ser in series_order:
+                _q52w = _get_nse_52w(sym, _ser)
+                if _q52w:
+                    break
+            if _q52w and _q52w.get("cur_price"):
+                rows.append(make_row(
+                    sym, company, kind,
+                    _q52w.get("cur_price"),
+                    _q52w.get("prev_close") or _q52w["cur_price"],
+                    _q52w["cur_price"],
+                    _q52w["wk_low"],  _q52w["wk_low_d"],
+                    _q52w["wk_high"], _q52w["wk_high_d"],
+                    "NSE GetQuoteApi", today,
+                ))
+            else:
+                failed.append(f"{sym} ({company})")
             continue
 
         # Most-recent trading day prices (look back up to 10 days)
@@ -338,7 +367,6 @@ def fetch_all_ref(use_demo: bool, on_progress) -> tuple:
         trade_date = recent["_date"]
 
         # --- 52W VALUES + DATES: GetQuoteApi PRIMARY → equity_history → bhavcopy ---
-        series_order = ["RR", "IV"] if kind == "REIT" else ["IV", "RR"]
         _q52w = None
         for _ser in series_order:
             _q52w = _get_nse_52w(sym, _ser)

@@ -117,10 +117,10 @@ def make_row(symbol, company_name, kind,
 def _fetch_one_bhavcopy(d):
     import time as _time
     date_str = d.strftime("%d%m%Y")
-    # Try new domain (nseindia.in) first, fall back to old domain (nseindia.com)
+    # Try .com first (known bhavcopy format), fall back to .in
     _urls = [
-        f"https://nsearchives.nseindia.in/products/content/sec_bhavdata_full_{date_str}.csv",
         BHAVCOPY_URL.format(date=date_str),
+        f"https://nsearchives.nseindia.in/products/content/sec_bhavdata_full_{date_str}.csv",
     ]
     for url in _urls:
         for attempt in range(3):
@@ -129,11 +129,14 @@ def _fetch_one_bhavcopy(d):
                 if r.status_code == 200:
                     df = pd.read_csv(io.StringIO(r.text))
                     df.columns = [c.strip() for c in df.columns]
+                    # Validate expected columns (guards against HTML error pages parsed as CSV)
+                    if "SYMBOL" not in df.columns or "SERIES" not in df.columns:
+                        break  # wrong format — try next domain
                     df["SYMBOL"] = df["SYMBOL"].astype(str).str.strip()
                     df["SERIES"] = df["SERIES"].astype(str).str.strip()
                     df = df[df["SERIES"].isin(REIT_INVIT_SERIES)].copy()
                     if df.empty:
-                        return None
+                        break  # file valid but no REIT/InvIT data — try next domain
                     for col in ["OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE", "CLOSE_PRICE", "PREV_CLOSE"]:
                         if col in df.columns:
                             df[col] = pd.to_numeric(df[col], errors="coerce")
@@ -219,14 +222,21 @@ def _get_nse_52w(sym: str, series: str) -> dict | None:
             sess.get(f"https://{base}", headers=_h, timeout=10)
             r = sess.get(url, headers={**_h, "Referer": f"https://{base}/"}, timeout=10)
             if r.status_code == 200:
-                j = r.json()
-                pi = ((j.get("equityResponse") or [{}])[0]).get("priceInfo") or {}
-                wh = _sf(pi.get("yearHigh"))
-                wl = _sf(pi.get("yearLow"))
+                j   = r.json()
+                eq  = (j.get("equityResponse") or [{}])[0]
+                pi  = eq.get("priceInfo") or {}
+                trd = ((eq.get("marketDeptOrderBook") or {}).get("tradeInfo") or {})
+                wh  = _sf(pi.get("yearHigh"))
+                wl  = _sf(pi.get("yearLow"))
                 if wh and wl:
+                    cur  = (_sf(trd.get("lastPrice")) or _sf(pi.get("lastPrice"))
+                            or _sf(pi.get("close")))
+                    prev = (_sf(trd.get("previousPrice")) or _sf(trd.get("previousClose"))
+                            or _sf(pi.get("previousClose")))
                     return {
-                        "wk_high": wh, "wk_high_d": _pd(pi.get("yearHightDt")),
-                        "wk_low":  wl, "wk_low_d":  _pd(pi.get("yearLowDt")),
+                        "wk_high":    wh,  "wk_high_d": _pd(pi.get("yearHightDt")),
+                        "wk_low":     wl,  "wk_low_d":  _pd(pi.get("yearLowDt")),
+                        "cur_price":  cur, "prev_close": prev,
                     }
         except Exception:
             pass
@@ -407,7 +417,10 @@ def fetch_symbols(symbols: list, ref_date=None) -> tuple:
             trade_date = recent["_date"]
             source     = "NSE Bhavcopy"
         else:
-            return None  # no data at all
+            # Both bhavcopy and equity_history unavailable — price comes from GetQuoteApi below
+            cur_price = prev_close = None
+            trade_date = today
+            source     = "NSE GetQuoteApi"
 
         # --- 52W High/Low: GetQuoteApi PRIMARY → CH_52WEEK fallback → bhavcopy ---
         # GetQuoteApi is NSE's own quote endpoint — returns yearHigh, yearLow,
@@ -417,6 +430,14 @@ def fetch_symbols(symbols: list, ref_date=None) -> tuple:
             _q52w = _get_nse_52w(sym, _ser)
             if _q52w:
                 break
+
+        # When bhavcopy+equity_history both failed, GetQuoteApi is the only price source
+        if source == "NSE GetQuoteApi":
+            if _q52w and _q52w.get("cur_price"):
+                cur_price  = _q52w["cur_price"]
+                prev_close = _q52w.get("prev_close") or cur_price
+            else:
+                return None  # no data available at all
 
         if _q52w:
             wk_high   = _q52w["wk_high"]
