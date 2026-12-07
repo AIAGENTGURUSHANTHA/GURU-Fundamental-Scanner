@@ -1471,7 +1471,11 @@ def _load_reit_session(s: dict) -> None:
     st.session_state["reit_active_scan_name"]  = s["scan_name"]
     st.session_state["reit_last_scan_symbols"] = [r.get("Symbol", "") for r in (raw or [])]
     _cat = s.get("created_at")
-    st.session_state["reit_fetched_at"]        = str(_cat) if _cat else None
+    try:
+        from datetime import datetime as _dt
+        st.session_state["reit_fetched_at"] = _dt.strptime(str(_cat)[:16], "%Y-%m-%d %H:%M") if _cat else None
+    except Exception:
+        st.session_state["reit_fetched_at"] = None
 
 
 def _do_reit_fetch(symbols: list, scan_name: str, ref_date=None, series_map: dict | None = None) -> None:
