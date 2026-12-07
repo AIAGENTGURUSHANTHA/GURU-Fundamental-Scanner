@@ -14040,11 +14040,12 @@ All prices fetched from **NSE India** via equity_history API (series RR for REIT
 def render_nicolas_darvas():
     """Nicolas Darvas Box Strategy: full Darvas scanner + REIT & InvIT tracker."""
     st.markdown("## 📦 Nicolas Darvas Box Strategy")
-    _tab_darvas, _tab_darvas_h, _tab_reit, _tab_reit_h = st.tabs([
+    _tab_darvas, _tab_darvas_h, _tab_reit, _tab_reit_h, _tab_reit_ref = st.tabs([
         "📦 NIFTY50 Darvas Box Strategy",
         "📂 NIFTY50 Darvas Box Holdings",
         "🏢 REIT & InvIT Darvas Box Strategy",
         "📂 REIT & InvIT Darvas Box Holdings",
+        "🏠 REIT & InvIT Reference",
     ])
     with _tab_darvas:
         _render_darvas_box()
@@ -14070,6 +14071,8 @@ def render_nicolas_darvas():
             unsafe_allow_html=True,
         )
         _render_holdings_tab("reits_invits")
+    with _tab_reit_ref:
+        render_reit_reference()
 
 
 # ── REIT & InvIT Reference Tracker (pure bhavcopy, exact reference logic) ────
