@@ -13709,10 +13709,10 @@ def _render_reit_invit_tracker():
             ref_date=ref_date_val,
         )
 
-    # Auto-fetch on first visit this session: triggers load_nse_year() which is
-    # cached for 20 h. If the 2 AM refresh already ran, this is instant.
-    # Always fires so the user sees fresh bhavcopy data, not stale DB values.
-    if not st.session_state.get("_reit_session_fetched") and not symbols:
+    # Auto-fetch on first visit this session, or whenever reit_data is empty.
+    # Triggers load_nse_year() (cached 20 h) + _get_nse_52w() for 52W values.
+    _reit_has_data = bool(st.session_state.get("reit_data"))
+    if (not st.session_state.get("_reit_session_fetched") or not _reit_has_data) and not symbols:
         st.session_state["_reit_session_fetched"] = True
         _do_reit_fetch(_default_syms, "REIT & InvIT — All")
 
@@ -13758,6 +13758,8 @@ def _render_reit_invit_tracker():
                     st.toast("✅ Saved! Data will auto-load on your next login.", icon="💾")
         with rb2:
             if st.button("🔄 Refresh", use_container_width=True, key="reit_refresh_btn"):
+                _nd.load_nse_year.clear()
+                st.session_state.pop("_reit_session_fetched", None)
                 st.session_state.reit_do_refresh = True
                 st.rerun()
         with rb3:
