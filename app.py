@@ -575,6 +575,42 @@ def _fetch_nse_live_prices_bulk(symbols: list) -> dict:
     except ImportError:
         pass
 
+    # ── Layer 1b: NSE GetQuoteApi for REIT/InvIT (RR/IV series on nseindia.in) ─
+    # Layer 1 uses series=EQ which doesn't match REIT (RR) or InvIT (IV/IL).
+    # Reuses _get_nse_52w() which already works via the new nseindia.in domain.
+    _missing1b = [s for s in symbols if s not in out]
+    if _missing1b:
+        try:
+            from src.data.reit_invit_tracker import (
+                SYMBOL_REGISTRY as _reit_reg1b,
+                _get_nse_52w as _gq52w1b,
+            )
+            _reit_ser1b = {e["symbol"]: ("RR" if e["type"] == "REIT" else "IV")
+                           for e in _reit_reg1b}
+
+            def _l1b_fetch(sym: str) -> None:
+                _ser = _reit_ser1b.get(sym)
+                if not _ser:
+                    return  # not a known REIT/InvIT — skip this layer
+                for _s in (_ser, "IV" if _ser == "RR" else "RR"):
+                    _q = _gq52w1b(sym, _s)
+                    if _q:
+                        _px = _q.get("cur_price") or _q.get("prev_close")
+                        if _px:
+                            with _lock:
+                                if sym not in out:
+                                    out[sym] = {
+                                        "price":      _px,
+                                        "time":       "NSE GetQuoteApi",
+                                        "prev_close": _q.get("prev_close"),
+                                    }
+                            return
+
+            with ThreadPoolExecutor(max_workers=12) as _ex1b:
+                list(_ex1b.map(_l1b_fetch, _missing1b))
+        except Exception:
+            pass
+
     # ── Layer 2: Parallel nsepython nse_eq() ─────────────────────────────────
     _missing2 = [s for s in symbols if s not in out]
     if _missing2:
@@ -7280,7 +7316,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
                 if _reit_miss:
                     st.warning(
                         f"⚠️ Live price unavailable for REIT/InvIT: {', '.join(_reit_miss)}. "
-                        "These trade in NSE's SM segment — prices may not be available outside market hours. "
+                        "NSE may be closed or the symbol is not in the supported list. "
                         "Try **Refresh Now** during market hours (9:15 AM – 3:30 PM IST)."
                     )
                 if _other_miss:
