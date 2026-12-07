@@ -550,19 +550,18 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
         else:
             series_order = ["IV", "RR"]
 
-        # If bulk yfinance pre-fetch already has this symbol, use it directly —
-        # no NSE attempt needed, avoids ~116s timeout waiting for blocked NSE APIs.
-        if sym in _yf_cache:
+        # PRIMARY: NSE GetQuoteApi for all symbols (correct 52W High/Low with dates)
+        _q52w  = None
+        source = "NSE GetQuoteApi"
+        for _ser in series_order:
+            _q52w = _get_nse_52w(sym, _ser)
+            if _q52w:
+                break
+
+        # FALLBACK: pre-fetched Yahoo Finance cache when NSE is unavailable
+        if not _q52w and sym in _yf_cache:
             _q52w  = _yf_cache[sym]
             source = "Yahoo Finance"
-        else:
-            # NSE GetQuoteApi — fast when not blocked; also tries yfinance per-symbol
-            _q52w  = None
-            source = "NSE GetQuoteApi"
-            for _ser in series_order:
-                _q52w = _get_nse_52w(sym, _ser)
-                if _q52w:
-                    break
 
         # On weekends/holidays lastPrice is null — use prev_close as cur_price fallback
         _qcur  = _q52w.get("cur_price")  if _q52w else None
