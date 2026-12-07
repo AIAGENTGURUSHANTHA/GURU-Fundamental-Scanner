@@ -14041,10 +14041,10 @@ def render_nicolas_darvas():
     """Nicolas Darvas Box Strategy: full Darvas scanner + REIT & InvIT tracker."""
     st.markdown("## 📦 Nicolas Darvas Box Strategy")
     _tab_darvas, _tab_darvas_h, _tab_reit, _tab_reit_h = st.tabs([
-        "📦 Darvas Box Strategy",
-        "📂 My Darvas Box Holdings",
-        "🏢 REIT & InvIT Tracker",
-        "📂 My REIT & InvIT Holdings",
+        "📦 NIFTY50 Darvas Box Strategy",
+        "📂 NIFTY50 Darvas Box Holdings",
+        "🏢 REIT & InvIT Darvas Box Strategy",
+        "📂 REIT & InvIT Darvas Box Holdings",
     ])
     with _tab_darvas:
         _render_darvas_box()
