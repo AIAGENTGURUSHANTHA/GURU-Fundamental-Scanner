@@ -13659,8 +13659,7 @@ def _render_reit_invit_tracker():
 
     st.markdown(
         f"<p style='color:{lbl_c};font-size:0.9rem;margin-bottom:0.5rem;'>"
-        "NSE REIT & InvIT Tracker — official NSE India equity history prices. "
-        "Enter symbols or upload a file to screen. Default loads all tracked instruments.</p>",
+        "NSE REIT & InvIT Tracker — enter symbols or upload a CSV/Excel file to fetch data.</p>",
         unsafe_allow_html=True,
     )
 
@@ -13699,7 +13698,7 @@ def _render_reit_invit_tracker():
         txt = st.text_area(
             "REIT / InvIT symbols",
             placeholder=(
-                "Leave blank to scan all tracked REITs & InvITs\n"
+                "Enter NSE symbols to scan\n"
                 "Single:    EMBASSY\n"
                 "Multiple:  EMBASSY, MINDSPACE, INDIGRID, CAPINVIT\n"
                 "One per line also works"
@@ -13714,10 +13713,13 @@ def _render_reit_invit_tracker():
         with c2:
             st.caption("Use NSE symbols exactly as listed on NSE India. Data fetched from NSE bhavcopy archives.")
         if scan_btn:
-            symbols = _parser.parse_text_input(txt) if txt.strip() else _default_syms
-            st.session_state["_reit_pending_scan_name"] = (
-                f"REIT & InvIT — {_now_ist().strftime('%d %b %H:%M')}"
-            )
+            if not txt.strip():
+                st.warning("⚠️ Please enter at least one symbol.")
+            else:
+                symbols = _parser.parse_text_input(txt)
+                st.session_state["_reit_pending_scan_name"] = (
+                    f"REIT & InvIT — {_now_ist().strftime('%d %b %H:%M')}"
+                )
 
     with tab_file:
         up = st.file_uploader(
@@ -13767,13 +13769,6 @@ def _render_reit_invit_tracker():
             st.session_state.get("reit_active_scan_name") or "REIT & InvIT",
             ref_date=ref_date_val,
         )
-
-    # Auto-fetch on first visit this session, or whenever reit_data is empty.
-    # Triggers load_nse_year() (cached 20 h) + _get_nse_52w() for 52W values.
-    _reit_has_data = bool(st.session_state.get("reit_data"))
-    if (not st.session_state.get("_reit_session_fetched") or not _reit_has_data) and not symbols:
-        st.session_state["_reit_session_fetched"] = True
-        _do_reit_fetch(_default_syms, "REIT & InvIT — All")
 
     # ── Results ───────────────────────────────────────────────────────────────
     data = st.session_state.get("reit_data", [])
