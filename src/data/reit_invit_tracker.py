@@ -186,14 +186,18 @@ def _fetch_equity_history(sym: str, series: str, ref_date: date) -> pd.DataFrame
         )
         if raw is None or not isinstance(raw, pd.DataFrame) or raw.empty:
             return None
+        _wk52_high = pd.to_numeric(raw["CH_52WEEK_HIGH_PRICE"], errors="coerce") \
+            if "CH_52WEEK_HIGH_PRICE" in raw.columns else float("nan")
+        _wk52_low  = pd.to_numeric(raw["CH_52WEEK_LOW_PRICE"],  errors="coerce") \
+            if "CH_52WEEK_LOW_PRICE"  in raw.columns else float("nan")
         df = pd.DataFrame({
             "_dt":      pd.to_datetime(raw["CH_TIMESTAMP"], errors="coerce"),
             "Close":    pd.to_numeric(raw["CH_CLOSING_PRICE"],        errors="coerce"),
             "Prev":     pd.to_numeric(raw["CH_PREVIOUS_CLS_PRICE"],   errors="coerce"),
             "High":     pd.to_numeric(raw["CH_TRADE_HIGH_PRICE"],     errors="coerce"),
             "Low":      pd.to_numeric(raw["CH_TRADE_LOW_PRICE"],      errors="coerce"),
-            "Wk52High": pd.to_numeric(raw["CH_52WEEK_HIGH_PRICE"],    errors="coerce"),
-            "Wk52Low":  pd.to_numeric(raw["CH_52WEEK_LOW_PRICE"],     errors="coerce"),
+            "Wk52High": _wk52_high,
+            "Wk52Low":  _wk52_low,
         }).dropna(subset=["_dt", "Close"]).sort_values("_dt")
         df = df[df["_dt"].dt.date <= ref_date]
         return df if not df.empty else None
