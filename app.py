@@ -1421,10 +1421,10 @@ def _load_reit_session(s: dict) -> None:
 
 
 def _do_reit_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
-    """Fetch REIT/InvIT bhavcopy data, store in session state."""
+    """Fetch REIT/InvIT data via GetQuoteApi, store in session state."""
     slot = st.empty()
     slot.markdown(
-        _spinner_html(f"⏳ Fetching NSE bhavcopy for {len(symbols)} symbol(s)…"),
+        _spinner_html(f"⏳ Fetching NSE quotes for {len(symbols)} symbol(s)…"),
         unsafe_allow_html=True,
     )
     try:
@@ -1436,7 +1436,7 @@ def _do_reit_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
     slot.empty()
 
     if failed:
-        st.warning(f"Could not find in bhavcopy (check NSE symbol): {', '.join(failed)}")
+        st.warning(f"Could not fetch NSE data for: {', '.join(failed)}")
 
     st.session_state["reit_data"]              = rows
     st.session_state["reit_active_scan_name"]  = scan_name
@@ -13694,7 +13694,7 @@ def _render_reit_invit_tracker():
     if symbols:
         scan_name = st.session_state.pop("_reit_pending_scan_name", "REIT & InvIT")
         st.markdown(
-            f"**Fetching NSE bhavcopy data for {len(symbols)} symbol(s):** "
+            f"**Fetching NSE quote data for {len(symbols)} symbol(s):** "
             f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
         )
         _do_reit_fetch(symbols, scan_name, ref_date=ref_date_val)
