@@ -144,24 +144,31 @@ def demo_rows(today):
 
 # ---------------------------------------------------- NSE bhavcopy download
 def _fetch_one_bhavcopy(d: date):
-    url = _BHAVCOPY_URL.format(date=d.strftime("%d%m%Y"))
-    try:
-        r = requests.get(url, timeout=15, headers=_BHAVCOPY_HEADERS)
-        if r.status_code != 200:
-            return None
-        df = pd.read_csv(io.StringIO(r.text))
-        df.columns = [c.strip() for c in df.columns]
-        df["SYMBOL"] = df["SYMBOL"].astype(str).str.strip()
-        df["SERIES"] = df["SERIES"].astype(str).str.strip()
-        df = df[df["SERIES"].isin(_REIT_INVIT_SERIES)].copy()
-        if df.empty:
-            return None
-        for col in ["OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE", "CLOSE_PRICE", "PREV_CLOSE"]:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
-        df["_date"] = d
-        return df
-    except Exception:
-        return None
+    date_str = d.strftime("%d%m%Y")
+    # Try new domain (nseindia.in) first, fall back to old domain (nseindia.com)
+    _urls = [
+        f"https://nsearchives.nseindia.in/products/content/sec_bhavdata_full_{date_str}.csv",
+        _BHAVCOPY_URL.format(date=date_str),
+    ]
+    for url in _urls:
+        try:
+            r = requests.get(url, timeout=15, headers=_BHAVCOPY_HEADERS)
+            if r.status_code != 200:
+                continue
+            df = pd.read_csv(io.StringIO(r.text))
+            df.columns = [c.strip() for c in df.columns]
+            df["SYMBOL"] = df["SYMBOL"].astype(str).str.strip()
+            df["SERIES"] = df["SERIES"].astype(str).str.strip()
+            df = df[df["SERIES"].isin(_REIT_INVIT_SERIES)].copy()
+            if df.empty:
+                return None
+            for col in ["OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE", "CLOSE_PRICE", "PREV_CLOSE"]:
+                df[col] = pd.to_numeric(df[col], errors="coerce")
+            df["_date"] = d
+            return df
+        except Exception:
+            continue
+    return None
 
 
 def _get_nse_52w(sym: str, series: str) -> dict | None:
@@ -186,39 +193,36 @@ def _get_nse_52w(sym: str, series: str) -> dict | None:
                 pass
         return None
 
-    url = (
-        "https://www.nseindia.com/api/NextApi/apiClient/GetQuoteApi"
-        f"?functionName=getSymbolData&marketType=N&series={series}&symbol={sym}"
-    )
-    try:
-        from nsepython import nsefetch
-        j = nsefetch(url)
-        if j:
-            pi = ((j.get("equityResponse") or [{}])[0]).get("priceInfo") or {}
-            wh = _sf(pi.get("yearHigh"))
-            wl = _sf(pi.get("yearLow"))
-            if wh and wl:
-                return {
-                    "wk_high": wh, "wk_high_d": _pd(pi.get("yearHightDt")),
-                    "wk_low":  wl, "wk_low_d":  _pd(pi.get("yearLowDt")),
-                }
-    except Exception:
-        pass
-    try:
-        from nsepython.rahu import _get_nse_session, headers as _nse_h
-        r = _get_nse_session().get(url, headers=_nse_h, timeout=10)
-        if r.status_code == 200:
-            j = r.json()
-            pi = ((j.get("equityResponse") or [{}])[0]).get("priceInfo") or {}
-            wh = _sf(pi.get("yearHigh"))
-            wl = _sf(pi.get("yearLow"))
-            if wh and wl:
-                return {
-                    "wk_high": wh, "wk_high_d": _pd(pi.get("yearHightDt")),
-                    "wk_low":  wl, "wk_low_d":  _pd(pi.get("yearLowDt")),
-                }
-    except Exception:
-        pass
+    _h = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+        ),
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    # Try new domain (nseindia.in) first, fall back to old domain (nseindia.com)
+    for base in ("www.nseindia.in", "www.nseindia.com"):
+        url = (
+            f"https://{base}/api/NextApi/apiClient/GetQuoteApi"
+            f"?functionName=getSymbolData&marketType=N&series={series}&symbol={sym}"
+        )
+        try:
+            sess = requests.Session()
+            sess.get(f"https://{base}", headers=_h, timeout=10)
+            r = sess.get(url, headers={**_h, "Referer": f"https://{base}/"}, timeout=10)
+            if r.status_code == 200:
+                j = r.json()
+                pi = ((j.get("equityResponse") or [{}])[0]).get("priceInfo") or {}
+                wh = _sf(pi.get("yearHigh"))
+                wl = _sf(pi.get("yearLow"))
+                if wh and wl:
+                    return {
+                        "wk_high": wh, "wk_high_d": _pd(pi.get("yearHightDt")),
+                        "wk_low":  wl, "wk_low_d":  _pd(pi.get("yearLowDt")),
+                    }
+        except Exception:
+            pass
     return None
 
 
@@ -252,6 +256,7 @@ def _fetch_eq_hist(sym: str, series: str, today: date) -> pd.DataFrame | None:
 
 
 
+def _all_weekdays(start: date, end: date):
     days, d = [], start
     while d <= end:
         if d.weekday() < 5:
