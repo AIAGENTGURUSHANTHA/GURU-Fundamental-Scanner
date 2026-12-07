@@ -1,14 +1,16 @@
 """
 NSE REIT & InvIT data layer.
 
-Primary source: NSE equity_history API (nsepython) with REIT/InvIT series.
-  - REITs trade in series "RR"
-  - InvITs trade in series "IV"
-Fallback: NSE bhavcopy archives (for symbols equity_history cannot serve).
+Primary source: NSE bhavcopy archives (complete year of daily data).
+  - Downloads ~260 daily CSV files for the past year (parallel, 3 threads)
+  - Filters to Series RR (REIT) and IV (InvIT)
+  - 52W High/Low from idxmax/idxmin on full year data → always exact
+  - Prev-week from bhavcopy day range
+  Supplement: equity_history (IV/RR) for today's close (more accurate than bhavcopy).
 
-Call load_nse_year()     — 20h-cached bhavcopy DataFrame (used by live-price Layer 6)
-Call fetch_symbols(...)  — primary scanner using equity_history
-Call fetch_all(...)      — legacy wrapper (used by old Refresh Data flow)
+Call load_nse_year()     — 20h-cached bhavcopy DataFrame (also feeds live-price Layer 6)
+Call fetch_symbols(...)  — primary scanner (bhavcopy + equity_history supplement)
+Call fetch_all(...)      — wrapper for Refresh Data flow
 """
 
 import io
@@ -73,19 +75,15 @@ def get_zone(low_date, high_date):
 
 
 def _get_prev_week_range(ref_date: date):
-    """Return (Mon, Fri) of the most recently completed Mon–Fri trading week.
+    """Return (Mon, Fri) of the calendar week before ref_date's week.
 
-    On Saturday/Sunday the week that just ended (Mon–Fri of *this* calendar
-    week) is complete, so return that.  On a weekday return last calendar week.
+    Matches the reference implementation: always returns last FULL calendar
+    week (Mon–Fri), regardless of whether ref_date is a weekday or weekend.
     """
-    dow = ref_date.weekday()   # Mon=0 … Sun=6
-    cur_week_mon = ref_date - timedelta(days=dow)
-    if dow >= 5:                # Saturday or Sunday — this week's Mon-Fri just finished
-        return cur_week_mon, cur_week_mon + timedelta(days=4)
-    # Weekday — last calendar week is the most recently completed week
-    prev_week_mon = cur_week_mon - timedelta(days=7)
-    prev_week_fri = cur_week_mon - timedelta(days=3)
-    return prev_week_mon, prev_week_fri
+    this_monday = ref_date - timedelta(days=ref_date.weekday())
+    prev_monday = this_monday - timedelta(days=7)
+    prev_friday = prev_monday + timedelta(days=4)
+    return prev_monday, prev_friday
 
 
 def make_row(symbol, company_name, kind,
@@ -117,27 +115,32 @@ def make_row(symbol, company_name, kind,
 # Used by load_nse_year() which feeds the holdings live-price Layer 6.
 
 def _fetch_one_bhavcopy(d):
+    import time as _time
     url = BHAVCOPY_URL.format(date=d.strftime("%d%m%Y"))
     for attempt in range(3):
         try:
             r = requests.get(url, timeout=15, headers=BHAVCOPY_HEADERS)
-            if r.status_code != 200:
-                break
-            df = pd.read_csv(io.StringIO(r.text))
-            df.columns = [c.strip() for c in df.columns]
-            df["SYMBOL"] = df["SYMBOL"].astype(str).str.strip()
-            df["SERIES"] = df["SERIES"].astype(str).str.strip()
-            df = df[df["SERIES"].isin(REIT_INVIT_SERIES)].copy()
-            if df.empty:
-                return None
-            for col in ["OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE", "CLOSE_PRICE", "PREV_CLOSE"]:
-                if col in df.columns:
-                    df[col] = pd.to_numeric(df[col], errors="coerce")
-            df["_date"] = d
-            return df
+            if r.status_code == 200:
+                df = pd.read_csv(io.StringIO(r.text))
+                df.columns = [c.strip() for c in df.columns]
+                df["SYMBOL"] = df["SYMBOL"].astype(str).str.strip()
+                df["SERIES"] = df["SERIES"].astype(str).str.strip()
+                df = df[df["SERIES"].isin(REIT_INVIT_SERIES)].copy()
+                if df.empty:
+                    return None
+                for col in ["OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE", "CLOSE_PRICE", "PREV_CLOSE"]:
+                    if col in df.columns:
+                        df[col] = pd.to_numeric(df[col], errors="coerce")
+                df["_date"] = d
+                return df
+            elif r.status_code == 404:
+                return None  # file doesn't exist (holiday/non-trading day)
+            # 429 rate-limit or 5xx server error — retry after a short pause
+            _time.sleep(1 + attempt)
         except Exception:
             if attempt == 2:
                 return None
+            _time.sleep(0.5)
     return None
 
 
@@ -276,15 +279,17 @@ def demo_rows(today):
 def fetch_symbols(symbols: list, ref_date=None) -> tuple:
     """
     Scan REIT/InvIT symbols.
-    PRIMARY: NSE bhavcopy (complete year data) for 52W High/Low and prev-week.
+    PRIMARY: NSE bhavcopy (full year) for 52W High/Low dates+prices and prev-week.
     SUPPLEMENT: equity_history (IV/RR) for today's close price (more accurate).
     Returns (rows: list[dict], failed: list[str], info: str).
     """
     today        = ref_date or datetime.now().date()
+    # Prev-week is always based on the actual calendar date, not the trading ref_date.
+    # This matches the reference implementation: _prev_week_range(datetime.now().date())
+    _cal_today   = datetime.now().date()
     name_map     = {e["symbol"]: (e["name"], e["type"]) for e in SYMBOL_REGISTRY}
     rows, failed = [], []
-    one_year_ago = today - timedelta(days=365)
-    pw_start, pw_end = _get_prev_week_range(today)
+    pw_start, pw_end = _get_prev_week_range(_cal_today)
 
     # Download full-year bhavcopy once (cached 20 h) — authoritative for 52W
     all_data = load_nse_year()
@@ -332,32 +337,28 @@ def fetch_symbols(symbols: list, ref_date=None) -> tuple:
         else:
             return None  # no data at all
 
-        # --- 52W High/Low: bhavcopy (complete year) → always accurate ---
+        # --- 52W High/Low: full bhavcopy dataset — idxmax/idxmin on sym_all ---
+        # Uses entire downloaded year (366 days) without additional filter,
+        # matching the reference implementation exactly.
         if not sym_all.empty:
-            sym_52w = sym_all[sym_all["_date"] > one_year_ago]
-            if sym_52w.empty:
-                sym_52w = sym_all
-            hi_idx    = sym_52w["HIGH_PRICE"].idxmax()
-            lo_idx    = sym_52w["LOW_PRICE"].idxmin()
-            wk_high   = round(float(sym_52w.loc[hi_idx, "HIGH_PRICE"]), 2)
-            wk_high_d = sym_52w.loc[hi_idx, "_date"]
-            wk_low    = round(float(sym_52w.loc[lo_idx, "LOW_PRICE"]),  2)
-            wk_low_d  = sym_52w.loc[lo_idx, "_date"]
+            hi_idx    = sym_all["HIGH_PRICE"].idxmax()
+            lo_idx    = sym_all["LOW_PRICE"].idxmin()
+            wk_high   = round(float(sym_all.loc[hi_idx, "HIGH_PRICE"]), 2)
+            wk_high_d = sym_all.loc[hi_idx, "_date"]
+            wk_low    = round(float(sym_all.loc[lo_idx, "LOW_PRICE"]),  2)
+            wk_low_d  = sym_all.loc[lo_idx, "_date"]
         elif eq_df is not None:
-            # Last resort: equity_history (may lack full-year depth for REIT/InvIT)
-            df_52w = eq_df[eq_df["_dt"].dt.date > one_year_ago]
-            if df_52w.empty:
-                df_52w = eq_df
-            hi_idx    = df_52w["High"].idxmax()
-            lo_idx    = df_52w["Low"].idxmin()
-            wk_high   = round(float(df_52w.loc[hi_idx, "High"]), 2)
-            wk_high_d = df_52w.loc[hi_idx, "_dt"].date()
-            wk_low    = round(float(df_52w.loc[lo_idx, "Low"]),  2)
-            wk_low_d  = df_52w.loc[lo_idx, "_dt"].date()
+            # Last resort fallback — equity_history may lack full-year depth for REIT/InvIT
+            hi_idx    = eq_df["High"].idxmax()
+            lo_idx    = eq_df["Low"].idxmin()
+            wk_high   = round(float(eq_df.loc[hi_idx, "High"]), 2)
+            wk_high_d = eq_df.loc[hi_idx, "_dt"].date()
+            wk_low    = round(float(eq_df.loc[lo_idx, "Low"]),  2)
+            wk_low_d  = eq_df.loc[lo_idx, "_dt"].date()
         else:
             return None
 
-        # --- Prev week High: bhavcopy (complete) ---
+        # --- Prev week High: bhavcopy, range based on actual calendar today ---
         prev_week_high, prev_wk_high_date = None, None
         if not sym_all.empty:
             pw_df = sym_all[(sym_all["_date"] >= pw_start) & (sym_all["_date"] <= pw_end)]
@@ -393,7 +394,7 @@ def fetch_symbols(symbols: list, ref_date=None) -> tuple:
             except Exception:
                 failed.append(sym.strip().upper())
 
-    info = f"NSE India — as of {today:%d-%b-%Y}"
+    info = f"NSE bhavcopy — latest data: {today:%d-%b-%Y}"
     return rows, failed, info
 
 
