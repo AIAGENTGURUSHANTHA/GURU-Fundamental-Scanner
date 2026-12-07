@@ -458,28 +458,29 @@ def _fetch_yfinance_bulk(symbols: list) -> dict:
     except Exception:
         pass
 
-    # Per-symbol fallback for anything the bulk call missed
+    # Per-symbol fallback for anything the bulk call missed — try .NS then .BO
     missing = [s for s in symbols if s.strip().upper() not in result]
     if missing:
         def _single(sym):
             try:
                 import yfinance as _yf2
-                h = _yf2.Ticker(f"{sym}.NS").history(period="1y", auto_adjust=True)
-                if h.empty:
-                    return sym, None
-                hi_idx = h["High"].idxmax()
-                lo_idx = h["Low"].idxmin()
-                return sym, {
-                    "wk_high":    round(float(h.loc[hi_idx, "High"]), 2),
-                    "wk_high_d":  hi_idx.date() if hasattr(hi_idx, "date") else None,
-                    "wk_low":     round(float(h.loc[lo_idx, "Low"]),  2),
-                    "wk_low_d":   lo_idx.date() if hasattr(lo_idx, "date") else None,
-                    "cur_price":  round(float(h["Close"].iloc[-1]), 2),
-                    "prev_close": round(float(h["Close"].iloc[-2]), 2) if len(h) > 1
-                                  else round(float(h["Close"].iloc[-1]), 2),
-                }
+                for _sfx in (".NS", ".BO"):
+                    h = _yf2.Ticker(f"{sym}{_sfx}").history(period="1y", auto_adjust=True)
+                    if not h.empty:
+                        hi_idx = h["High"].idxmax()
+                        lo_idx = h["Low"].idxmin()
+                        return sym, {
+                            "wk_high":    round(float(h.loc[hi_idx, "High"]), 2),
+                            "wk_high_d":  hi_idx.date() if hasattr(hi_idx, "date") else None,
+                            "wk_low":     round(float(h.loc[lo_idx, "Low"]),  2),
+                            "wk_low_d":   lo_idx.date() if hasattr(lo_idx, "date") else None,
+                            "cur_price":  round(float(h["Close"].iloc[-1]), 2),
+                            "prev_close": round(float(h["Close"].iloc[-2]), 2) if len(h) > 1
+                                          else round(float(h["Close"].iloc[-1]), 2),
+                        }
             except Exception:
-                return sym, None
+                pass
+            return sym, None
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as _ex:
             _futs = {_ex.submit(_single, s.strip().upper()): s for s in missing}
