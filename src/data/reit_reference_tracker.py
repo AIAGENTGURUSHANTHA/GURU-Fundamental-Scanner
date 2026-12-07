@@ -164,6 +164,64 @@ def _fetch_one_bhavcopy(d: date):
         return None
 
 
+def _get_nse_52w(sym: str, series: str) -> dict | None:
+    """
+    Fetch 52W High/Low value AND date from NSE's GetQuoteApi.
+    Returns {'wk_high', 'wk_high_d', 'wk_low', 'wk_low_d'} or None.
+    """
+    def _sf(v):
+        try:
+            return round(float(str(v).replace(",", "")), 2)
+        except Exception:
+            return None
+
+    def _pd(raw):
+        if not raw:
+            return None
+        s = str(raw).strip().split(" ")[0].strip()
+        for fmt in ("%d-%b-%Y", "%d-%m-%Y", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(s.title(), fmt).date()
+            except ValueError:
+                pass
+        return None
+
+    url = (
+        "https://www.nseindia.com/api/NextApi/apiClient/GetQuoteApi"
+        f"?functionName=getSymbolData&marketType=N&series={series}&symbol={sym}"
+    )
+    try:
+        from nsepython import nsefetch
+        j = nsefetch(url)
+        if j:
+            pi = ((j.get("equityResponse") or [{}])[0]).get("priceInfo") or {}
+            wh = _sf(pi.get("yearHigh"))
+            wl = _sf(pi.get("yearLow"))
+            if wh and wl:
+                return {
+                    "wk_high": wh, "wk_high_d": _pd(pi.get("yearHightDt")),
+                    "wk_low":  wl, "wk_low_d":  _pd(pi.get("yearLowDt")),
+                }
+    except Exception:
+        pass
+    try:
+        from nsepython.rahu import _get_nse_session, headers as _nse_h
+        r = _get_nse_session().get(url, headers=_nse_h, timeout=10)
+        if r.status_code == 200:
+            j = r.json()
+            pi = ((j.get("equityResponse") or [{}])[0]).get("priceInfo") or {}
+            wh = _sf(pi.get("yearHigh"))
+            wl = _sf(pi.get("yearLow"))
+            if wh and wl:
+                return {
+                    "wk_high": wh, "wk_high_d": _pd(pi.get("yearHightDt")),
+                    "wk_low":  wl, "wk_low_d":  _pd(pi.get("yearLowDt")),
+                }
+    except Exception:
+        pass
+    return None
+
+
 def _fetch_eq_hist(sym: str, series: str, today: date) -> pd.DataFrame | None:
     """
     Fetch 380 days of equity_history for sym/series.
@@ -274,98 +332,97 @@ def fetch_all_ref(use_demo: bool, on_progress) -> tuple:
         cur_price  = float(recent["CLOSE_PRICE"])
         trade_date = recent["_date"]
 
-        # --- 52W VALUES: use NSE's authoritative CH_52WEEK fields from equity_history ---
-        # CH_52WEEK_HIGH/LOW_PRICE is NSE's server-side rolling calculation — always correct
-        # regardless of how many rows are returned, even if old bhavcopy files are missing.
+        # --- 52W VALUES + DATES: GetQuoteApi PRIMARY → equity_history → bhavcopy ---
         series_order = ["RR", "IV"] if kind == "REIT" else ["IV", "RR"]
-        eq_df = None
+        _q52w = None
         for _ser in series_order:
-            eq_df = _fetch_eq_hist(sym, _ser, today)
-            if eq_df is not None:
+            _q52w = _get_nse_52w(sym, _ser)
+            if _q52w:
                 break
 
-        if eq_df is not None and not eq_df.empty:
-            _last   = eq_df.iloc[-1]
-            wk_high = round(float(_last["Wk52High"]), 2) if not pd.isna(_last["Wk52High"]) else None
-            wk_low  = round(float(_last["Wk52Low"]),  2) if not pd.isna(_last["Wk52Low"])  else None
+        if _q52w:
+            wk_high   = _q52w["wk_high"]
+            wk_high_d = _q52w["wk_high_d"]
+            wk_low    = _q52w["wk_low"]
+            wk_low_d  = _q52w["wk_low_d"]
         else:
-            wk_high = wk_low = None
-
-        # Fallback to bhavcopy idxmax/idxmin when equity_history is unavailable
-        if wk_high is None or wk_low is None:
-            hi_idx  = sym_all["HIGH_PRICE"].idxmax()
-            lo_idx  = sym_all["LOW_PRICE"].idxmin()
-            wk_high = round(float(sym_all.loc[hi_idx, "HIGH_PRICE"]), 2)
-            wk_low  = round(float(sym_all.loc[lo_idx, "LOW_PRICE"]),  2)
-
-        # --- 52W DATES: multi-stage search ---
-        # 1. Bhavcopy (fast — covers most cases when file was downloaded)
-        # 2. equity_history 380-day window
-        # 3. Targeted Q1/Q2 equity_history (catches old files missing on Cloud)
-        # 4. Approximate fallback (bhavcopy idxmax/idxmin)
-        _tol = 0.02
-        wk_high_d = wk_low_d = None
-
-        _hc = sym_all[abs(sym_all["HIGH_PRICE"] - wk_high) <= _tol]
-        if not _hc.empty:
-            wk_high_d = _hc.loc[_hc["_date"].idxmax(), "_date"]
-        _lc = sym_all[abs(sym_all["LOW_PRICE"] - wk_low) <= _tol]
-        if not _lc.empty:
-            wk_low_d = _lc.loc[_lc["_date"].idxmax(), "_date"]
-
-        if eq_df is not None and (wk_high_d is None or wk_low_d is None):
-            if wk_high_d is None:
-                _hc2 = eq_df[abs(eq_df["High"] - wk_high) <= _tol]
-                if not _hc2.empty:
-                    wk_high_d = _hc2.iloc[0]["_dt"].date()
-            if wk_low_d is None:
-                _lc2 = eq_df[abs(eq_df["Low"] - wk_low) <= _tol]
-                if not _lc2.empty:
-                    wk_low_d = _lc2.iloc[0]["_dt"].date()
-
-        # Targeted quarterly search for dates outside the 380-day window
-        # (e.g. CUBEINVIT low of 131 on Jan 9 — the bhavcopy file fails on Cloud)
-        if wk_high_d is None or wk_low_d is None:
-            _yr = today.year
-            for _qs, _qe in [
-                (date(_yr, 1, 1), date(_yr, 3, 31)),
-                (date(_yr, 4, 1), date(_yr, 6, 30)),
-            ]:
-                if _qe >= today - timedelta(days=10):
-                    continue
-                if wk_high_d and wk_low_d:
+            # Fallback A: equity_history CH_52WEEK values
+            eq_df = None
+            for _ser in series_order:
+                eq_df = _fetch_eq_hist(sym, _ser, today)
+                if eq_df is not None:
                     break
-                for _ser in (series_order + ["IL"]):
-                    try:
-                        from nsepython import equity_history as _eqh
-                        _rq = _eqh(sym, _ser,
-                                   _qs.strftime("%d-%m-%Y"),
-                                   _qe.strftime("%d-%m-%Y"))
-                        if _rq is None or _rq.empty:
-                            continue
-                        _dq = pd.DataFrame({
-                            "_dt":  pd.to_datetime(_rq["CH_TIMESTAMP"],       errors="coerce"),
-                            "High": pd.to_numeric(_rq["CH_TRADE_HIGH_PRICE"], errors="coerce"),
-                            "Low":  pd.to_numeric(_rq["CH_TRADE_LOW_PRICE"],  errors="coerce"),
-                        }).dropna(subset=["_dt"]).sort_values("_dt")
-                        if wk_high_d is None:
-                            _hq = _dq[abs(_dq["High"] - wk_high) <= _tol]
-                            if not _hq.empty:
-                                wk_high_d = _hq.iloc[0]["_dt"].date()
-                        if wk_low_d is None:
-                            _lq = _dq[abs(_dq["Low"] - wk_low) <= _tol]
-                            if not _lq.empty:
-                                wk_low_d = _lq.iloc[0]["_dt"].date()
-                        if wk_high_d and wk_low_d:
-                            break
-                    except Exception:
-                        pass
+            if eq_df is not None and not eq_df.empty:
+                _last   = eq_df.iloc[-1]
+                wk_high = round(float(_last["Wk52High"]), 2) if not pd.isna(_last["Wk52High"]) else None
+                wk_low  = round(float(_last["Wk52Low"]),  2) if not pd.isna(_last["Wk52Low"])  else None
+            else:
+                wk_high = wk_low = None
 
-        # Approximate fallback (value remains correct from CH_52WEEK above)
-        if wk_high_d is None:
-            wk_high_d = sym_all.loc[sym_all["HIGH_PRICE"].idxmax(), "_date"]
-        if wk_low_d is None:
-            wk_low_d  = sym_all.loc[sym_all["LOW_PRICE"].idxmin(),  "_date"]
+            # Fallback B: bhavcopy idxmax/idxmin
+            if wk_high is None or wk_low is None:
+                hi_idx  = sym_all["HIGH_PRICE"].idxmax()
+                lo_idx  = sym_all["LOW_PRICE"].idxmin()
+                wk_high = round(float(sym_all.loc[hi_idx, "HIGH_PRICE"]), 2)
+                wk_low  = round(float(sym_all.loc[lo_idx, "LOW_PRICE"]),  2)
+
+            # Dates: multi-stage search
+            _tol = 0.02
+            wk_high_d = wk_low_d = None
+            _hc = sym_all[abs(sym_all["HIGH_PRICE"] - wk_high) <= _tol]
+            if not _hc.empty:
+                wk_high_d = _hc.loc[_hc["_date"].idxmax(), "_date"]
+            _lc = sym_all[abs(sym_all["LOW_PRICE"] - wk_low) <= _tol]
+            if not _lc.empty:
+                wk_low_d = _lc.loc[_lc["_date"].idxmax(), "_date"]
+            if eq_df is not None and (wk_high_d is None or wk_low_d is None):
+                if wk_high_d is None:
+                    _hc2 = eq_df[abs(eq_df["High"] - wk_high) <= _tol]
+                    if not _hc2.empty:
+                        wk_high_d = _hc2.iloc[0]["_dt"].date()
+                if wk_low_d is None:
+                    _lc2 = eq_df[abs(eq_df["Low"] - wk_low) <= _tol]
+                    if not _lc2.empty:
+                        wk_low_d = _lc2.iloc[0]["_dt"].date()
+            if wk_high_d is None or wk_low_d is None:
+                _yr = today.year
+                for _qs, _qe in [
+                    (date(_yr, 1, 1), date(_yr, 3, 31)),
+                    (date(_yr, 4, 1), date(_yr, 6, 30)),
+                ]:
+                    if _qe >= today - timedelta(days=10):
+                        continue
+                    if wk_high_d and wk_low_d:
+                        break
+                    for _ser in (series_order + ["IL"]):
+                        try:
+                            from nsepython import equity_history as _eqh
+                            _rq = _eqh(sym, _ser,
+                                       _qs.strftime("%d-%m-%Y"),
+                                       _qe.strftime("%d-%m-%Y"))
+                            if _rq is None or _rq.empty:
+                                continue
+                            _dq = pd.DataFrame({
+                                "_dt":  pd.to_datetime(_rq["CH_TIMESTAMP"],       errors="coerce"),
+                                "High": pd.to_numeric(_rq["CH_TRADE_HIGH_PRICE"], errors="coerce"),
+                                "Low":  pd.to_numeric(_rq["CH_TRADE_LOW_PRICE"],  errors="coerce"),
+                            }).dropna(subset=["_dt"]).sort_values("_dt")
+                            if wk_high_d is None:
+                                _hq = _dq[abs(_dq["High"] - wk_high) <= _tol]
+                                if not _hq.empty:
+                                    wk_high_d = _hq.iloc[0]["_dt"].date()
+                            if wk_low_d is None:
+                                _lq = _dq[abs(_dq["Low"] - wk_low) <= _tol]
+                                if not _lq.empty:
+                                    wk_low_d = _lq.iloc[0]["_dt"].date()
+                            if wk_high_d and wk_low_d:
+                                break
+                        except Exception:
+                            pass
+            if wk_high_d is None:
+                wk_high_d = sym_all.loc[sym_all["HIGH_PRICE"].idxmax(), "_date"]
+            if wk_low_d is None:
+                wk_low_d  = sym_all.loc[sym_all["LOW_PRICE"].idxmin(),  "_date"]
 
         # Prev-week High/Low
         pw_data = sym_all[(sym_all["_date"] >= pw_start) & (sym_all["_date"] <= pw_end)]
