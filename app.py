@@ -12632,21 +12632,6 @@ def _render_darvas_box() -> None:
                     for e in errors:
                         st.error(f"**{e['symbol']}**: {e.get('error', 'Unknown error')}")
 
-    # ── Darvas Box Holdings ───────────────────────────────────────────────────
-    st.markdown("---")
-    with st.expander("📂 My Darvas Box Holdings", expanded=False):
-        st.markdown(
-            "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
-            "Track your Darvas Box positions — add BUY entries and record SELL "
-            "transactions based on the screener recommendations above.</p>",
-            unsafe_allow_html=True,
-        )
-        _render_holdings_tab(
-            "darvas_equity",
-            after_open_positions_fn=_render_advanced_darvas_range,
-            wrap_transactions=True,
-        )
-
 
 def render_general_strategy_screener():
     st.markdown("## 🧭 General Strategy Screener")
@@ -14049,9 +14034,35 @@ All prices fetched from **NSE India** via equity_history API (series RR for REIT
                 key="reit_dl_xlsx",
             )
 
-    # ── My REIT & InvIT Holdings ──────────────────────────────────────────────
-    st.markdown("---")
-    with st.expander("📂 My REIT & InvIT Holdings", expanded=False):
+
+
+
+def render_nicolas_darvas():
+    """Nicolas Darvas Box Strategy: full Darvas scanner + REIT & InvIT tracker."""
+    st.markdown("## 📦 Nicolas Darvas Box Strategy")
+    _tab_darvas, _tab_darvas_h, _tab_reit, _tab_reit_h = st.tabs([
+        "📦 Darvas Box Strategy",
+        "📂 My Darvas Box Holdings",
+        "🏢 REIT & InvIT Tracker",
+        "📂 My REIT & InvIT Holdings",
+    ])
+    with _tab_darvas:
+        _render_darvas_box()
+    with _tab_darvas_h:
+        st.markdown(
+            "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
+            "Track your Darvas Box positions — add BUY entries and record SELL "
+            "transactions based on the screener recommendations above.</p>",
+            unsafe_allow_html=True,
+        )
+        _render_holdings_tab(
+            "darvas_equity",
+            after_open_positions_fn=_render_advanced_darvas_range,
+            wrap_transactions=True,
+        )
+    with _tab_reit:
+        _render_reit_invit_tracker()
+    with _tab_reit_h:
         st.markdown(
             "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
             "Track your REIT and InvIT positions — add BUY entries and record SELL "
@@ -14059,21 +14070,6 @@ All prices fetched from **NSE India** via equity_history API (series RR for REIT
             unsafe_allow_html=True,
         )
         _render_holdings_tab("reits_invits")
-
-
-
-
-def render_nicolas_darvas():
-    """Nicolas Darvas Box Strategy: full Darvas scanner + REIT & InvIT tracker."""
-    st.markdown("## 📦 Nicolas Darvas Box Strategy")
-    _tab_darvas, _tab_reit = st.tabs([
-        "📦 Darvas Box Strategy",
-        "🏢 REIT & InvIT Tracker",
-    ])
-    with _tab_darvas:
-        _render_darvas_box()
-    with _tab_reit:
-        _render_reit_invit_tracker()
 
 
 # ── REIT & InvIT Reference Tracker (pure bhavcopy, exact reference logic) ────
