@@ -270,8 +270,7 @@ def _get_nse_52w(sym: str, series: str) -> dict | None:
             except Exception:
                 pass
 
-    # ── Attempt 3: Yahoo Finance (1y daily OHLC → exact 52W High/Low + dates) ─
-    # Reliable cloud fallback when both NSE API endpoints are blocked.
+    # ── Attempt 3: Yahoo Finance per-symbol (last resort if bulk pre-fetch missed this sym) ─
     try:
         import yfinance as _yf
         _t3   = _yf.Ticker(f"{sym}.NS")
@@ -408,14 +407,53 @@ def demo_rows(today):
     ]
 
 
+def _fetch_yfinance_bulk(symbols: list) -> dict:
+    """
+    Single yfinance.download() call for all symbols at once.
+    Returns {sym: {wk_high, wk_high_d, wk_low, wk_low_d, cur_price, prev_close}}.
+    Far more reliable than 12 separate Ticker.history() calls (no rate-limiting).
+    """
+    try:
+        import yfinance as _yf
+        tickers = [f"{s}.NS" for s in symbols]
+        raw = _yf.download(
+            tickers, period="1y", auto_adjust=True,
+            group_by="ticker", threads=True, progress=False,
+        )
+        result = {}
+        for sym in symbols:
+            try:
+                df = raw[f"{sym}.NS"] if len(symbols) > 1 else raw
+                df = df.dropna(how="all")
+                if df.empty:
+                    continue
+                hi_idx = df["High"].idxmax()
+                lo_idx = df["Low"].idxmin()
+                result[sym] = {
+                    "wk_high":    round(float(df.loc[hi_idx, "High"]), 2),
+                    "wk_high_d":  hi_idx.date() if hasattr(hi_idx, "date") else None,
+                    "wk_low":     round(float(df.loc[lo_idx, "Low"]),  2),
+                    "wk_low_d":   lo_idx.date() if hasattr(lo_idx, "date") else None,
+                    "cur_price":  round(float(df.iloc[-1]["Close"]), 2),
+                    "prev_close": round(float(df.iloc[-2]["Close"]), 2) if len(df) > 1
+                                  else round(float(df.iloc[-1]["Close"]), 2),
+                }
+            except Exception:
+                pass
+        return result
+    except Exception:
+        return {}
+
+
 # ---------------------------------------------------------------- main fetch
 
 def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) -> tuple:
     """
     Scan REIT/InvIT symbols.
-    PRIMARY: NSE GetQuoteApi (fast, one call per symbol) — cur_price, 52W High/Low + dates.
-    PREV-WEEK: targeted 5-file bhavcopy download (previous week only, not full year).
-    FALLBACK: Yahoo Finance → equity_history if GetQuoteApi fails.
+    Step 0: Bulk Yahoo Finance download for all symbols in one call (pre-cache).
+    Step 1: Prev-week bhavcopy (5 files, for Prev Week High column).
+    Step 2: NSE GetQuoteApi per symbol (concurrent, short timeouts).
+            Falls back to pre-cached Yahoo Finance data if NSE is blocked.
     series_map: optional {symbol: series} from uploaded file (overrides type-based defaults).
     Returns (rows: list[dict], failed: list[str], info: str).
     """
@@ -424,6 +462,9 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
     name_map     = {e["symbol"]: (e["name"], e["type"]) for e in SYMBOL_REGISTRY}
     rows, failed = [], []
     pw_start, pw_end = _get_prev_week_range(_cal_today)
+
+    # --- Step 0: Bulk Yahoo Finance pre-fetch (single API call, all symbols) ---
+    _yf_cache = _fetch_yfinance_bulk([s.strip().upper() for s in symbols])
 
     # --- Step 1: Download only prev-week bhavcopy (5 files max, fast) ---
     _pw_bhavcopy: pd.DataFrame = pd.DataFrame()
@@ -451,12 +492,16 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
         else:
             series_order = ["IV", "RR"]
 
-        # PRIMARY: GetQuoteApi — fast, works on Streamlit Cloud, no bhavcopy needed
+        # PRIMARY: NSE GetQuoteApi — real-time price + official 52W values
         _q52w = None
         for _ser in series_order:
             _q52w = _get_nse_52w(sym, _ser)
             if _q52w:
                 break
+
+        # FALLBACK: use bulk-prefetched Yahoo Finance data (already downloaded)
+        if not _q52w and sym in _yf_cache:
+            _q52w = _yf_cache[sym]
 
         # On weekends/holidays lastPrice is null — use prev_close as cur_price fallback
         _qcur  = _q52w.get("cur_price")  if _q52w else None
@@ -470,9 +515,9 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
             wk_low     = _q52w["wk_low"]
             wk_low_d   = _q52w["wk_low_d"]
             trade_date = today
-            source     = "NSE GetQuoteApi"
+            source     = "NSE GetQuoteApi" if _q52w not in _yf_cache.values() else "Yahoo Finance"
         else:
-            # FALLBACK: equity_history (nsepython)
+            # LAST RESORT: equity_history (nsepython)
             eq_df = None
             for series in series_order:
                 eq_df = _fetch_equity_history(sym, series, today)
