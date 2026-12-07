@@ -13788,7 +13788,7 @@ def _render_reit_invit_tracker():
     with st.expander("🏢 REIT & InvIT Tracker Results", expanded=True):
 
         _rsn_display = _rsn.rsplit(".", 1)[0] if _rsn and "." in _rsn else _rsn
-        if _rsn_display:
+        if _rsn_display and not _rsn_display.startswith("__"):
             _rsc1, _ = st.columns([1, 2])
             _rsc1.metric("📁 Data Source", _rsn_display)
 
