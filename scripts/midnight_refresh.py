@@ -995,7 +995,7 @@ def _refresh_darvas(db, user_phone: str, log) -> None:
 
 
 def _refresh_reit(db, user_phone: str, log) -> None:
-    """Refresh REIT & InvIT scan using equity_history as primary source."""
+    """Refresh REIT & InvIT scan using bhavcopy (52W/prev-week) + equity_history (current price)."""
     from src.data import reit_invit_tracker as rit
 
     sessions = db.get_scan_sessions(user_phone, limit=1, scan_type="reit")

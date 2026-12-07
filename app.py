@@ -12352,18 +12352,6 @@ def _render_darvas_box() -> None:
         if syms:
             _do_darvas_fetch(syms, st.session_state.get("darvas_active_scan_name") or "Darvas Box",
                              ref_date=ref_date_val)
-    # On first visit this session, re-fetch DB-restored data to get equity_history values
-    elif (not st.session_state.get("_darvas_session_fetched")
-          and not symbols
-          and st.session_state.get("darvas_data")):
-        st.session_state["_darvas_session_fetched"] = True
-        syms = st.session_state.get("darvas_last_scan_symbols") or [
-            d["symbol"] for d in st.session_state.get("darvas_data", [])
-        ]
-        if syms:
-            _do_darvas_fetch(syms, st.session_state.get("darvas_active_scan_name") or "Darvas Box",
-                             ref_date=ref_date_val)
-
     # ── Results ───────────────────────────────────────────────────────────────
     data = st.session_state.get("darvas_data", [])
     if not data:
@@ -13716,12 +13704,6 @@ def _render_reit_invit_tracker():
             st.session_state.get("reit_active_scan_name") or "REIT & InvIT",
             ref_date=ref_date_val,
         )
-
-    # Auto-load: always fetch once per session so stale DB-restored bhavcopy
-    # data (from before the equity_history fix) is immediately replaced.
-    if not st.session_state.get("_reit_session_fetched") and not symbols:
-        st.session_state["_reit_session_fetched"] = True
-        _do_reit_fetch(_default_syms, "REIT & InvIT — All", ref_date=ref_date_val)
 
     # ── Results ───────────────────────────────────────────────────────────────
     data = st.session_state.get("reit_data", [])
