@@ -204,15 +204,20 @@ def _get_nse_52w(sym: str, series: str) -> dict | None:
         "Accept": "application/json, text/plain, */*",
         "Accept-Language": "en-US,en;q=0.9",
     }
-    # Try new domain (nseindia.in) first, fall back to old domain (nseindia.com)
+
     for base in ("www.nseindia.in", "www.nseindia.com"):
-        url = (
-            f"https://{base}/api/NextApi/apiClient/GetQuoteApi"
-            f"?functionName=getSymbolData&marketType=N&series={series}&symbol={sym}"
-        )
         try:
             sess = requests.Session()
             sess.get(f"https://{base}", headers=_h, timeout=10)
+        except Exception:
+            continue
+
+        # ── Attempt 1: GetQuoteApi (yearHigh / yearLow + dates) ──────────────
+        try:
+            url = (
+                f"https://{base}/api/NextApi/apiClient/GetQuoteApi"
+                f"?functionName=getSymbolData&marketType=N&series={series}&symbol={sym}"
+            )
             r = sess.get(url, headers={**_h, "Referer": f"https://{base}/"}, timeout=10)
             if r.status_code == 200:
                 j   = r.json()
@@ -233,6 +238,33 @@ def _get_nse_52w(sym: str, series: str) -> dict | None:
                     }
         except Exception:
             pass
+
+        # ── Attempt 2: quote-equity (weekHighLow.max/min + dates) ────────────
+        # Covers REIT (series=RR) / InvIT (series=IV/IL) when GetQuoteApi
+        # returns empty equityResponse for these series.
+        for _ser_url in (
+            f"https://{base}/api/quote-equity?symbol={sym}&series={series}",
+            f"https://{base}/api/quote-equity?symbol={sym}",
+        ):
+            try:
+                r2 = sess.get(_ser_url, headers={**_h, "Referer": f"https://{base}/"}, timeout=10)
+                if r2.status_code == 200:
+                    j2  = r2.json()
+                    pi2 = j2.get("priceInfo") or {}
+                    whl = pi2.get("weekHighLow") or {}
+                    wh2 = _sf(whl.get("max"))
+                    wl2 = _sf(whl.get("min"))
+                    if wh2 and wl2:
+                        cur2  = _sf(pi2.get("lastPrice")) or _sf(pi2.get("close"))
+                        prev2 = _sf(pi2.get("previousClose"))
+                        return {
+                            "wk_high":    wh2,  "wk_high_d": _pd(whl.get("maxDate")),
+                            "wk_low":     wl2,  "wk_low_d":  _pd(whl.get("minDate")),
+                            "cur_price":  cur2, "prev_close": prev2,
+                        }
+            except Exception:
+                pass
+
     return None
 
 
