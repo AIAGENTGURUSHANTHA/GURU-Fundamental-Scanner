@@ -270,7 +270,7 @@ def _get_nse_52w(sym: str, series: str) -> dict | None:
     try:
         import yfinance as _yf
         _t3   = _yf.Ticker(f"{sym}.NS")
-        _h3   = _t3.history(period="1y", auto_adjust=True)
+        _h3   = _t3.history(period="1y", auto_adjust=False)
         if not _h3.empty:
             _hi_idx = _h3["High"].idxmax()
             _lo_idx = _h3["Low"].idxmin()

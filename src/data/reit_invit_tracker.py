@@ -274,7 +274,7 @@ def _get_nse_52w(sym: str, series: str) -> dict | None:
     try:
         import yfinance as _yf
         _t3   = _yf.Ticker(f"{sym}.NS")
-        _h3   = _t3.history(period="1y", auto_adjust=True)
+        _h3   = _t3.history(period="1y", auto_adjust=False)
         if not _h3.empty:
             _hi_idx = _h3["High"].idxmax()
             _lo_idx = _h3["Low"].idxmin()
@@ -418,7 +418,7 @@ def _fetch_yfinance_bulk(symbols: list) -> dict:
         import yfinance as _yf
         tickers = [f"{s}.NS" for s in symbols]
         raw = _yf.download(
-            tickers, period="1y", auto_adjust=True,
+            tickers, period="1y", auto_adjust=False,
             group_by="ticker", progress=False,
         )
         if raw.empty:
@@ -465,7 +465,7 @@ def _fetch_yfinance_bulk(symbols: list) -> dict:
             try:
                 import yfinance as _yf2
                 for _sfx in (".NS", ".BO"):
-                    h = _yf2.Ticker(f"{sym}{_sfx}").history(period="1y", auto_adjust=True)
+                    h = _yf2.Ticker(f"{sym}{_sfx}").history(period="1y", auto_adjust=False)
                     if not h.empty:
                         hi_idx = h["High"].idxmax()
                         lo_idx = h["Low"].idxmin()
