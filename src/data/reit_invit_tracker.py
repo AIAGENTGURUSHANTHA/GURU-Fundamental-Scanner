@@ -213,7 +213,7 @@ def _get_nse_52w(sym: str, series: str) -> dict | None:
     for base in ("www.nseindia.in", "www.nseindia.com"):
         try:
             sess = requests.Session()
-            sess.get(f"https://{base}", headers=_h, timeout=10)
+            sess.get(f"https://{base}", headers=_h, timeout=5)
         except Exception:
             continue
 
@@ -223,7 +223,7 @@ def _get_nse_52w(sym: str, series: str) -> dict | None:
                 f"https://{base}/api/NextApi/apiClient/GetQuoteApi"
                 f"?functionName=getSymbolData&marketType=N&series={series}&symbol={sym}"
             )
-            r = sess.get(url, headers={**_h, "Referer": f"https://{base}/"}, timeout=10)
+            r = sess.get(url, headers={**_h, "Referer": f"https://{base}/"}, timeout=8)
             if r.status_code == 200:
                 j   = r.json()
                 eq  = (j.get("equityResponse") or [{}])[0]
@@ -252,7 +252,7 @@ def _get_nse_52w(sym: str, series: str) -> dict | None:
             f"https://{base}/api/quote-equity?symbol={sym}",
         ):
             try:
-                r2 = sess.get(_ser_url, headers={**_h, "Referer": f"https://{base}/"}, timeout=10)
+                r2 = sess.get(_ser_url, headers={**_h, "Referer": f"https://{base}/"}, timeout=8)
                 if r2.status_code == 200:
                     j2  = r2.json()
                     pi2 = j2.get("priceInfo") or {}
@@ -269,6 +269,29 @@ def _get_nse_52w(sym: str, series: str) -> dict | None:
                         }
             except Exception:
                 pass
+
+    # ── Attempt 3: Yahoo Finance (1y daily OHLC → exact 52W High/Low + dates) ─
+    # Reliable cloud fallback when both NSE API endpoints are blocked.
+    try:
+        import yfinance as _yf
+        _t3   = _yf.Ticker(f"{sym}.NS")
+        _h3   = _t3.history(period="1y", auto_adjust=True)
+        if not _h3.empty:
+            _hi_idx = _h3["High"].idxmax()
+            _lo_idx = _h3["Low"].idxmin()
+            wh3   = round(float(_h3.loc[_hi_idx, "High"]), 2)
+            wl3   = round(float(_h3.loc[_lo_idx, "Low"]),  2)
+            wh3_d = _hi_idx.date() if hasattr(_hi_idx, "date") else None
+            wl3_d = _lo_idx.date() if hasattr(_lo_idx, "date") else None
+            cur3  = round(float(_h3.iloc[-1]["Close"]), 2)
+            prev3 = round(float(_h3.iloc[-2]["Close"]), 2) if len(_h3) > 1 else cur3
+            return {
+                "wk_high":    wh3,  "wk_high_d": wh3_d,
+                "wk_low":     wl3,  "wk_low_d":  wl3_d,
+                "cur_price":  cur3, "prev_close": prev3,
+            }
+    except Exception:
+        pass
 
     return None
 
@@ -387,12 +410,13 @@ def demo_rows(today):
 
 # ---------------------------------------------------------------- main fetch
 
-def fetch_symbols(symbols: list, ref_date=None) -> tuple:
+def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) -> tuple:
     """
     Scan REIT/InvIT symbols.
     PRIMARY: NSE GetQuoteApi (fast, one call per symbol) — cur_price, 52W High/Low + dates.
     PREV-WEEK: targeted 5-file bhavcopy download (previous week only, not full year).
-    FALLBACK: equity_history if GetQuoteApi fails.
+    FALLBACK: Yahoo Finance → equity_history if GetQuoteApi fails.
+    series_map: optional {symbol: series} from uploaded file (overrides type-based defaults).
     Returns (rows: list[dict], failed: list[str], info: str).
     """
     today        = ref_date or datetime.now().date()
@@ -417,7 +441,15 @@ def fetch_symbols(symbols: list, ref_date=None) -> tuple:
     def _fetch_one(sym: str) -> dict | None:
         sym = sym.strip().upper()
         company, kind = name_map.get(sym, (sym, "REIT/InvIT"))
-        series_order = ["RR", "IV"] if kind == "REIT" else ["IV", "RR"]
+
+        # Use user-provided series from uploaded file when available
+        if series_map and series_map.get(sym):
+            _user_ser    = series_map[sym]
+            series_order = [_user_ser] + [s for s in ["RR", "IV", "IL"] if s != _user_ser]
+        elif kind == "REIT":
+            series_order = ["RR", "IV"]
+        else:
+            series_order = ["IV", "RR"]
 
         # PRIMARY: GetQuoteApi — fast, works on Streamlit Cloud, no bhavcopy needed
         _q52w = None
@@ -472,7 +504,7 @@ def fetch_symbols(symbols: list, ref_date=None) -> tuple:
         futures = {ex.submit(_fetch_one, s): s for s in symbols}
         for fut, sym in futures.items():
             try:
-                result = fut.result(timeout=30)
+                result = fut.result(timeout=90)  # 90s — NSE retries + Yahoo Finance fallback
                 if result is not None:
                     rows.append(result)
                 else:

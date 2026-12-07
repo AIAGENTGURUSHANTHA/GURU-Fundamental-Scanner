@@ -1473,7 +1473,7 @@ def _load_reit_session(s: dict) -> None:
     st.session_state["reit_last_scan_symbols"] = [r.get("Symbol", "") for r in (raw or [])]
 
 
-def _do_reit_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
+def _do_reit_fetch(symbols: list, scan_name: str, ref_date=None, series_map: dict | None = None) -> None:
     """Fetch REIT/InvIT data via GetQuoteApi, store in session state."""
     slot = st.empty()
     slot.markdown(
@@ -1481,7 +1481,7 @@ def _do_reit_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
         unsafe_allow_html=True,
     )
     try:
-        rows, failed, info = _nd.fetch_symbols(symbols, ref_date=ref_date)
+        rows, failed, info = _nd.fetch_symbols(symbols, ref_date=ref_date, series_map=series_map)
     except Exception as exc:
         slot.empty()
         st.error(f"Fetch error: {exc}")
@@ -13728,28 +13728,34 @@ def _render_reit_invit_tracker():
         with c1:
             scan_f = st.button("🔍 Scan File", type="primary", use_container_width=True, key="reit_scan_f")
         with c2:
-            _samp = pd.DataFrame({"symbol": ["EMBASSY", "MINDSPACE", "INDIGRID", "PGINVIT", "CAPINVIT"]})
+            _samp = pd.DataFrame({
+                "Symbol": ["EMBASSY", "MINDSPACE", "INDIGRID", "PGINVIT", "CAPINVIT"],
+                "Series": ["RR",      "RR",        "IV",       "IV",      "IV"],
+            })
             st.download_button(
                 "📥 Sample", _samp.to_csv(index=False).encode(),
                 "sample_reit_invit.csv", "text/csv", key="reit_sample_dl",
             )
         with c3:
-            st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
+            st.caption("CSV/Excel: 'Symbol' + optional 'Series' column (RR for REITs, IV/IL for InvITs). TXT: one per line.")
         if scan_f and up:
-            symbols = _parser.parse_file(up)
+            sym_series = _parser.parse_file_with_series(up)
+            symbols    = list(sym_series.keys())
             if not symbols:
                 st.warning("⚠️ No valid symbols found in file.")
             else:
-                st.session_state["_reit_pending_scan_name"] = up.name
+                st.session_state["_reit_pending_scan_name"]   = up.name
+                st.session_state["_reit_pending_series_map"]  = sym_series
 
     # ── Trigger fetch ─────────────────────────────────────────────────────────
     if symbols:
-        scan_name = st.session_state.pop("_reit_pending_scan_name", "REIT & InvIT")
+        scan_name  = st.session_state.pop("_reit_pending_scan_name", "REIT & InvIT")
+        series_map = st.session_state.pop("_reit_pending_series_map", None)
         st.markdown(
             f"**Fetching NSE quote data for {len(symbols)} symbol(s):** "
             f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
         )
-        _do_reit_fetch(symbols, scan_name, ref_date=ref_date_val)
+        _do_reit_fetch(symbols, scan_name, ref_date=ref_date_val, series_map=series_map)
 
     # ── Refresh trigger ───────────────────────────────────────────────────────
     if st.session_state.get("reit_do_refresh"):
