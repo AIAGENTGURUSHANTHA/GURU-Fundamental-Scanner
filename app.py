@@ -511,6 +511,27 @@ def _live_btn(tab_prefix: str, refresh_key: str, btn_key: str) -> None:
         st.rerun()
 
 
+_NSE_IN_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+    ),
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
+
+def _nse_in_session():
+    """Create a requests.Session with fresh cookies from nseindia.in."""
+    import requests as _req
+    s = _req.Session()
+    try:
+        s.get("https://www.nseindia.in", headers=_NSE_IN_HEADERS, timeout=10)
+    except Exception:
+        pass
+    return s
+
+
 def _fetch_nse_live_prices_bulk(symbols: list) -> dict:
     """
     Fetch live prices from NSE India only — no yfinance fallback.
@@ -525,10 +546,9 @@ def _fetch_nse_live_prices_bulk(symbols: list) -> dict:
     out: dict = {}
     _lock = threading.Lock()
 
-    # ── Layer 1: Parallel NSE GetQuoteApi ────────────────────────────────────
+    # ── Layer 1: Parallel NSE GetQuoteApi (series=EQ, nseindia.in) ──────────────
     try:
-        from nsepython.rahu import _get_nse_session, headers as _nse_headers
-        sess = _get_nse_session()
+        sess = _nse_in_session()
 
         def _parse_get_quote(j: dict) -> tuple:
             eq = j.get("equityResponse", [{}])
@@ -550,13 +570,13 @@ def _fetch_nse_live_prices_bulk(symbols: list) -> dict:
 
         def _l1_fetch(sym: str) -> None:
             for _url in (
-                f"https://www.nseindia.com/api/NextApi/apiClient/GetQuoteApi"
+                f"https://www.nseindia.in/api/NextApi/apiClient/GetQuoteApi"
                 f"?functionName=getSymbolData&marketType=N&series=EQ&symbol={sym}",
-                f"https://www.nseindia.com/api/NextApi/apiClient/GetQuoteApi"
+                f"https://www.nseindia.in/api/NextApi/apiClient/GetQuoteApi"
                 f"?functionName=getSymbolData&marketType=N&symbol={sym}",
             ):
                 try:
-                    resp = sess.get(_url, headers=_nse_headers, timeout=8)
+                    resp = sess.get(_url, headers=_NSE_IN_HEADERS, timeout=8)
                     if resp.status_code == 200:
                         price, ts, prev_c = _parse_get_quote(resp.json())
                         if price is not None:
@@ -572,7 +592,7 @@ def _fetch_nse_live_prices_bulk(symbols: list) -> dict:
 
         with ThreadPoolExecutor(max_workers=20) as _ex1:
             list(_ex1.map(_l1_fetch, symbols))
-    except ImportError:
+    except Exception:
         pass
 
     # ── Layer 1b: NSE GetQuoteApi for REIT/InvIT (RR/IV series on nseindia.in) ─
@@ -651,11 +671,10 @@ def _fetch_nse_live_prices_bulk(symbols: list) -> dict:
     _missing3 = [s for s in symbols if s not in out]
     if _missing3:
         try:
-            from nsepython.rahu import _get_nse_session, headers as _nse_headers
-            _sess3 = _get_nse_session()
+            _sess3 = _nse_in_session()
             _resp3 = _sess3.get(
-                "https://www.nseindia.com/api/etf",
-                headers=_nse_headers, timeout=12,
+                "https://www.nseindia.in/api/etf",
+                headers=_NSE_IN_HEADERS, timeout=12,
             )
             if _resp3.status_code == 200:
                 _etf_map: dict = {}
@@ -683,13 +702,12 @@ def _fetch_nse_live_prices_bulk(symbols: list) -> dict:
     _missing4 = [s for s in symbols if s not in out]
     if _missing4:
         try:
-            from nsepython.rahu import _get_nse_session, headers as _nse_headers
-            _sess4 = _get_nse_session()
+            _sess4 = _nse_in_session()
 
             def _l4_fetch(sym: str) -> None:
                 for _url in (
-                    f"https://www.nseindia.com/api/quote-equity?symbol={sym}&series=EQ",
-                    f"https://www.nseindia.com/api/quote-equity?symbol={sym}",
+                    f"https://www.nseindia.in/api/quote-equity?symbol={sym}&series=EQ",
+                    f"https://www.nseindia.in/api/quote-equity?symbol={sym}",
                 ):
                     try:
                         _r = _sess4.get(_url, headers=_nse_headers, timeout=8)
@@ -719,21 +737,21 @@ def _fetch_nse_live_prices_bulk(symbols: list) -> dict:
         except Exception:
             pass
 
-    # ── Layer 4b: NSE SM series (REITs / InvITs) ─────────────────────────────
+    # ── Layer 4b: NSE quote-equity — REIT (series=RR) and InvIT (series=IV) ────
     _missing4b = [s for s in symbols if s not in out]
     if _missing4b:
         try:
-            from nsepython.rahu import _get_nse_session, headers as _nse_headers
-            _sess4b = _get_nse_session()
+            _sess4b = _nse_in_session()
 
             def _l4b_fetch(sym: str) -> None:
                 for _url in (
-                    # SM = Special Market series used for REITs & InvITs on NSE
-                    f"https://www.nseindia.com/api/quote-equity?symbol={sym}&series=SM",
-                    f"https://www.nseindia.com/api/quote-master?symbol={sym}",
+                    # Correct series: RR for REITs, IV for InvITs on NSE India
+                    f"https://www.nseindia.in/api/quote-equity?symbol={sym}&series=RR",
+                    f"https://www.nseindia.in/api/quote-equity?symbol={sym}&series=IV",
+                    f"https://www.nseindia.in/api/quote-equity?symbol={sym}&series=IL",
                 ):
                     try:
-                        _r = _sess4b.get(_url, headers=_nse_headers, timeout=8)
+                        _r = _sess4b.get(_url, headers=_NSE_IN_HEADERS, timeout=8)
                         if _r.status_code == 200:
                             _j  = _r.json()
                             _pi = _j.get("priceInfo") or {}
@@ -749,7 +767,7 @@ def _fetch_nse_live_prices_bulk(symbols: list) -> dict:
                                 with _lock:
                                     out[sym] = {
                                         "price":      float(str(_px).replace(",", "")),
-                                        "time":       "NSE SM",
+                                        "time":       "NSE REIT/InvIT",
                                         "prev_close": _pc,
                                     }
                                 return
@@ -765,14 +783,13 @@ def _fetch_nse_live_prices_bulk(symbols: list) -> dict:
     _missing4c = [s for s in symbols if s not in out]
     if _missing4c:
         try:
-            from nsepython.rahu import _get_nse_session, headers as _nse_headers
-            _sess4c = _get_nse_session()
+            _sess4c = _nse_in_session()
             for _bulk_url in (
-                "https://www.nseindia.com/api/live-analysis-emerge-market-symbols?index=REIT",
-                "https://www.nseindia.com/api/live-analysis-emerge-market-symbols?index=InvIT",
+                "https://www.nseindia.in/api/live-analysis-emerge-market-symbols?index=REIT",
+                "https://www.nseindia.in/api/live-analysis-emerge-market-symbols?index=InvIT",
             ):
                 try:
-                    _rb = _sess4c.get(_bulk_url, headers=_nse_headers, timeout=10)
+                    _rb = _sess4c.get(_bulk_url, headers=_NSE_IN_HEADERS, timeout=10)
                     if _rb.status_code == 200:
                         for _row in (_rb.json().get("data") or []):
                             _s  = str(_row.get("symbol", "") or _row.get("TckrSymb", "")).upper()
@@ -1675,16 +1692,15 @@ def _fetch_nse_52w_bulk(symbols: list) -> dict:
             return None
 
     try:
-        from nsepython.rahu import _get_nse_session, headers as _nse_hdr52
-        _sess52 = _get_nse_session()
+        _sess52 = _nse_in_session()
 
         def _fetch_one52(sym: str) -> None:
             for _url in (
-                f"https://www.nseindia.com/api/quote-equity?symbol={sym}&series=EQ",
-                f"https://www.nseindia.com/api/quote-equity?symbol={sym}",
+                f"https://www.nseindia.in/api/quote-equity?symbol={sym}&series=EQ",
+                f"https://www.nseindia.in/api/quote-equity?symbol={sym}",
             ):
                 try:
-                    _resp = _sess52.get(_url, headers=_nse_hdr52, timeout=8)
+                    _resp = _sess52.get(_url, headers=_NSE_IN_HEADERS, timeout=8)
                     if _resp.status_code == 200:
                         _pi  = _resp.json().get("priceInfo") or {}
                         _whl = _pi.get("weekHighLow") or {}
@@ -2428,8 +2444,8 @@ def _do_tt_fetch(symbols: list, scan_name: str, ref_date=None,
         _w52_lock = _thr.Lock()
         _w52_map: dict = {}
 
-        from nsepython.rahu import _get_nse_session, headers as _nse_hdr
-        _sess52 = _get_nse_session()
+        from nsepython.rahu import _get_nse_session, headers as _nse_hdr  # noqa: F401 (headers unused; kept for compat)
+        _sess52 = _nse_in_session()
 
         def _fmt_nse_dt(d):
             try:
@@ -2440,11 +2456,11 @@ def _do_tt_fetch(symbols: list, scan_name: str, ref_date=None,
 
         def _fetch52(sym: str) -> None:
             for _url in (
-                f"https://www.nseindia.com/api/quote-equity?symbol={sym}&series=EQ",
-                f"https://www.nseindia.com/api/quote-equity?symbol={sym}",
+                f"https://www.nseindia.in/api/quote-equity?symbol={sym}&series=EQ",
+                f"https://www.nseindia.in/api/quote-equity?symbol={sym}",
             ):
                 try:
-                    _resp = _sess52.get(_url, headers=_nse_hdr, timeout=8)
+                    _resp = _sess52.get(_url, headers=_NSE_IN_HEADERS, timeout=8)
                     if _resp.status_code == 200:
                         _whl = (_resp.json().get("priceInfo") or {}).get("weekHighLow") or {}
                         _h, _l = _whl.get("max"), _whl.get("min")
@@ -3780,7 +3796,7 @@ def _render_single_card(s: StockData):
 
     # ── Refresh + Navigation buttons ──────────────────────────────────────────
     nse_sym   = s.nse_code or s.symbol
-    nse_url   = f"https://www.nseindia.com/get-quotes/equity?symbol={nse_sym}"
+    nse_url   = f"https://www.nseindia.in/get-quotes/equity?symbol={nse_sym}"
     tv_url    = f"https://in.tradingview.com/chart/?symbol=NSE%3A{nse_sym}&interval=D"
     sc_url    = f"https://www.screener.in/company/{s.symbol}/"
 
@@ -4051,7 +4067,7 @@ def _render_table(stock_list: list):
         with col_btn1:
             st.link_button(
                 "📈 NSE Chart",
-                f"https://www.nseindia.com/get-quotes/equity?symbol={nse_code_sel}",
+                f"https://www.nseindia.in/get-quotes/equity?symbol={nse_code_sel}",
                 width='stretch', type="primary",
             )
         with col_btn2:
@@ -4260,7 +4276,7 @@ def _render_etf_ema_table(ema_list: list) -> None:
     if sym:
         with col1:
             st.link_button("📈 NSE Chart",
-                           f"https://www.nseindia.com/get-quotes/equity?symbol={sym}",
+                           f"https://www.nseindia.in/get-quotes/equity?symbol={sym}",
                            width='stretch', type="primary")
         with col2:
             st.link_button("📊 TradingView",
@@ -4777,7 +4793,7 @@ def _render_dma_card(d):
 
     # Buttons
     nse_sym = d.symbol
-    nse_url = f"https://www.nseindia.com/get-quotes/equity?symbol={nse_sym}"
+    nse_url = f"https://www.nseindia.in/get-quotes/equity?symbol={nse_sym}"
     tv_url  = f"https://in.tradingview.com/chart/?symbol=NSE%3A{nse_sym}&interval=D"
     sc_url  = f"https://www.screener.in/company/{nse_sym}/"
 
@@ -4946,7 +4962,7 @@ def _render_dma_table(dma_list: list):
         with col1:
             st.link_button(
                 "📈 NSE Chart",
-                f"https://www.nseindia.com/get-quotes/equity?symbol={selected_sym}",
+                f"https://www.nseindia.in/get-quotes/equity?symbol={selected_sym}",
                 width='stretch', type="primary",
             )
         with col2:
@@ -5195,7 +5211,7 @@ def _render_ema_card(d):
     bc1, bc2, bc3, bc4, bc5 = st.columns(5)
     with bc1:
         st.link_button("📈 NSE Chart",
-                       f"https://www.nseindia.com/get-quotes/equity?symbol={nse_sym}",
+                       f"https://www.nseindia.in/get-quotes/equity?symbol={nse_sym}",
                        width='stretch', type="primary")
     with bc2:
         st.link_button("📊 TradingView",
@@ -5351,7 +5367,7 @@ def _render_ema_table(ema_list: list):
         with col1:
             st.link_button(
                 "📈 NSE Chart",
-                f"https://www.nseindia.com/get-quotes/equity?symbol={selected_sym}",
+                f"https://www.nseindia.in/get-quotes/equity?symbol={selected_sym}",
                 width='stretch', type="primary",
             )
         with col2:
@@ -5593,7 +5609,7 @@ def _render_guru_buy_card(d):
     bc1, bc2, bc3, bc4, bc5 = st.columns(5)
     with bc1:
         st.link_button("📈 NSE Chart",
-                       f"https://www.nseindia.com/get-quotes/equity?symbol={nse_sym}",
+                       f"https://www.nseindia.in/get-quotes/equity?symbol={nse_sym}",
                        width='stretch', type="primary")
     with bc2:
         st.link_button("📊 TradingView",
@@ -5705,7 +5721,7 @@ def _render_guru_zone_table(items: list, zone_key: str):
     if sel_sym:
         with col1:
             st.link_button("📈 NSE Chart",
-                           f"https://www.nseindia.com/get-quotes/equity?symbol={sel_sym}",
+                           f"https://www.nseindia.in/get-quotes/equity?symbol={sel_sym}",
                            width='stretch', type="primary")
         with col2:
             st.link_button("📊 TradingView",
@@ -5866,7 +5882,7 @@ def _render_guru_buy_table(guru_list: list):
     if selected_sym:
         with col1:
             st.link_button("📈 NSE Chart",
-                           f"https://www.nseindia.com/get-quotes/equity?symbol={selected_sym}",
+                           f"https://www.nseindia.in/get-quotes/equity?symbol={selected_sym}",
                            width='stretch', type="primary")
         with col2:
             st.link_button("📊 TradingView",
@@ -6213,7 +6229,7 @@ def _render_smc_card(d):
     bc1, bc2, bc3, bc4, bc5 = st.columns(5)
     with bc1:
         st.link_button("📈 NSE Chart",
-                       f"https://www.nseindia.com/get-quotes/equity?symbol={nse_sym}",
+                       f"https://www.nseindia.in/get-quotes/equity?symbol={nse_sym}",
                        width='stretch', type="primary")
     with bc2:
         st.link_button("📊 TradingView",
@@ -6484,7 +6500,7 @@ def _render_smc_table(smc_list: list):
         if sel_sym:
             with col1:
                 st.link_button("📈 NSE Chart",
-                               f"https://www.nseindia.com/get-quotes/equity?symbol={sel_sym}",
+                               f"https://www.nseindia.in/get-quotes/equity?symbol={sel_sym}",
                                width='stretch', type="primary")
             with col2:
                 st.link_button("📊 TradingView",
@@ -6512,7 +6528,7 @@ def _render_smc_table(smc_list: list):
         with col1_b:
             st.link_button(
                 "📈 NSE Chart",
-                f"https://www.nseindia.com/get-quotes/equity?symbol={selected_sym}",
+                f"https://www.nseindia.in/get-quotes/equity?symbol={selected_sym}",
                 width='stretch', type="primary",
             )
         with col2_b:
@@ -7086,7 +7102,7 @@ def _holding_card_html(h: dict, pnl_amt, pnl_pct, days: int,
               border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
       📈 TradingView
     </a>
-    <a href="https://www.nseindia.com/get-quotes/equity?symbol={sym}" target="_blank"
+    <a href="https://www.nseindia.in/get-quotes/equity?symbol={sym}" target="_blank"
        style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;font-weight:600;
               color:{brd};background:rgba(255,255,255,0.4);border:1px solid {brd};
               border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
@@ -7282,7 +7298,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
         st.info(
             f"**NSE Symbols supported for auto company-name fill:** {_known_syms}  \n"
             "For any other REIT/InvIT enter the NSE symbol exactly as listed on "
-            "[NSE India](https://www.nseindia.com) and type the company name manually."
+            "[NSE India](https://www.nseindia.in) and type the company name manually."
         )
 
     holdings = db.get_holdings(user_phone, asset_type)
@@ -8685,7 +8701,7 @@ def _render_rsi_sections(valid: list, prefix: str) -> None:
               border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
       📈 TradingView
     </a>
-    <a href="https://www.nseindia.com/get-quotes/equity?symbol={d.symbol}" target="_blank"
+    <a href="https://www.nseindia.in/get-quotes/equity?symbol={d.symbol}" target="_blank"
        style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;font-weight:600;
               color:{brd};background:rgba(255,255,255,0.4);border:1px solid {brd};
               border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
@@ -9145,7 +9161,7 @@ def _render_base_price_tab(tab_key: str) -> None:
             sig5 = "✅ BUY" if (d5 is not None and d5 < 0) else "❌ WAIT"
 
             tv_url  = f"https://www.tradingview.com/chart/?symbol=NSE:{sym}"
-            nse_url = f"https://www.nseindia.com/get-quotes/equity?symbol={sym}"
+            nse_url = f"https://www.nseindia.in/get-quotes/equity?symbol={sym}"
 
             st.markdown(
                 f'<div style="background:{_card_bg};border-radius:10px;padding:0.7rem 1rem;'
@@ -9844,7 +9860,7 @@ def _render_daily_dukaan_table(data: list) -> None:
                              style="font-size:0.72rem;font-weight:600;color:#2563eb;text-decoration:none;
                                     background:rgba(37,99,235,0.08);border:1px solid #bfdbfe;
                                     border-radius:4px;padding:0.1rem 0.4rem;">📈 TradingView</a>
-                          <a href="https://www.nseindia.com/get-quotes/equity?symbol={d.symbol}" target="_blank"
+                          <a href="https://www.nseindia.in/get-quotes/equity?symbol={d.symbol}" target="_blank"
                              style="font-size:0.72rem;font-weight:600;color:#2563eb;text-decoration:none;
                                     background:rgba(37,99,235,0.08);border:1px solid #bfdbfe;
                                     border-radius:4px;padding:0.1rem 0.4rem;">🏛️ NSE</a>
@@ -9908,7 +9924,7 @@ def _render_daily_dukaan_table(data: list) -> None:
               border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
       📈 TradingView
     </a>
-    <a href="https://www.nseindia.com/get-quotes/equity?symbol={best.symbol}" target="_blank"
+    <a href="https://www.nseindia.in/get-quotes/equity?symbol={best.symbol}" target="_blank"
        style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;font-weight:600;
               color:{mb_border};background:rgba(255,255,255,0.4);border:1px solid {mb_border};
               border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
@@ -10234,7 +10250,7 @@ def _render_ll_etf_table(data: list) -> None:
               border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
       📈 TradingView
     </a>
-    <a href="https://www.nseindia.com/get-quotes/equity?symbol={d.symbol}" target="_blank"
+    <a href="https://www.nseindia.in/get-quotes/equity?symbol={d.symbol}" target="_blank"
        style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;font-weight:600;
               color:{brd};background:rgba(255,255,255,0.4);border:1px solid {brd};
               border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
@@ -10626,7 +10642,7 @@ def _render_eff_table(data: list) -> None:
               border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
       📈 TradingView
     </a>
-    <a href="https://www.nseindia.com/get-quotes/equity?symbol={d.symbol}" target="_blank"
+    <a href="https://www.nseindia.in/get-quotes/equity?symbol={d.symbol}" target="_blank"
        style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;font-weight:600;
               color:{brd};background:rgba(255,255,255,0.4);border:1px solid {brd};
               border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
@@ -11205,7 +11221,7 @@ def _render_etf_magic_sip_tab() -> None:
                                  style="font-size:0.72rem;font-weight:600;color:#2563eb;text-decoration:none;
                                         background:rgba(37,99,235,0.08);border:1px solid #bfdbfe;
                                         border-radius:4px;padding:0.1rem 0.4rem;">📈 TradingView</a>
-                              <a href="https://www.nseindia.com/get-quotes/equity?symbol={_sym_v}" target="_blank"
+                              <a href="https://www.nseindia.in/get-quotes/equity?symbol={_sym_v}" target="_blank"
                                  style="font-size:0.72rem;font-weight:600;color:#2563eb;text-decoration:none;
                                         background:rgba(37,99,235,0.08);border:1px solid #bfdbfe;
                                         border-radius:4px;padding:0.1rem 0.4rem;">🏛️ NSE</a>
@@ -11267,7 +11283,7 @@ def _render_etf_magic_sip_tab() -> None:
               border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
       📈 TradingView
     </a>
-    <a href="https://www.nseindia.com/get-quotes/equity?symbol={_bs_sym}" target="_blank"
+    <a href="https://www.nseindia.in/get-quotes/equity?symbol={_bs_sym}" target="_blank"
        style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;font-weight:600;
               color:{mb_border};background:rgba(255,255,255,0.4);border:1px solid {mb_border};
               border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
@@ -11640,7 +11656,7 @@ def _render_etf_dma_table(data: list) -> None:
                              style="font-size:0.72rem;font-weight:600;color:#2563eb;text-decoration:none;
                                     background:rgba(37,99,235,0.08);border:1px solid #bfdbfe;
                                     border-radius:4px;padding:0.1rem 0.4rem;">📈 TradingView</a>
-                          <a href="https://www.nseindia.com/get-quotes/equity?symbol={d.symbol}" target="_blank"
+                          <a href="https://www.nseindia.in/get-quotes/equity?symbol={d.symbol}" target="_blank"
                              style="font-size:0.72rem;font-weight:600;color:#2563eb;text-decoration:none;
                                     background:rgba(37,99,235,0.08);border:1px solid #bfdbfe;
                                     border-radius:4px;padding:0.1rem 0.4rem;">🏛️ NSE</a>
@@ -11704,7 +11720,7 @@ def _render_etf_dma_table(data: list) -> None:
               border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
       📈 TradingView
     </a>
-    <a href="https://www.nseindia.com/get-quotes/equity?symbol={best.symbol}" target="_blank"
+    <a href="https://www.nseindia.in/get-quotes/equity?symbol={best.symbol}" target="_blank"
        style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;font-weight:600;
               color:{mb_border};background:rgba(255,255,255,0.4);border:1px solid {mb_border};
               border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
@@ -12867,20 +12883,20 @@ def _render_ltha_analysis() -> None:
 
             try:
                 # Layer-1 pattern: get session once, call sess.get() directly in workers.
-                from nsepython.rahu import _get_nse_session as _gs_t20, headers as _nse_h
-                _sess_t20 = _gs_t20()
+                from nsepython.rahu import _get_nse_session as _gs_t20, headers as _nse_h  # noqa: F401
+                _sess_t20 = _nse_in_session()
                 _fetch_errs: dict = {}
 
                 def _fetch_full(sym: str) -> None:
                     _last_err = None
                     for _url in (
-                        "https://www.nseindia.com/api/NextApi/apiClient/GetQuoteApi"
+                        "https://www.nseindia.in/api/NextApi/apiClient/GetQuoteApi"
                         f"?functionName=getSymbolData&marketType=N&series=EQ&symbol={sym}",
-                        "https://www.nseindia.com/api/NextApi/apiClient/GetQuoteApi"
+                        "https://www.nseindia.in/api/NextApi/apiClient/GetQuoteApi"
                         f"?functionName=getSymbolData&marketType=N&symbol={sym}",
                     ):
                         try:
-                            _r = _sess_t20.get(_url, headers=_nse_h, timeout=8)
+                            _r = _sess_t20.get(_url, headers=_NSE_IN_HEADERS, timeout=8)
                             if _r.status_code == 200:
                                 _j   = _r.json()
                                 _eq  = _j.get("equityResponse") or [{}]
@@ -13163,7 +13179,7 @@ def _render_ltha_analysis() -> None:
             st.caption(f"Selected: **{_t20_sel_sym}**")
             with _t20_nb1:
                 st.link_button("📈 NSE Chart",
-                    f"https://www.nseindia.com/get-quotes/equity?symbol={_t20_sel_sym}",
+                    f"https://www.nseindia.in/get-quotes/equity?symbol={_t20_sel_sym}",
                     use_container_width=True, type="primary")
             with _t20_nb2:
                 st.link_button("📊 TradingView",
@@ -13318,7 +13334,7 @@ def _render_ltha_analysis() -> None:
             st.caption(f"Selected: **{_ltha_sel_sym}**")
             with _lnb1:
                 st.link_button("📈 NSE Chart",
-                    f"https://www.nseindia.com/get-quotes/equity?symbol={_ltha_sel_sym}",
+                    f"https://www.nseindia.in/get-quotes/equity?symbol={_ltha_sel_sym}",
                     use_container_width=True, type="primary")
             with _lnb2:
                 st.link_button("📊 TradingView",

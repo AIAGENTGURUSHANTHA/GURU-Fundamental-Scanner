@@ -3,7 +3,7 @@ NSE ETF Fetcher.
 
 Two responsibilities:
 1.  fetch_live_list()   — pulls the full NSE ETF market-data snapshot from
-                          https://www.nseindia.com/api/etf  (live prices, volume,
+                          https://www.nseindia.in/api/etf  (live prices, volume,
                           52-week range, NAV, etc.)
 2.  fetch_ema / fetch_ema_bulk — calculates EMA(1-200) for ETF symbols using
                           yfinance (.NS suffix), identical to the stock EMA tab.
@@ -47,8 +47,8 @@ def _safe_int(val) -> Optional[int]:
 
 # ── NSE session ───────────────────────────────────────────────────────────────
 
-_NSE_HOME    = "https://www.nseindia.com"
-_NSE_ETF_API = "https://www.nseindia.com/api/etf"
+_NSE_HOME    = "https://www.nseindia.in"
+_NSE_ETF_API = "https://www.nseindia.in/api/etf"
 _HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -59,7 +59,7 @@ _HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
     "Accept-Encoding": "gzip, deflate, br",
     "Connection": "keep-alive",
-    "Referer": "https://www.nseindia.com/market-data/exchange-traded-funds-etf",
+    "Referer": "https://www.nseindia.in/market-data/exchange-traded-funds-etf",
 }
 
 
@@ -71,7 +71,7 @@ def _create_nse_session() -> requests.Session:
         sess.get(_NSE_HOME, timeout=10)
         time.sleep(0.4)
         sess.get(
-            "https://www.nseindia.com/market-data/exchange-traded-funds-etf",
+            "https://www.nseindia.in/market-data/exchange-traded-funds-etf",
             timeout=10,
         )
         time.sleep(0.3)
