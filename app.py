@@ -1469,8 +1469,9 @@ def _load_reit_session(s: dict) -> None:
     raw = json.loads(s["results_json"])
     st.session_state["reit_data"]              = raw if isinstance(raw, list) else []
     st.session_state["reit_active_scan_name"]  = s["scan_name"]
-    st.session_state["reit_fetched_at"]        = None
     st.session_state["reit_last_scan_symbols"] = [r.get("Symbol", "") for r in (raw or [])]
+    _cat = s.get("created_at")
+    st.session_state["reit_fetched_at"]        = str(_cat) if _cat else None
 
 
 def _do_reit_fetch(symbols: list, scan_name: str, ref_date=None, series_map: dict | None = None) -> None:
@@ -13650,6 +13651,14 @@ def _render_reit_invit_tracker():
     st.session_state.setdefault("reit_fetched_at",        None)
     st.session_state.setdefault("reit_do_refresh",        False)
     st.session_state.setdefault("reit_ref_date",          None)
+
+    # Restore last user scan from DB on browser/session refresh — no re-fetch needed
+    if not st.session_state.get("reit_data") and st.session_state.get("user"):
+        _reit_recent = db.get_scan_sessions(
+            st.session_state.user["phone_number"], limit=1, scan_type="reit"
+        )
+        if _reit_recent:
+            _load_reit_session(_reit_recent[0])
 
     st.markdown(
         f"<p style='color:{lbl_c};font-size:0.9rem;margin-bottom:0.5rem;'>"
