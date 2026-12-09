@@ -1069,8 +1069,11 @@ def _refresh_reit(db, user_phone: str, log) -> None:
     if not symbols:
         log.info("[REIT] No valid symbols in saved scan — skipping")
         return
+    # Always cover every supported REIT/InvIT, plus any extra symbols already in the
+    # scan — a scan that shrank earlier (failed fetches) heals itself on the next run.
+    symbols = list(dict.fromkeys(symbols + [e["symbol"] for e in rit.SYMBOL_REGISTRY]))
 
-    log.info(f"[REIT] Refreshing {len(symbols)} symbols via NSE equity_history...")
+    log.info(f"[REIT] Refreshing {len(symbols)} symbols via NSE quote API / NSE MCP...")
     ref_date = _get_ref_date()
     rows, failed, info = rit.fetch_symbols(symbols, ref_date=ref_date)
     if failed:
