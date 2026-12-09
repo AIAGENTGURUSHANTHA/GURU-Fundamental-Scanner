@@ -2751,7 +2751,13 @@ def _auto_restore_scan(data_key: str, load_fn, scan_type: str) -> None:
     Falls back to the shared admin-uploaded default when the user has no saved scan.
     This lets users see their last results without re-fetching.
     """
-    if not st.session_state.get(data_key) and st.session_state.get("user"):
+    _skip_key = f"_skip_restore_{data_key}"
+    if st.session_state.get(data_key):
+        st.session_state.pop(_skip_key, None)
+        return
+    if st.session_state.get(_skip_key):
+        return   # user just deleted the scan being shown — keep the results area empty
+    if st.session_state.get("user"):
         user_phone = st.session_state.user["phone_number"]
         recent = db.get_scan_sessions(user_phone, limit=1, scan_type=scan_type)
         if not recent:
@@ -2759,6 +2765,29 @@ def _auto_restore_scan(data_key: str, load_fn, scan_type: str) -> None:
             recent = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type=scan_type)
         if recent:
             load_fn(recent[0])
+
+
+def _delete_saved_scan(s: dict, user_phone: str, prefix: str | None = None) -> None:
+    """Delete a saved scan and, if it is the one currently shown, clear its results.
+
+    `prefix` is the session-state prefix of the tab (e.g. "dma" -> dma_data);
+    None means the Fundamentals tab (stock_data).
+    """
+    db.delete_scan_session(s["id"], user_phone)
+    p = f"{prefix}_" if prefix else ""
+    data_k  = f"{p}data" if prefix else "stock_data"
+    name_k  = f"{p}active_scan_name"
+    if st.session_state.get(name_k) != s["scan_name"]:
+        return
+    st.session_state[data_k] = []
+    st.session_state[name_k] = None
+    st.session_state[f"{p}last_scan_symbols"] = []
+    for _k in (f"{p}last_fetched_at", f"{p}fetched_at"):
+        if _k in st.session_state:
+            st.session_state[_k] = None
+    if prefix == "smc":
+        st.session_state["smc_alert_stocks"] = []
+    st.session_state[f"_skip_restore_{data_k}"] = True
 
 
 def render_login():
@@ -3028,7 +3057,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                 st.rerun()
                         with c_del:
                             if st.button("🗑", key=f"del_{s['id']}", help="Delete"):
-                                db.delete_scan_session(s["id"], user_phone)
+                                _delete_saved_scan(s, user_phone)
                                 st.rerun()
                 else:
                     _shared = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="fundamentals")
@@ -3061,7 +3090,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                 st.rerun()
                         with c_del:
                             if st.button("🗑", key=f"ltha_del_{s['id']}", help="Delete"):
-                                db.delete_scan_session(s["id"], user_phone)
+                                _delete_saved_scan(s, user_phone, "ltha")
                                 st.rerun()
                 else:
                     st.caption("No LTHA scans saved yet.")
@@ -3086,7 +3115,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                 st.rerun()
                         with c_del:
                             if st.button("🗑", key=f"val_del_{s['id']}", help="Delete"):
-                                db.delete_scan_session(s["id"], user_phone)
+                                _delete_saved_scan(s, user_phone, "valuation")
                                 st.rerun()
                 else:
                     st.caption("No Valuation scans saved yet.")
@@ -3111,7 +3140,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                     st.rerun()
                             with c_del:
                                 if st.button("🗑", key=f"dma_del_{s['id']}", help="Delete"):
-                                    db.delete_scan_session(s["id"], user_phone)
+                                    _delete_saved_scan(s, user_phone, "dma")
                                     st.rerun()
                     else:
                         _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="dma")
@@ -3136,7 +3165,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                     st.rerun()
                             with c_del:
                                 if st.button("🗑", key=f"ema_del_{s['id']}", help="Delete"):
-                                    db.delete_scan_session(s["id"], user_phone)
+                                    _delete_saved_scan(s, user_phone, "ema")
                                     st.rerun()
                     else:
                         _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="ema")
@@ -3161,7 +3190,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                     st.rerun()
                             with c_del:
                                 if st.button("🗑", key=f"gb_del_{s['id']}", help="Delete"):
-                                    db.delete_scan_session(s["id"], user_phone)
+                                    _delete_saved_scan(s, user_phone, "guru")
                                     st.rerun()
                     else:
                         _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="guru_buy")
@@ -3199,7 +3228,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                     st.rerun()
                             with c_del:
                                 if st.button("🗑", key=f"smc_del_{s['id']}", help="Delete"):
-                                    db.delete_scan_session(s["id"], user_phone)
+                                    _delete_saved_scan(s, user_phone, "smc")
                                     st.rerun()
                     else:
                         _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="smc")
@@ -3228,7 +3257,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                     st.rerun()
                             with c_del:
                                 if st.button("🗑", key=f"dd_del_{s['id']}", help="Delete"):
-                                    db.delete_scan_session(s["id"], user_phone)
+                                    _delete_saved_scan(s, user_phone, "dd")
                                     st.rerun()
                     else:
                         _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="daily_dukaan")
@@ -3253,7 +3282,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                     st.rerun()
                             with c_del:
                                 if st.button("🗑", key=f"ll_del_{s['id']}", help="Delete"):
-                                    db.delete_scan_session(s["id"], user_phone)
+                                    _delete_saved_scan(s, user_phone, "ll_etf")
                                     st.rerun()
                     else:
                         _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="ll_etf")
@@ -3278,7 +3307,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                     st.rerun()
                             with c_del:
                                 if st.button("🗑", key=f"eff_del_{s['id']}", help="Delete"):
-                                    db.delete_scan_session(s["id"], user_phone)
+                                    _delete_saved_scan(s, user_phone, "eff")
                                     st.rerun()
                     else:
                         _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="eff")
@@ -3315,7 +3344,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                 key=f"etf_magic_sip_del_{s['id']}",
                                 help="Delete",
                             ):
-                                db.delete_scan_session(s["id"], user_phone)
+                                _delete_saved_scan(s, user_phone, "etf_magic_sip")
                                 st.rerun()
                 else:
                     shared_sessions = db.get_scan_sessions(
@@ -3343,7 +3372,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                 st.rerun()
                         with c_del:
                             if st.button("🗑", key=f"etf_dma_del_{s['id']}", help="Delete"):
-                                db.delete_scan_session(s["id"], user_phone)
+                                _delete_saved_scan(s, user_phone, "etf_dma")
                                 st.rerun()
                 else:
                     _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="etf_dma")
@@ -3372,7 +3401,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                     st.rerun()
                             with c_del:
                                 if st.button("🗑", key=f"rsi_s_del_{s['id']}", help="Delete"):
-                                    db.delete_scan_session(s["id"], user_phone)
+                                    _delete_saved_scan(s, user_phone, "rsi_stock")
                                     st.rerun()
                     else:
                         _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="rsi_stock")
@@ -3397,7 +3426,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                     st.rerun()
                             with c_del:
                                 if st.button("🗑", key=f"rsi_e_del_{s['id']}", help="Delete"):
-                                    db.delete_scan_session(s["id"], user_phone)
+                                    _delete_saved_scan(s, user_phone, "rsi_etf")
                                     st.rerun()
                     else:
                         _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="rsi_etf")
@@ -3410,7 +3439,7 @@ section[data-testid="stSidebar"] .stButton > button p {
         elif st.session_state.section == "nicolas_darvas":
             user_phone = user["phone_number"]
             with st.expander("📂 My Saved Scans", expanded=True):
-                with st.expander("📦 Darvas Box Scans", expanded=False):
+                with st.expander("📦 NIFTY50 Darvas Box Scans", expanded=False):
                     darvas_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="darvas")
                     if darvas_sessions:
                         for s in darvas_sessions:
@@ -3426,7 +3455,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                     st.rerun()
                             with c_del:
                                 if st.button("🗑", key=f"darvas_del_{s['id']}", help="Delete"):
-                                    db.delete_scan_session(s["id"], user_phone)
+                                    _delete_saved_scan(s, user_phone, "darvas")
                                     st.rerun()
                     else:
                         _sh = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type="darvas")
@@ -3434,6 +3463,27 @@ section[data-testid="stSidebar"] .stButton > button p {
                             st.caption("📌 Admin default data loaded automatically.")
                         else:
                             st.caption("No Darvas Box scans saved yet.")
+
+                with st.expander("📦 NIFTYNEXT50 Darvas Box Scans", expanded=False):
+                    nn50_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="darvas_nn50")
+                    if nn50_sessions:
+                        for s in nn50_sessions:
+                            icon  = "📁" if "." in s["scan_name"] else "📝"
+                            label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                            ts    = s["created_at"][5:16]
+                            c_load, c_del = st.columns([5, 1])
+                            with c_load:
+                                if st.button(label, key=f"darvas_nn50_load_{s['id']}",
+                                             help=f"{s['scan_name']} — {ts}",
+                                             use_container_width=True):
+                                    _load_darvas_session(s, "darvas_nn50")
+                                    st.rerun()
+                            with c_del:
+                                if st.button("🗑", key=f"darvas_nn50_del_{s['id']}", help="Delete"):
+                                    _delete_saved_scan(s, user_phone, "darvas_nn50")
+                                    st.rerun()
+                    else:
+                        st.caption("No NIFTYNEXT50 Darvas Box scans saved yet.")
 
                 with st.expander("🏢 REIT & InvIT Scans", expanded=False):
                     reit_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="reit")
@@ -3451,7 +3501,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                     st.rerun()
                             with c_del:
                                 if st.button("🗑", key=f"reit_del_{s['id']}", help="Delete"):
-                                    db.delete_scan_session(s["id"], user_phone)
+                                    _delete_saved_scan(s, user_phone, "reit")
                                     st.rerun()
                     else:
                         st.caption("No REIT & InvIT scans saved yet.")
@@ -13692,7 +13742,9 @@ def _render_reit_invit_tracker():
     st.session_state.setdefault("reit_ref_date",          None)
 
     # Restore last user scan from DB on browser/session refresh — no re-fetch needed
-    if not st.session_state.get("reit_data") and st.session_state.get("user"):
+    if st.session_state.get("reit_data"):
+        st.session_state.pop("_skip_restore_reit_data", None)
+    elif st.session_state.get("user") and not st.session_state.get("_skip_restore_reit_data"):
         _reit_recent = db.get_scan_sessions(
             st.session_state.user["phone_number"], limit=1, scan_type="reit"
         )
