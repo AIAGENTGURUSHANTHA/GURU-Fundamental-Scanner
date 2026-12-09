@@ -19,6 +19,11 @@ IST = timezone(timedelta(hours=5, minutes=30))
 def _now_ist() -> datetime:
     """Current datetime in IST (works correctly on cloud servers running UTC)."""
     return datetime.now(IST)
+
+
+def _today_ist():
+    """Today's calendar date in IST (cloud servers run UTC, so date.today() lags by a day until 05:30 IST)."""
+    return datetime.now(IST).date()
 from pathlib import Path
 from typing import Optional
 
@@ -36,7 +41,7 @@ from src.data.aggregator import DataAggregator
 from src.data.cache_manager import cache_manager
 from src.data.models import StockData
 from src.data import reit_invit_tracker as _nd
-from src.database.db_manager import db
+from src.database.db_manager import db, SHARED_PHONE as _SHARED_PHONE, SHARED_SCAN_NAME as _SHARED_SCAN_NAME
 from src.ui.styles import get_theme_css
 from src.utils.file_parser import FileParser
 
@@ -100,6 +105,18 @@ def _start_midnight_scheduler() -> str:
     import time as _time
 
     def _worker() -> None:
+        # Catch up if the 2:00 AM run was missed (app asleep or redeployed at that time).
+        # The last-run marker lives in the DB, so redeploys don't trigger repeat runs.
+        try:
+            from datetime import datetime as _dt0
+            import pytz as _tz0
+            from src.database.db_manager import db as _db0
+            from scripts.midnight_refresh import refresh_due, run_refresh as _run0
+            if refresh_due(_dt0.now(_tz0.timezone("Asia/Kolkata")),
+                           _db0.get_system_setting("last_data_refresh_at") or ""):
+                _run0()
+        except Exception:
+            pass
         while True:
             try:
                 from datetime import datetime as _dt, timedelta as _td
@@ -2714,8 +2731,6 @@ def _do_etf_ema_fetch(symbols: list, scan_name: str, ref_date=None,
 
 # ── Login ─────────────────────────────────────────────────────────────────────
 
-_SHARED_PHONE     = "__SHARED__"
-_SHARED_SCAN_NAME = "__shared_default__"
 
 
 def _check_scheduled_refresh() -> bool:
@@ -2744,27 +2759,78 @@ def _save_scan(user_phone: str, scan_name: str, dicts: list,
         db.save_scan_session(_SHARED_PHONE, _SHARED_SCAN_NAME, dicts, scan_type=scan_type)
 
 
+def _created_day_ist(session: dict):
+    """IST calendar date a saved scan was last written (DB stores naive UTC)."""
+    try:
+        from datetime import datetime as _dt, timedelta as _td
+        return (_dt.strptime(session["created_at"][:16], "%Y-%m-%d %H:%M") + _td(hours=5, minutes=30)).date()
+    except Exception:
+        return None
+
+
+def _pick_scan_to_restore(user_latest: dict | None, shared_latest: dict | None, today):
+    """Which saved scan to show by default.
+
+    The user's own scan wins only if it was written today; otherwise today's
+    shared default (refreshed nightly) wins; otherwise the newest of the two.
+    """
+    if user_latest and _created_day_ist(user_latest) == today:
+        return user_latest
+    if shared_latest and _created_day_ist(shared_latest) == today:
+        return shared_latest
+    cands = [x for x in (user_latest, shared_latest) if x]
+    return max(cands, key=lambda x: x["created_at"]) if cands else None
+
+
 def _auto_restore_scan(data_key: str, load_fn, scan_type: str) -> None:
     """
     If `data_key` in session state is empty (e.g. after a page refresh),
-    silently load the most recent saved scan of `scan_type` from the database.
-    Falls back to the shared admin-uploaded default when the user has no saved scan.
-    This lets users see their last results without re-fetching.
+    silently load the freshest saved scan of `scan_type` from the database
+    (see _pick_scan_to_restore). Results that were auto-restored on an earlier
+    day and not replaced by the user are reloaded on the next day's first render,
+    so a tab left open overnight picks up the nightly refresh.
     """
-    _skip_key = f"_skip_restore_{data_key}"
+    _skip_key  = f"_skip_restore_{data_key}"
+    _stamp_key = f"_restored_on_{data_key}"
+    _name_key  = ("active_scan_name" if data_key == "stock_data"
+                  else data_key[:-len("_data")] + "_active_scan_name")
+    today = _today_ist()
+
     if st.session_state.get(data_key):
-        st.session_state.pop(_skip_key, None)
-        return
+        _stamp = st.session_state.get(_stamp_key)
+        _stale = bool(_stamp) and _stamp[0] != today.isoformat() \
+                 and st.session_state.get(_name_key) == _stamp[1]
+        if not _stale:
+            st.session_state.pop(_skip_key, None)
+            return
+        st.session_state[data_key] = []          # untouched since an earlier day -> reload below
+        st.session_state.pop(_stamp_key, None)
     if st.session_state.get(_skip_key):
-        return   # user just deleted the scan being shown — keep the results area empty
+        return   # user just deleted/cleared the scan being shown — keep the results area empty
     if st.session_state.get("user"):
         user_phone = st.session_state.user["phone_number"]
-        recent = db.get_scan_sessions(user_phone, limit=1, scan_type=scan_type)
-        if not recent:
-            # No personal scan — load the shared default uploaded by admin
-            recent = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type=scan_type)
-        if recent:
-            load_fn(recent[0])
+        mine   = db.get_scan_sessions(user_phone, limit=1, scan_type=scan_type)
+        shared = db.get_scan_sessions(_SHARED_PHONE, limit=1, scan_type=scan_type)
+        pick   = _pick_scan_to_restore(mine[0] if mine else None, shared[0] if shared else None, today)
+        if pick:
+            load_fn(pick)
+            st.session_state[_stamp_key] = (today.isoformat(), pick["scan_name"])
+
+
+def _ref_date_default(ref_key: str, picker_key: str, today):
+    """Date a Reference Date picker should open with.
+
+    The first time a picker renders on a given calendar day (new day, new
+    session, tab left open overnight) it resets to today. After that the user's
+    own choice is kept until the next day.
+    """
+    day_key = f"_refday_{ref_key}"
+    if st.session_state.get(day_key) != today:
+        st.session_state[day_key] = today
+        st.session_state[ref_key] = today
+        st.session_state.pop(picker_key, None)
+        return today
+    return st.session_state.get(ref_key) or today
 
 
 def _clear_results(data_key: str) -> None:
@@ -3551,6 +3617,13 @@ section[data-testid="stSidebar"] .stButton > button p {
                 )
         except Exception:
             pass
+        if not _auto_ts:   # local stamp file is lost on redeploy — fall back to the DB marker
+            try:
+                _m = db.get_system_setting("last_data_refresh_at")
+                if _m:
+                    _auto_ts = _rfs_dt.fromisoformat(_m).strftime("%d %b %Y, %I:%M %p IST")
+            except Exception:
+                pass
         st.caption(f"🕛 Auto-refresh: {_auto_ts or 'not yet run'}")
         if _manual_ts:
             st.caption(f"🔄 Manual: {_manual_ts}")
@@ -3570,7 +3643,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                 "etf_magic_sip_data",
                 "dma_data", "ema_data", "guru_data", "smc_data",
                 "stock_data", "valuation_data",
-                "tt_data", "darvas_data",
+                "tt_data", "darvas_data", "darvas_nn50_data", "reit_data",
             ):
                 st.session_state.pop(_k, None)
             st.rerun()
@@ -4439,12 +4512,12 @@ def _render_etf_analysis():
     # ── Section 2 : ETF EMA Analysis ─────────────────────────────────────────
     st.markdown("### 📈 ETF EMA Analysis")
 
-    today = _date.today()
+    today = _today_ist()
     if st.session_state.pop("_live_pending_etf_ema", False):
         st.session_state["etf_ema_date_picker"] = today
     dcol1, dcol2 = st.columns([2, 5])
     with dcol1:
-        _saved_date = st.session_state.get("etf_ema_ref_date") or today
+        _saved_date = _ref_date_default("etf_ema_ref_date", "etf_ema_date_picker", today)
         # Reset stale weekend dates to today so the date picker doesn't start on a Saturday/Sunday
         if _saved_date.weekday() >= 5:
             _saved_date = today
@@ -4613,12 +4686,12 @@ def _render_dma_analysis():
     _auto_restore_scan("dma_data", _load_dma_session, "dma")
 
     # ── Reference date ────────────────────────────────────────────────────────
-    today = _date.today()
+    today = _today_ist()
     if st.session_state.pop("_live_pending_dma", False):
         st.session_state["dma_date_picker"] = today
     dcol1, dcol2 = st.columns([2, 5])
     with dcol1:
-        saved_date = st.session_state.get("dma_ref_date") or today
+        saved_date = _ref_date_default("dma_ref_date", "dma_date_picker", today)
         ref_date_val = st.date_input(
             "Reference Date",
             value=saved_date,
@@ -5043,12 +5116,12 @@ def _render_ema_analysis():
     from datetime import date as _date
     _auto_restore_scan("ema_data", _load_ema_session, "ema")
 
-    today = _date.today()
+    today = _today_ist()
     if st.session_state.pop("_live_pending_ema", False):
         st.session_state["ema_date_picker"] = today
     dcol1, dcol2 = st.columns([2, 5])
     with dcol1:
-        saved_date = st.session_state.get("ema_ref_date") or today
+        saved_date = _ref_date_default("ema_ref_date", "ema_date_picker", today)
         ref_date_val = st.date_input(
             "Reference Date",
             value=saved_date,
@@ -5460,12 +5533,12 @@ def _render_guru_buy_analysis():
     from datetime import date as _date
     _auto_restore_scan("guru_data", _load_guru_buy_session, "guru_buy")
 
-    today = _date.today()
+    today = _today_ist()
     if st.session_state.pop("_live_pending_guru", False):
         st.session_state["guru_date_picker"] = today
     dcol1, dcol2 = st.columns([2, 5])
     with dcol1:
-        saved_date = st.session_state.get("guru_ref_date") or today
+        saved_date = _ref_date_default("guru_ref_date", "guru_date_picker", today)
         ref_date_val = st.date_input(
             "Reference Date",
             value=saved_date, max_value=today,
@@ -6013,12 +6086,12 @@ def _render_smc_analysis():
     from datetime import date as _date
     _auto_restore_scan("smc_data", _load_smc_session, "smc")
 
-    today = _date.today()
+    today = _today_ist()
     if st.session_state.pop("_live_pending_smc", False):
         st.session_state["smc_date_picker"] = today
     dcol1, dcol2 = st.columns([2, 5])
     with dcol1:
-        saved_date = st.session_state.get("smc_ref_date") or today
+        saved_date = _ref_date_default("smc_ref_date", "smc_date_picker", today)
         ref_date_val = st.date_input(
             "Reference Date",
             value=saved_date,
@@ -8489,12 +8562,12 @@ def _render_rsi_tab(prefix: str, label: str, sample_syms: list) -> None:
         unsafe_allow_html=True,
     )
 
-    today = _date.today()
+    today = _today_ist()
     if st.session_state.pop(f"_live_pending_{prefix}", False):
         st.session_state[f"{prefix}_date_picker"] = today
     dcol1, dcol2 = st.columns([2, 5])
     with dcol1:
-        saved_date   = st.session_state.get(f"{prefix}_ref_date") or today
+        saved_date   = _ref_date_default(f"{prefix}_ref_date", f"{prefix}_date_picker", today)
         ref_date_val = st.date_input(
             "Reference Date",
             value=saved_date,
@@ -9350,10 +9423,10 @@ def render_turtle_trading():
     _auto_restore_scan("tt_data", _load_tt_session, "turtle_trading")
 
     # ── Reference date ────────────────────────────────────────────────────────
-    today = _date.today()
+    today = _today_ist()
     dcol1, dcol2 = st.columns([2, 5])
     with dcol1:
-        saved_date   = st.session_state.get("tt_ref_date") or today
+        saved_date   = _ref_date_default("tt_ref_date", "tt_date_picker", today)
         ref_date_val = st.date_input(
             "Reference Date",
             value=saved_date,
@@ -9621,12 +9694,12 @@ def _render_daily_dukaan():
     )
 
     # ── Reference date ────────────────────────────────────────────────────────
-    today = _date.today()
+    today = _today_ist()
     if st.session_state.pop("_live_pending_dd", False):
         st.session_state["dd_date_picker"] = today
     dcol1, dcol2 = st.columns([2, 5])
     with dcol1:
-        saved_date  = st.session_state.get("dd_ref_date") or today
+        saved_date  = _ref_date_default("dd_ref_date", "dd_date_picker", today)
         ref_date_val = st.date_input(
             "Reference Date",
             value=saved_date,
@@ -10066,12 +10139,12 @@ def _render_ll_etf():
     )
 
     # ── Reference date ────────────────────────────────────────────────────────
-    today = _date.today()
+    today = _today_ist()
     if st.session_state.pop("_live_pending_ll_etf", False):
         st.session_state["ll_etf_date_picker"] = today
     dcol1, dcol2 = st.columns([2, 5])
     with dcol1:
-        saved_date   = st.session_state.get("ll_etf_ref_date") or today
+        saved_date   = _ref_date_default("ll_etf_ref_date", "ll_etf_date_picker", today)
         ref_date_val = st.date_input(
             "Reference Date",
             value=saved_date,
@@ -10459,12 +10532,12 @@ def _render_eff():
     )
 
     # ── Reference date ────────────────────────────────────────────────────────
-    today = _date.today()
+    today = _today_ist()
     if st.session_state.pop("_live_pending_eff", False):
         st.session_state["eff_date_picker"] = today
     dcol1, dcol2 = st.columns([2, 5])
     with dcol1:
-        saved_date   = st.session_state.get("eff_ref_date") or today
+        saved_date   = _ref_date_default("eff_ref_date", "eff_date_picker", today)
         ref_date_val = st.date_input(
             "Reference Date",
             value=saved_date,
@@ -11425,12 +11498,12 @@ def _render_etf_dma_tab():
     )
 
     # ── Reference date ────────────────────────────────────────────────────────
-    today = _date.today()
+    today = _today_ist()
     if st.session_state.pop("_live_pending_etf_dma", False):
         st.session_state["etf_dma_date_picker"] = today
     dcol1, dcol2 = st.columns([2, 5])
     with dcol1:
-        saved_date  = st.session_state.get("etf_dma_ref_date") or today
+        saved_date  = _ref_date_default("etf_dma_ref_date", "etf_dma_date_picker", today)
         ref_date_val = st.date_input(
             "Reference Date",
             value=saved_date,
@@ -11871,8 +11944,8 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None, prefix: str =
     try:
         from datetime import date as _dm
         _rd_m = (ref_date if isinstance(ref_date, _dm)
-                 else _dm.fromisoformat(str(ref_date))) if ref_date else _dm.today()
-        if _rd_m >= _dm.today():
+                 else _dm.fromisoformat(str(ref_date))) if ref_date else _today_ist()
+        if _rd_m >= _today_ist():
             from src.data.nse_mcp import fetch_darvas_bundle as _mcp_bundle
             _mcp_data = _mcp_bundle(symbols, _rd_m)
     except Exception:
@@ -12430,12 +12503,12 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Darvas Box"
 
     # ── Reference date ────────────────────────────────────────────────────────
     from datetime import date as _date_cls
-    today = _date_cls.today()
+    today = _today_ist()
     if st.session_state.pop(f"_live_pending_{prefix}", False):
         st.session_state[f"{prefix}_date_picker"] = today
     dcol1, dcol2 = st.columns([2, 5])
     with dcol1:
-        saved_date   = st.session_state.get(f"{prefix}_ref_date") or today
+        saved_date   = _ref_date_default(f"{prefix}_ref_date", f"{prefix}_date_picker", today)
         ref_date_val = st.date_input(
             "Reference Date",
             value=saved_date,
@@ -12797,12 +12870,12 @@ def _render_ltha_analysis() -> None:
     )
 
     # ── Reference date ────────────────────────────────────────────────────────
-    today = _date_cls.today()
+    today = _today_ist()
     if st.session_state.pop("_live_pending_ltha", False):
         st.session_state["ltha_date_picker"] = today
     dcol1, dcol2 = st.columns([2, 5])
     with dcol1:
-        saved_date   = st.session_state.get("ltha_ref_date") or today
+        saved_date   = _ref_date_default("ltha_ref_date", "ltha_date_picker", today)
         ref_date_val = st.date_input(
             "Reference Date",
             value=saved_date,
@@ -13513,12 +13586,12 @@ def render_valuation_stocks() -> None:
     )
 
     # ── Reference date ────────────────────────────────────────────────────────
-    today = _date_cls.today()
+    today = _today_ist()
     if st.session_state.pop("_live_pending_valuation", False):
         st.session_state["valuation_date_picker"] = today
     dcol1, dcol2 = st.columns([2, 5])
     with dcol1:
-        saved_date   = st.session_state.get("valuation_ref_date") or today
+        saved_date   = _ref_date_default("valuation_ref_date", "valuation_date_picker", today)
         ref_date_val = st.date_input(
             "Reference Date",
             value=saved_date,
@@ -13777,14 +13850,7 @@ def _render_reit_invit_tracker():
     st.session_state.setdefault("reit_ref_date",          None)
 
     # Restore last user scan from DB on browser/session refresh — no re-fetch needed
-    if st.session_state.get("reit_data"):
-        st.session_state.pop("_skip_restore_reit_data", None)
-    elif st.session_state.get("user") and not st.session_state.get("_skip_restore_reit_data"):
-        _reit_recent = db.get_scan_sessions(
-            st.session_state.user["phone_number"], limit=1, scan_type="reit"
-        )
-        if _reit_recent:
-            _load_reit_session(_reit_recent[0])
+    _auto_restore_scan("reit_data", _load_reit_session, "reit")
 
     st.markdown(
         f"<p style='color:{lbl_c};font-size:0.9rem;margin-bottom:0.5rem;'>"
@@ -13794,12 +13860,12 @@ def _render_reit_invit_tracker():
 
     # ── Reference date ────────────────────────────────────────────────────────
     from datetime import date as _date_cls
-    today = _date_cls.today()
+    today = _today_ist()
     if st.session_state.pop("_live_pending_reit", False):
         st.session_state["reit_date_picker"] = today
     dcol1, dcol2 = st.columns([2, 5])
     with dcol1:
-        saved_date   = st.session_state.get("reit_ref_date") or today
+        saved_date   = _ref_date_default("reit_ref_date", "reit_date_picker", today)
         ref_date_val = st.date_input(
             "Reference Date",
             value=saved_date,

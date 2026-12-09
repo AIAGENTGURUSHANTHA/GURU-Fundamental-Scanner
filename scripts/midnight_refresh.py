@@ -45,6 +45,7 @@ IST             = pytz.timezone("Asia/Kolkata")
 _LOGS_DIR       = os.path.join(_ROOT, "logs")
 _TS_FILE        = os.path.join(_ROOT, ".last_midnight_refresh")
 _MANUAL_TS_FILE = os.path.join(_ROOT, ".last_manual_refresh")
+_LAST_DATA_REFRESH_KEY = "last_data_refresh_at"   # system_settings key, IST isoformat
 
 
 # ── Logging ───────────────────────────────────────────────────────────────────
@@ -83,6 +84,27 @@ def _get_ref_date() -> date:
     while d.weekday() >= 5:                # 5=Sat, 6=Sun — walk back
         d -= timedelta(days=1)
     return d
+
+
+# ── Shared-default mirroring ──────────────────────────────────────────────────
+
+class _SharedMirrorDB:
+    """Wraps the DB so every scan saved for the admin is also written to the shared
+    default (what users without their own scan are shown). Without this the nightly
+    refresh updated only the admin's copy and everyone else kept seeing stale data."""
+
+    def __init__(self, db, admin_phone: str) -> None:
+        self._db, self._admin = db, admin_phone
+
+    def __getattr__(self, name):
+        return getattr(self._db, name)
+
+    def save_scan_session(self, user_phone, scan_name, results_dicts, scan_type="fundamentals"):
+        rid = self._db.save_scan_session(user_phone, scan_name, results_dicts, scan_type=scan_type)
+        if user_phone == self._admin:
+            from src.database.db_manager import SHARED_PHONE, SHARED_SCAN_NAME
+            self._db.save_scan_session(SHARED_PHONE, SHARED_SCAN_NAME, results_dicts, scan_type=scan_type)
+        return rid
 
 
 # ── Generic fetcher helper ────────────────────────────────────────────────────
@@ -139,7 +161,7 @@ def _refresh_simple_fetcher(db, user_phone: str, scan_type: str,
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 def run_refresh(admin_phone: str = "", screener_user: str = "",
-                screener_pass: str = "") -> None:
+                screener_pass: str = "", _stamp_auto: bool = True) -> None:
     """Run the full midnight refresh across ALL sections.
 
     Execution is split into three phases to maximise parallelism while
@@ -162,6 +184,8 @@ def run_refresh(admin_phone: str = "", screener_user: str = "",
     if not phone:
         log.error("ADMIN_PHONE not set — cannot determine which user's scans to refresh. Aborting.")
         return
+
+    db = _SharedMirrorDB(db, phone)   # admin saves also refresh the shared default
 
     s_user = screener_user or os.getenv("SCREENER_USERNAME", "")
     s_pass = screener_pass or os.getenv("SCREENER_PASSWORD", "")
@@ -211,17 +235,24 @@ def run_refresh(admin_phone: str = "", screener_user: str = "",
         lambda: _refresh_smc(_d, _p, _lg),
         lambda: _refresh_turtle_trading(_d, _p, _lg),
         lambda: _refresh_darvas(_d, _p, _lg),
+        lambda: _refresh_darvas(_d, _p, _lg, "darvas_nn50"),
         lambda: _refresh_reit(_d, _p, _lg),
     ]
     log.info(f"Phase 3: running {len(nse_tasks)} NSE/yfinance sections in parallel...")
     _run_group(nse_tasks, workers=5)
 
-    # Save auto-refresh timestamp
+    # Persist "data refreshed today" in the DB (survives redeploys / app sleep) so a
+    # missed night can be caught up; the file stamp is only for the sidebar label.
     try:
-        with open(_TS_FILE, "w") as f:
-            f.write(datetime.now(IST).isoformat())
-    except Exception:
-        pass
+        db.set_system_setting(_LAST_DATA_REFRESH_KEY, datetime.now(IST).isoformat())
+    except Exception as exc:
+        log.warning(f"Could not store last-refresh marker: {exc}")
+    if _stamp_auto:
+        try:
+            with open(_TS_FILE, "w") as f:
+                f.write(datetime.now(IST).isoformat())
+        except Exception:
+            pass
 
     log.info("Midnight refresh completed.")
     log.info("=" * 60)
@@ -232,7 +263,8 @@ def run_manual_refresh(admin_phone: str = "", screener_user: str = "",
     """Same as run_refresh but also writes the manual refresh timestamp."""
     run_refresh(admin_phone=admin_phone,
                 screener_user=screener_user,
-                screener_pass=screener_pass)
+                screener_pass=screener_pass,
+                _stamp_auto=False)   # a manual run must not be labelled "Auto-refresh"
     try:
         with open(_MANUAL_TS_FILE, "w") as f:
             f.write(datetime.now(IST).isoformat())
@@ -829,14 +861,14 @@ def _refresh_turtle_trading(db, user_phone: str, log) -> None:
 
 # ── Darvas (inline yfinance) ──────────────────────────────────────────────────
 
-def _refresh_darvas(db, user_phone: str, log) -> None:
+def _refresh_darvas(db, user_phone: str, log, scan_type: str = "darvas") -> None:
     """Refresh Darvas Box scan.  Primary: NSE equity_history.  Fallback: yfinance."""
     import math
     import pandas as pd
 
-    sessions = db.get_scan_sessions(user_phone, limit=1, scan_type="darvas")
+    sessions = db.get_scan_sessions(user_phone, limit=1, scan_type=scan_type)
     if not sessions:
-        log.info("[Darvas] No saved scan — skipping")
+        log.info(f"[Darvas:{scan_type}] No saved scan — skipping")
         return
 
     scan_name   = sessions[0]["scan_name"]
@@ -989,7 +1021,7 @@ def _refresh_darvas(db, user_phone: str, log) -> None:
         list(ex.map(_fetch_one, enumerate(symbols)))
 
     final = [r for r in results if r is not None]
-    db.save_scan_session(user_phone, scan_name, final, scan_type="darvas")
+    db.save_scan_session(user_phone, scan_name, final, scan_type=scan_type)
     ok = sum(1 for r in final if not r.get("error"))
     log.info(f"[Darvas] Saved {ok}/{len(final)} symbols OK")
 
@@ -1020,6 +1052,21 @@ def _refresh_reit(db, user_phone: str, log) -> None:
 
 
 # ── Timestamp helpers ─────────────────────────────────────────────────────────
+
+def refresh_due(now_ist: datetime, last_refresh_iso: str, run_hour: int = 2) -> bool:
+    """True when today's scheduled refresh (at `run_hour` IST) has already passed
+    but no refresh has been recorded since then."""
+    scheduled = now_ist.replace(hour=run_hour, minute=0, second=0, microsecond=0)
+    if now_ist < scheduled:
+        return False
+    try:
+        last = datetime.fromisoformat(last_refresh_iso)
+        if last.tzinfo is None:
+            last = IST.localize(last)
+    except Exception:
+        return True
+    return last < scheduled
+
 
 def get_last_refresh_time() -> str:
     """Return human-readable last auto-refresh time, or '' if never run."""

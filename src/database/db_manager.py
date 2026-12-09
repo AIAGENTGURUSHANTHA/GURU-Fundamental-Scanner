@@ -109,6 +109,11 @@ class SystemSetting(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+# Admin-maintained default scans shown to users who have none of their own.
+SHARED_PHONE     = "__SHARED__"
+SHARED_SCAN_NAME = "__shared_default__"
+
+
 class DatabaseManager:
     _instance: Optional["DatabaseManager"] = None
     _lock = threading.Lock()
