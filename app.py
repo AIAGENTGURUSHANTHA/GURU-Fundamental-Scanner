@@ -2767,6 +2767,12 @@ def _auto_restore_scan(data_key: str, load_fn, scan_type: str) -> None:
             load_fn(recent[0])
 
 
+def _clear_results(data_key: str) -> None:
+    """Empty a tab's results and stop _auto_restore_scan from reloading a saved scan."""
+    st.session_state[data_key] = []
+    st.session_state[f"_skip_restore_{data_key}"] = True
+
+
 def _delete_saved_scan(s: dict, user_phone: str, prefix: str | None = None) -> None:
     """Delete a saved scan and, if it is the one currently shown, clear its results.
 
@@ -4100,7 +4106,7 @@ def _render_table(stock_list: list):
     col_btn1, col_btn2, col_btn3, col_clr = st.columns([2, 2, 2, 2])
     with col_clr:
         if st.button("🗑️ Clear Results", key="clr_results"):
-            st.session_state.stock_data = []
+            _clear_results("stock_data")
             st.rerun()
     if selected_sym:
         nse_code_sel = selected_sym
@@ -5000,7 +5006,7 @@ def _render_dma_table(dma_list: list):
     col1, col2, col3, col4 = st.columns([2, 2, 2, 2])
     with col4:
         if st.button("🗑️ Clear Results", key="dma_clr"):
-            st.session_state.dma_data = []
+            _clear_results("dma_data")
             st.rerun()
     if selected_sym:
         with col1:
@@ -5405,7 +5411,7 @@ def _render_ema_table(ema_list: list):
     col1, col2, col3, col4 = st.columns([2, 2, 2, 2])
     with col4:
         if st.button("🗑️ Clear Results", key="ema_clr"):
-            st.session_state.ema_data = []
+            _clear_results("ema_data")
             st.rerun()
     if selected_sym:
         with col1:
@@ -5921,7 +5927,7 @@ def _render_guru_buy_table(guru_list: list):
     col1, col2, col3, col4 = st.columns([2, 2, 2, 2])
     with col4:
         if st.button("🗑️ Clear Results", key="guru_clr"):
-            st.session_state.guru_data = []
+            _clear_results("guru_data")
             st.rerun()
     if selected_sym:
         with col1:
@@ -6566,7 +6572,7 @@ def _render_smc_table(smc_list: list):
     col1_b, col2_b, col3_b, col4_b = st.columns([2, 2, 2, 2])
     with col4_b:
         if st.button("🗑️ Clear Results", key="smc_clr"):
-            st.session_state.smc_data = []
+            _clear_results("smc_data")
             st.rerun()
     if selected_sym:
         with col1_b:
