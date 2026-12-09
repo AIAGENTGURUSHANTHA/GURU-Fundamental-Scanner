@@ -7336,6 +7336,32 @@ def render_paiso_ka_jungle():
             _render_holdings_tab(slug)
 
 
+MIN_SELL_PROFIT = 1000.0   # Sell stays disabled until Virtual P&L reaches this (₹)
+
+
+def _sell_gate(pnl) -> tuple[bool, str]:
+    """(enabled, tooltip) for a Sell button given the position's Virtual P&L."""
+    if pnl is None:
+        return False, f"Sell unlocks at ₹{MIN_SELL_PROFIT:,.0f} profit — refresh prices first."
+    if pnl >= MIN_SELL_PROFIT:
+        return True, "Sell"
+    return False, (f"Sell unlocks at ₹{MIN_SELL_PROFIT:,.0f} profit "
+                   f"(current Virtual P&L: ₹{pnl:+,.2f}).")
+
+
+def _symbol_virtual_pnl(holdings: list, live_prices: dict, sym: str):
+    """Virtual P&L for a symbol: live price x net qty - total buy cost (as in Open Positions)."""
+    buys = [h for h in holdings if h["symbol"] == sym and h.get("transaction_type", "BUY") == "BUY"]
+    sold = sum(float(h.get("sell_qty") or h.get("buy_qty") or 0)
+               for h in holdings if h["symbol"] == sym and h.get("transaction_type", "BUY") == "SELL")
+    base = sum(float(h["buy_price"]) * float(h.get("buy_qty") or 0) for h in buys)
+    net  = sum(float(h.get("buy_qty") or 0) for h in buys) - sold
+    live = live_prices.get(sym)
+    if not live or net <= 0.0001:
+        return None
+    return live * net - base
+
+
 def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_transactions=False) -> None:
     dark        = st.session_state.get("dark_mode", False)
     user_phone  = st.session_state.user["phone_number"]
@@ -8012,7 +8038,8 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
                     unsafe_allow_html=True,
                 )
             with oc9:
-                if _sell_qty_needed > 0:
+                _sell_ok, _sell_help = _sell_gate(_pnl_op if (_live and _net_qty_sym > 0) else None)
+                if _sell_qty_needed > 0 and _sell_ok:
                     _mid = f"rbs-{_sym.replace('.', '-').replace('&', '')}-{asset_type}"
                     st.markdown(
                         f'<div id="{_mid}"></div>'
@@ -8023,7 +8050,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
                         unsafe_allow_html=True,
                     )
                 if st.button("📤 Sell", key=f"op_sell_{_sym}_{asset_type}",
-                             width='stretch'):
+                             width='stretch', disabled=not _sell_ok, help=_sell_help):
                     st.session_state["holdings_sell_buy_id"] = _fifo_id
                     st.session_state["holdings_edit_id"]     = None
                     # Pre-populate sell form with suggested qty and live price
@@ -8219,8 +8246,9 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
                     st.rerun()
             if sel_type == "BUY" and sel_rem > 0.0001:
                 with ac3:
+                    _hs_ok, _hs_help = _sell_gate(_symbol_virtual_pnl(holdings, live_prices, sel_sym))
                     if st.button(f"📤 Sell {sel_sym}", key=f"h_sell_{asset_type}",
-                                 width='stretch'):
+                                 width='stretch', disabled=not _hs_ok, help=_hs_help):
                         st.session_state["holdings_sell_buy_id"] = sel_id
                         st.session_state["holdings_edit_id"]     = None
                         st.rerun()
@@ -12355,18 +12383,20 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas") -
                 _live_s = _live_prices.get(_ssym)
                 _qty_s  = float(_sr.get("Net Qty") or 0)   # pre-fill with full net qty
                 with _sell_cols[_i]:
-                    _mid = f"dh-rbs-{_ssym.replace('.', '-').replace('&', '')}"
-                    st.markdown(
-                        f'<div id="{_mid}"></div>'
-                        f'<style>[data-testid="stElementContainer"]:has(#{_mid})'
-                        f'+[data-testid="stElementContainer"] button{{'
-                        f'background:#dc2626!important;border-color:#dc2626!important;'
-                        f'color:#fff!important;}}</style>',
-                        unsafe_allow_html=True,
-                    )
+                    _ds_ok, _ds_help = _sell_gate(_sr.get("Virtual P&L (₹)"))
+                    if _ds_ok:
+                        _mid = f"dh-rbs-{_ssym.replace('.', '-').replace('&', '')}"
+                        st.markdown(
+                            f'<div id="{_mid}"></div>'
+                            f'<style>[data-testid="stElementContainer"]:has(#{_mid})'
+                            f'+[data-testid="stElementContainer"] button{{'
+                            f'background:#dc2626!important;border-color:#dc2626!important;'
+                            f'color:#fff!important;}}</style>',
+                            unsafe_allow_html=True,
+                        )
                     if _fifo_s and st.button(
                         f"📤 Sell {_ssym}", key=f"dh_sell_{_ssym}", type="primary",
-                        width="stretch",
+                        width="stretch", disabled=not _ds_ok, help=_ds_help,
                     ):
                         st.session_state["holdings_sell_buy_id"] = _fifo_s
                         st.session_state["holdings_edit_id"]     = None
