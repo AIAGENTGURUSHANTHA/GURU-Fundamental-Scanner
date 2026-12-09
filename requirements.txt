@@ -21,3 +21,4 @@ nsepython>=2.0.0
 yfinance>=0.2.0
 pytz>=2024.1
 
+mcp>=2.0.0

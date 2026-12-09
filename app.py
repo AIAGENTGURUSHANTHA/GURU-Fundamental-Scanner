@@ -11781,6 +11781,21 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None, prefix: str =
     done    = [0]
     lock    = threading.Lock()
 
+    # ── Primary: official NSE MCP (today's scans only) ────────────────────────
+    # The MCP 52-week tool has no as-of date, so past reference dates keep the
+    # existing nsepython / Yahoo logic below. Symbols the MCP cannot fully
+    # resolve are absent from _mcp_data and fall through to that same logic.
+    _mcp_data: dict = {}
+    try:
+        from datetime import date as _dm
+        _rd_m = (ref_date if isinstance(ref_date, _dm)
+                 else _dm.fromisoformat(str(ref_date))) if ref_date else _dm.today()
+        if _rd_m >= _dm.today():
+            from src.data.nse_mcp import fetch_darvas_bundle as _mcp_bundle
+            _mcp_data = _mcp_bundle(symbols, _rd_m)
+    except Exception:
+        _mcp_data = {}
+
     def _fetch_one(args):
         idx, sym = args
         rec = {
@@ -11800,12 +11815,22 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None, prefix: str =
                       else _d.fromisoformat(str(ref_date))) if ref_date else _d.today()
             _start_d = _ref_d - _td(days=380)
 
-            # ── Primary: NSE equity_history (EQ series) ───────────────────────
-            # Uses NSE's own CH_52WEEK_HIGH/LOW — accurate even if daily data is sparse
+            # ── Primary: NSE MCP result (if resolved above) ───────────────────
             _nse_ok = False
+            _m = _mcp_data.get(sym)
+            if _m:
+                rec.update(_m)
+                rec["data_source"] = "NSE MCP"
+                _hd, _ld = rec["week52_high_date"] or "", rec["week52_low_date"] or ""
+                if _hd and _ld:
+                    rec["zone"] = "🟢 Green" if _ld > _hd else "🔴 Red"
+                _nse_ok = True
+
+            # ── Fallback 1: NSE equity_history (EQ series) ────────────────────
+            # Uses NSE's own CH_52WEEK_HIGH/LOW — accurate even if daily data is sparse
             try:
                 from nsepython import equity_history as _eqh
-                _raw = _eqh(sym, "EQ",
+                _raw = None if _nse_ok else _eqh(sym, "EQ",
                             _start_d.strftime("%d-%m-%Y"),
                             _ref_d.strftime("%d-%m-%Y"))
                 if _raw is not None and isinstance(_raw, pd.DataFrame) and not _raw.empty:
@@ -11868,12 +11893,15 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None, prefix: str =
                             rec["prev_week_high_date"]    = str(_pw.loc[_imax, "_dt"].date())
                             rec["prev_week_high_rounded"] = math.ceil(rec["prev_week_high"])
 
+                        rec["data_source"] = "NSE equity_history"
                         _nse_ok = True
+
             except Exception:
                 pass
 
-            # ── Fallback: yfinance ─────────────────────────────────────────────
+            # ── Fallback 2: yfinance ───────────────────────────────────────────
             if not _nse_ok:
+                rec["data_source"] = "Yahoo Finance"
                 import yfinance as yf
                 _t = yf.Ticker(f"{sym}.NS")
 
