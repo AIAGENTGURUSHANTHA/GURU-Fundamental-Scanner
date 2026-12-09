@@ -7908,6 +7908,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
                      and not h.get("sell_date")]
 
     _active_syms_op: set = set()   # symbols that still have net qty > 0
+    _net_qty_by_sym: dict = {}     # symbol -> net qty (bought - sold), same figure as Open Positions
 
     if open_buy_rows:
         _op_exp = st.expander("📂 Open Positions", expanded=True)
@@ -7940,6 +7941,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
             if _net_qty_sym <= 0.0001:
                 continue   # fully sold — hide from Open Positions
             _active_syms_op.add(_sym)
+            _net_qty_by_sym[_sym] = _net_qty_sym
             _avg_bp        = (_base_inv_sym / _total_buy_qty) if _total_buy_qty > 0 else 0.0
             _rem_cost_sym  = _avg_bp * _net_qty_sym   # cost basis of remaining shares only
             _total_rem     = sum(float(x.get("remaining_qty") or x.get("buy_qty") or 0) for x in _lots_sorted)
@@ -8068,7 +8070,8 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
 
     # ── After-open-positions injection (optional) ─────────────────────────────
     # Only pass lots for symbols that still have positive net qty
-    _active_open_rows = [r for r in open_buy_rows if r["symbol"] in _active_syms_op]
+    _active_open_rows = [{**r, "net_qty_sym": _net_qty_by_sym[r["symbol"]]}
+                         for r in open_buy_rows if r["symbol"] in _active_syms_op]
     if after_open_positions_fn is not None:
         after_open_positions_fn(_active_open_rows)
 
@@ -12258,7 +12261,8 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas") -
             company       = next((x.get("company_name") for x in lots if x.get("company_name")), sym)
             total_buy_qty = sum(float(x.get("buy_qty") or 0) for x in lots)
             base_inv      = sum(float(x.get("buy_price") or 0) * float(x.get("buy_qty") or 0) for x in lots)
-            net_qty       = sum(float(x.get("remaining_qty") or x.get("buy_qty") or 0) for x in lots)
+            net_qty       = next((float(x["net_qty_sym"]) for x in lots if x.get("net_qty_sym") is not None),
+                                 sum(float(x.get("remaining_qty") or x.get("buy_qty") or 0) for x in lots))
             avg_bp        = (base_inv / total_buy_qty) if total_buy_qty > 0 else 0.0
             sell_gtt      = round(avg_bp * (1 + _GTT_PCT), 2)   # target sell price at +6.28%
             live          = _live_prices.get(sym)

@@ -175,6 +175,15 @@ class DatabaseManager:
                         "UPDATE holdings SET remaining_qty = 0 "
                         "WHERE remaining_qty IS NULL AND sell_date IS NOT NULL AND sell_date != ''"
                     ))
+                    # Repair BUY rows whose remaining_qty exceeds buy_qty (left stale by an
+                    # earlier edit): remaining = bought - quantity sold through linked SELL rows
+                    _sold = ("COALESCE((SELECT SUM(COALESCE(s.sell_qty, s.buy_qty)) FROM holdings s "
+                             "WHERE s.parent_buy_id = holdings.id AND s.transaction_type = 'SELL'), 0)")
+                    conn.execute(text(
+                        "UPDATE holdings SET remaining_qty = "
+                        f"CASE WHEN buy_qty - {_sold} < 0 THEN 0 ELSE buy_qty - {_sold} END "
+                        "WHERE transaction_type = 'BUY' AND remaining_qty > buy_qty + 0.0001"
+                    ))
                     conn.commit()
             except Exception:
                 pass
@@ -529,6 +538,19 @@ class DatabaseManager:
             row.sell_qty     = float(data["sell_qty"])   if data.get("sell_qty")   else None
             row.notes        = data.get("notes", row.notes)
             row.updated_at   = datetime.utcnow()
+            if row.transaction_type == "BUY":
+                if row.sell_date:
+                    row.remaining_qty = 0.0
+                else:
+                    sold = sum(
+                        float(r.sell_qty or r.buy_qty or 0)
+                        for r in session.query(Holding).filter(
+                            Holding.parent_buy_id == row.id,
+                            Holding.user_phone == user_phone,
+                            Holding.transaction_type == "SELL",
+                        )
+                    )
+                    row.remaining_qty = max(0.0, round(row.buy_qty - sold, 8))
         return True
 
     def delete_holding(self, holding_id: int, user_phone: str) -> bool:
