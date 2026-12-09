@@ -14,7 +14,7 @@ Call fetch_all(...)      — wrapper for Refresh Data flow
 
 import io
 import concurrent.futures
-from datetime import datetime, timedelta, date
+from datetime import datetime, timedelta, date, timezone
 
 import pandas as pd
 import requests
@@ -83,6 +83,26 @@ def _get_prev_week_range(ref_date: date):
     prev_monday = this_monday - timedelta(days=7)
     prev_friday = prev_monday + timedelta(days=4)
     return prev_monday, prev_friday
+
+
+_IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _now_ist() -> datetime:
+    return datetime.now(_IST)
+
+
+def _today_ist() -> date:
+    """Today in IST — cloud servers run UTC, which lags a day until 05:30 IST."""
+    return _now_ist().date()
+
+
+def _d(v):
+    """ISO 'YYYY-MM-DD' string -> date (None if unparsable)."""
+    try:
+        return datetime.strptime(str(v)[:10], "%Y-%m-%d").date() if v else None
+    except ValueError:
+        return None
 
 
 def make_row(symbol, company_name, kind,
@@ -163,7 +183,7 @@ def _all_weekdays(start: date, end: date):
 
 @st.cache_data(ttl=20 * 3600, show_spinner=False)
 def load_nse_year() -> pd.DataFrame:
-    today    = datetime.now().date()
+    today    = _today_ist()
     yr_ago   = today - timedelta(days=366)
     weekdays = _all_weekdays(yr_ago, today)
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
@@ -242,6 +262,7 @@ def _get_nse_52w(sym: str, series: str) -> dict | None:
                         "wk_high":    wh,  "wk_high_d": _pd(pi.get("yearHightDt")),
                         "wk_low":     wl,  "wk_low_d":  _pd(pi.get("yearLowDt")),
                         "cur_price":  cur, "prev_close": prev,
+                        "trade_date": _pd(eq.get("lastUpdateTime")),   # real session day, e.g. '09-Dec-2026 16:00:00'
                     }
         except Exception:
             pass
@@ -515,8 +536,8 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
     series_map: optional {symbol: series} from uploaded file (overrides type-based defaults).
     Returns (rows: list[dict], failed: list[str], info: str).
     """
-    today        = ref_date or datetime.now().date()
-    _cal_today   = datetime.now().date()
+    today        = ref_date or _today_ist()
+    _cal_today   = _today_ist()
     name_map     = {e["symbol"]: (e["name"], e["type"]) for e in SYMBOL_REGISTRY}
     rows, failed = [], []
     pw_start, pw_end = _get_prev_week_range(_cal_today)
@@ -536,10 +557,33 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
     except Exception:
         pass
 
+    # --- Step 1b: official NSE MCP (all symbols, one session) -- FALLBACK only ---
+    # GetQuoteApi stays primary. When it is unreachable for a symbol (e.g. NSE blocks
+    # cloud IPs) the MCP supplies the same fields before Yahoo Finance is tried.
+    _mcp: dict = {}
+    try:
+        from src.data.nse_mcp import fetch_darvas_bundle, mcp_eligible
+        if mcp_eligible(ref_date):
+            _mcp = fetch_darvas_bundle([s.strip().upper() for s in symbols], _cal_today)
+    except Exception:
+        _mcp = {}
+
     # --- Step 2: Fetch each symbol using GetQuoteApi (primary) in parallel ---
     def _fetch_one(sym: str) -> dict | None:
         sym = sym.strip().upper()
         company, kind = name_map.get(sym, (sym, "REIT/InvIT"))
+
+        _m = _mcp.get(sym)
+
+        def _mcp_row():
+            return make_row(
+                sym, company, kind,
+                _m["prev_close"] or _m["current_price"], _m["current_price"],
+                _m["week52_low"],  _d(_m["week52_low_date"]),
+                _m["week52_high"], _d(_m["week52_high_date"]),
+                _m["prev_week_high"], _d(_m["prev_week_high_date"]),
+                "NSE MCP", _d(_m["ref_date"]) or today,
+            )
 
         # Use user-provided series from uploaded file when available
         if series_map and series_map.get(sym):
@@ -558,7 +602,11 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
             if _q52w:
                 break
 
-        # FALLBACK: pre-fetched Yahoo Finance cache when NSE is unavailable
+        # FALLBACK 1: official NSE MCP (GetQuoteApi unavailable for this symbol)
+        if not _q52w and _m:
+            return _mcp_row()
+
+        # FALLBACK 2: pre-fetched Yahoo Finance cache when NSE is unavailable
         if not _q52w and sym in _yf_cache:
             _q52w  = _yf_cache[sym]
             source = "Yahoo Finance"
@@ -574,7 +622,7 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
             wk_high_d  = _q52w["wk_high_d"]
             wk_low     = _q52w["wk_low"]
             wk_low_d   = _q52w["wk_low_d"]
-            trade_date = today
+            trade_date = _q52w.get("trade_date") or today
         else:
             # LAST RESORT: equity_history (nsepython)
             eq_df = None
@@ -616,13 +664,15 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
             except Exception:
                 failed.append(sym.strip().upper())
 
-    info = f"NSE GetQuoteApi — {today:%d-%b-%Y}"
+    _day  = max((r["Current Date"] for r in rows if r.get("Current Date")), default=today)
+    _mcpn = sum(1 for r in rows if r.get("Source") == "NSE MCP")
+    info  = f"NSE GetQuoteApi — {_day:%d-%b-%Y}" + (f" ({_mcpn} via NSE MCP fallback)" if _mcpn else "")
     return rows, failed, info
 
 
 def fetch_all(use_demo, on_progress, ref_date=None):
     """Wrapper used by legacy Refresh Data flow. Delegates to fetch_symbols."""
-    today = ref_date or datetime.now().date()
+    today = ref_date or _today_ist()
     if use_demo:
         return pd.DataFrame(demo_rows(today), columns=COLUMNS), [], "DEMO data (not real prices)"
 

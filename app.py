@@ -12,6 +12,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timezone, timedelta
 
+# NSE runs on IST but cloud servers run UTC, which made every naive date.today() /
+# datetime.now() a day behind until 05:30 IST. Pin the whole process to IST.
+if hasattr(time, "tzset"):
+    os.environ["TZ"] = "Asia/Kolkata"
+    time.tzset()
+
 # Indian Standard Time — used for all displayed timestamps
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -99,13 +105,13 @@ def _get_session_store() -> dict:
 
 @st.cache_resource
 def _start_midnight_scheduler() -> str:
-    """Start one daemon thread that fires midnight refresh at 2:00 AM IST daily.
+    """Start one daemon thread that runs the daily data refresh at 05:30 AM IST.
     @st.cache_resource ensures it only starts once per server process lifetime."""
     import threading
     import time as _time
 
     def _worker() -> None:
-        # Catch up if the 2:00 AM run was missed (app asleep or redeployed at that time).
+        # Catch up if the daily run was missed (app asleep or redeployed at that time).
         # The last-run marker lives in the DB, so redeploys don't trigger repeat runs.
         try:
             from datetime import datetime as _dt0
@@ -121,16 +127,12 @@ def _start_midnight_scheduler() -> str:
             try:
                 from datetime import datetime as _dt, timedelta as _td
                 import pytz as _tz
-                ist = _tz.timezone("Asia/Kolkata")
-                now = _dt.now(ist)
-                # Next 2:00 AM IST — if 2 AM already passed today, aim for tomorrow
-                target = now.replace(hour=2, minute=0, second=0, microsecond=0)
-                if now.hour >= 2:
+                from scripts.midnight_refresh import REFRESH_HOUR, REFRESH_MINUTE, run_refresh
+                now = _dt.now(_tz.timezone("Asia/Kolkata"))
+                target = now.replace(hour=REFRESH_HOUR, minute=REFRESH_MINUTE, second=0, microsecond=0)
+                if now >= target:            # today's slot already passed -> tomorrow's
                     target += _td(days=1)
-                sleep_secs = max((target - now).total_seconds(), 60)
-                _time.sleep(sleep_secs)
-                # Run refresh
-                from scripts.midnight_refresh import run_refresh
+                _time.sleep(max((target - now).total_seconds(), 60))
                 run_refresh()
             except Exception:
                 _time.sleep(300)   # on error wait 5 min then retry
@@ -1484,12 +1486,7 @@ def _load_reit_session(s: dict) -> None:
     st.session_state["reit_data"]              = raw if isinstance(raw, list) else []
     st.session_state["reit_active_scan_name"]  = s["scan_name"]
     st.session_state["reit_last_scan_symbols"] = [r.get("Symbol", "") for r in (raw or [])]
-    _cat = s.get("created_at")
-    try:
-        from datetime import datetime as _dt
-        st.session_state["reit_fetched_at"] = _dt.strptime(str(_cat)[:16], "%Y-%m-%d %H:%M") if _cat else None
-    except Exception:
-        st.session_state["reit_fetched_at"] = None
+    st.session_state["reit_fetched_at"] = _created_ist(s)
 
 
 def _do_reit_fetch(symbols: list, scan_name: str, ref_date=None, series_map: dict | None = None) -> None:
@@ -2759,13 +2756,25 @@ def _save_scan(user_phone: str, scan_name: str, dicts: list,
         db.save_scan_session(_SHARED_PHONE, _SHARED_SCAN_NAME, dicts, scan_type=scan_type)
 
 
-def _created_day_ist(session: dict):
-    """IST calendar date a saved scan was last written (DB stores naive UTC)."""
+def _created_ist(session: dict):
+    """A saved scan's last-write time as an IST-aware datetime (DB stores naive UTC)."""
     try:
-        from datetime import datetime as _dt, timedelta as _td
-        return (_dt.strptime(session["created_at"][:16], "%Y-%m-%d %H:%M") + _td(hours=5, minutes=30)).date()
+        from datetime import datetime as _dt, timezone as _tzu
+        return _dt.strptime(session["created_at"][:16], "%Y-%m-%d %H:%M").replace(tzinfo=_tzu.utc).astimezone(IST)
     except Exception:
         return None
+
+
+def _scan_ts(session: dict) -> str:
+    """'MM-DD HH:MM' in IST for sidebar saved-scan tooltips."""
+    d = _created_ist(session)
+    return d.strftime("%m-%d %H:%M") if d else str(session.get("created_at", ""))[5:16]
+
+
+def _created_day_ist(session: dict):
+    """IST calendar date a saved scan was last written."""
+    d = _created_ist(session)
+    return d.date() if d else None
 
 
 def _pick_scan_to_restore(user_latest: dict | None, shared_latest: dict | None, today):
@@ -3117,7 +3126,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                     for s in sessions:
                         icon = "📁" if "." in s["scan_name"] else "📝"
                         label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                        ts = s["created_at"][5:16]
+                        ts = _scan_ts(s)
                         c_load, c_del = st.columns([5, 1])
                         with c_load:
                             if st.button(label, key=f"load_{s['id']}",
@@ -3151,7 +3160,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                     for s in ltha_sessions:
                         icon = "📁" if "." in s["scan_name"] else "📝"
                         label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                        ts = s["created_at"][5:16]
+                        ts = _scan_ts(s)
                         c_load, c_del = st.columns([5, 1])
                         with c_load:
                             if st.button(label, key=f"ltha_load_{s['id']}",
@@ -3176,7 +3185,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                     for s in _val_sessions:
                         icon = "📁" if "." in s["scan_name"] else "📝"
                         label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                        ts = s["created_at"][5:16]
+                        ts = _scan_ts(s)
                         c_load, c_del = st.columns([5, 1])
                         with c_load:
                             if st.button(label, key=f"val_load_{s['id']}",
@@ -3202,7 +3211,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                         for s in dma_sessions:
                             icon = "📁" if "." in s["scan_name"] else "📝"
                             label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                            ts = s["created_at"][5:16]
+                            ts = _scan_ts(s)
                             c_load, c_del = st.columns([5, 1])
                             with c_load:
                                 if st.button(label, key=f"dma_load_{s['id']}",
@@ -3227,7 +3236,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                         for s in ema_sessions:
                             icon = "📁" if "." in s["scan_name"] else "📝"
                             label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                            ts = s["created_at"][5:16]
+                            ts = _scan_ts(s)
                             c_load, c_del = st.columns([5, 1])
                             with c_load:
                                 if st.button(label, key=f"ema_load_{s['id']}",
@@ -3252,7 +3261,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                         for s in guru_sessions:
                             icon = "📁" if "." in s["scan_name"] else "📝"
                             label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                            ts = s["created_at"][5:16]
+                            ts = _scan_ts(s)
                             c_load, c_del = st.columns([5, 1])
                             with c_load:
                                 if st.button(label, key=f"gb_load_{s['id']}",
@@ -3290,7 +3299,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                         for s in smc_sessions:
                             icon = "📁" if "." in s["scan_name"] else "📝"
                             label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                            ts = s["created_at"][5:16]
+                            ts = _scan_ts(s)
                             c_load, c_del = st.columns([5, 1])
                             with c_load:
                                 if st.button(label, key=f"smc_load_{s['id']}",
@@ -3319,7 +3328,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                         for s in dd_sessions:
                             icon  = "📁" if "." in s["scan_name"] else "📝"
                             label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                            ts    = s["created_at"][5:16]
+                            ts    = _scan_ts(s)
                             c_load, c_del = st.columns([5, 1])
                             with c_load:
                                 if st.button(label, key=f"dd_load_{s['id']}",
@@ -3344,7 +3353,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                         for s in ll_sessions:
                             icon  = "📁" if "." in s["scan_name"] else "📝"
                             label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                            ts    = s["created_at"][5:16]
+                            ts    = _scan_ts(s)
                             c_load, c_del = st.columns([5, 1])
                             with c_load:
                                 if st.button(label, key=f"ll_load_{s['id']}",
@@ -3369,7 +3378,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                         for s in eff_sessions:
                             icon  = "📁" if "." in s["scan_name"] else "📝"
                             label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                            ts    = s["created_at"][5:16]
+                            ts    = _scan_ts(s)
                             c_load, c_del = st.columns([5, 1])
                             with c_load:
                                 if st.button(label, key=f"eff_load_{s['id']}",
@@ -3399,7 +3408,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                     for s in etf_magic_sip_sessions:
                         icon = "📁" if "." in s["scan_name"] else "📝"
                         label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                        ts = s["created_at"][5:16]
+                        ts = _scan_ts(s)
                         c_load, c_del = st.columns([5, 1])
                         with c_load:
                             if st.button(
@@ -3434,7 +3443,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                     for s in etf_dma_sessions:
                         icon  = "📁" if "." in s["scan_name"] else "📝"
                         label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                        ts    = s["created_at"][5:16]
+                        ts    = _scan_ts(s)
                         c_load, c_del = st.columns([5, 1])
                         with c_load:
                             if st.button(label, key=f"etf_dma_load_{s['id']}",
@@ -3463,7 +3472,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                         for s in rsi_s_sessions:
                             icon  = "📁" if "." in s["scan_name"] else "📝"
                             label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                            ts    = s["created_at"][5:16]
+                            ts    = _scan_ts(s)
                             c_load, c_del = st.columns([5, 1])
                             with c_load:
                                 if st.button(label, key=f"rsi_s_load_{s['id']}",
@@ -3488,7 +3497,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                         for s in rsi_e_sessions:
                             icon  = "📁" if "." in s["scan_name"] else "📝"
                             label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                            ts    = s["created_at"][5:16]
+                            ts    = _scan_ts(s)
                             c_load, c_del = st.columns([5, 1])
                             with c_load:
                                 if st.button(label, key=f"rsi_e_load_{s['id']}",
@@ -3517,7 +3526,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                         for s in darvas_sessions:
                             icon  = "📁" if "." in s["scan_name"] else "📝"
                             label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                            ts    = s["created_at"][5:16]
+                            ts    = _scan_ts(s)
                             c_load, c_del = st.columns([5, 1])
                             with c_load:
                                 if st.button(label, key=f"darvas_load_{s['id']}",
@@ -3542,7 +3551,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                         for s in nn50_sessions:
                             icon  = "📁" if "." in s["scan_name"] else "📝"
                             label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                            ts    = s["created_at"][5:16]
+                            ts    = _scan_ts(s)
                             c_load, c_del = st.columns([5, 1])
                             with c_load:
                                 if st.button(label, key=f"darvas_nn50_load_{s['id']}",
@@ -3563,7 +3572,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                         for s in reit_sessions:
                             icon  = "📁" if "." in s["scan_name"] else "📝"
                             label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
-                            ts    = s["created_at"][5:16]
+                            ts    = _scan_ts(s)
                             c_load, c_del = st.columns([5, 1])
                             with c_load:
                                 if st.button(label, key=f"reit_load_{s['id']}",
@@ -11945,9 +11954,9 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None, prefix: str =
         from datetime import date as _dm
         _rd_m = (ref_date if isinstance(ref_date, _dm)
                  else _dm.fromisoformat(str(ref_date))) if ref_date else _today_ist()
-        if _rd_m >= _today_ist():
-            from src.data.nse_mcp import fetch_darvas_bundle as _mcp_bundle
-            _mcp_data = _mcp_bundle(symbols, _rd_m)
+        from src.data.nse_mcp import fetch_darvas_bundle as _mcp_bundle, mcp_eligible as _mcp_ok
+        if _mcp_ok(_rd_m):
+            _mcp_data = _mcp_bundle(symbols, _today_ist())
     except Exception:
         _mcp_data = {}
 
@@ -13902,12 +13911,21 @@ def _render_reit_invit_tracker():
             label_visibility="collapsed",
             key="reit_manual_input",
         )
-        c1, c2 = st.columns([1, 5])
+        c1, c2, c3 = st.columns([1, 2, 4])
         with c1:
             scan_btn = st.button("🔍 Scan", type="primary", use_container_width=True, key="reit_scan_m")
         with c2:
-            st.caption("Use NSE symbols exactly as listed on NSE India. Data fetched from NSE bhavcopy archives.")
-        if scan_btn:
+            scan_all = st.button(f"📚 Scan all {len(_default_syms)} supported", use_container_width=True,
+                                 key="reit_scan_all",
+                                 help="Scan every REIT/InvIT this tracker supports: " + ", ".join(_default_syms))
+        with c3:
+            st.caption("Use NSE symbols exactly as listed on NSE India. Data fetched from the official NSE MCP / NSE quote API.")
+        if scan_all:
+            symbols = list(_default_syms)
+            st.session_state["_reit_pending_scan_name"] = (
+                f"REIT & InvIT (all {len(symbols)}) — {_now_ist().strftime('%d %b %H:%M')}"
+            )
+        elif scan_btn:
             if not txt.strip():
                 st.warning("⚠️ Please enter at least one symbol.")
             else:

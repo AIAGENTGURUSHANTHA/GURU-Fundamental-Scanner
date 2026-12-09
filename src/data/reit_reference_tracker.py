@@ -16,7 +16,7 @@ Cached 20 hours. Click Refresh to force re-download.
 
 import io
 import concurrent.futures
-from datetime import datetime, timedelta, date
+from datetime import datetime, timedelta, date, timezone
 
 import pandas as pd
 import requests
@@ -70,6 +70,12 @@ NUM_COLS = [
 
 
 # ------------------------------------------------------------------ helpers
+
+def _today_ist():
+    """Today in IST — cloud servers run UTC, which lags a day until 05:30 IST."""
+    return datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+
+
 def get_zone(low_date, high_date):
     if low_date is None or high_date is None:
         return "N/A"
@@ -340,7 +346,7 @@ def load_nse_year_ref() -> pd.DataFrame:
     Download one year of NSE bhavcopy (all weekdays) in parallel, 5 threads.
     Filters to RR + IV series only. Cached 20 hours.
     """
-    today    = datetime.now().date()
+    today    = _today_ist()
     yr_ago   = today - timedelta(days=366)
     weekdays = _all_weekdays(yr_ago, today)
 
@@ -356,7 +362,7 @@ def load_nse_year_ref() -> pd.DataFrame:
 # ------------------------------------------------------------- main fetch
 def fetch_all_ref(use_demo: bool, on_progress) -> tuple:
     """Returns (DataFrame, failed_symbols, info_message) using reference logic."""
-    today = datetime.now().date()
+    today = _today_ist()
 
     if use_demo:
         return pd.DataFrame(demo_rows(today), columns=COLUMNS), [], "DEMO data (not real prices)"

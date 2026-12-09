@@ -10,7 +10,7 @@ import logging
 import math
 import threading
 from contextlib import asynccontextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 import pandas as pd
@@ -18,6 +18,7 @@ import pandas as pd
 logging.getLogger("mcp.client.streamable_http").setLevel(logging.ERROR)
 
 BHAV_URL     = "https://mcp.nseindia.in/bhavcopy/cm/mcp"
+_IST         = timezone(timedelta(hours=5, minutes=30))
 _BULK_CHUNK  = 50      # get_bulk_quote limit
 _CONCURRENCY = 4
 _TIMEOUT_S   = 120
@@ -36,6 +37,25 @@ def _iso(v) -> Optional[str]:
         return str(pd.to_datetime(v).date())
     except Exception:
         return None
+
+
+def today_ist() -> date:
+    """Today's date in IST (cloud servers run UTC)."""
+    return datetime.now(_IST).date()
+
+
+def prev_weekday(d: date) -> date:
+    """The weekday before `d` (skips Sat/Sun)."""
+    d -= timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
+
+
+def mcp_eligible(ref_date) -> bool:
+    """The MCP serves the latest completed session only, so it can answer for any
+    reference date at or after the previous weekday (older dates use the legacy path)."""
+    return ref_date is None or ref_date >= prev_weekday(today_ist())
 
 
 def prev_week_bounds(ref_d: date):
@@ -140,7 +160,7 @@ async def _run(symbols: List[str], ref_d: date) -> Dict[str, dict]:
 
 def fetch_darvas_bundle(symbols: List[str], ref_d: Optional[date] = None) -> Dict[str, dict]:
     """Blocking helper. Never raises; returns {} when the MCP is unavailable."""
-    ref_d = ref_d or date.today()
+    ref_d = ref_d or today_ist()
     box: Dict[str, dict] = {}
 
     def _worker():

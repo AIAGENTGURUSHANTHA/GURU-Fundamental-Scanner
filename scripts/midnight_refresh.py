@@ -2,7 +2,7 @@
 """
 Midnight background refresh for GURU Fundamental Scanner.
 
-Runs at 12:05 AM IST every night to pre-fetch and save fresh data to DB.
+Runs at 05:30 AM IST every day to pre-fetch and save fresh data to DB.
 When users open the app next morning, _auto_restore_scan() loads fresh data.
 
 Can also be run standalone:
@@ -39,7 +39,18 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
+import time as _time
+
+# NSE runs on IST; cloud servers run UTC, which made date.today() a day behind until
+# 05:30 IST. Pin the process clock so every naive date/datetime call is IST.
+if hasattr(_time, "tzset"):
+    os.environ["TZ"] = "Asia/Kolkata"
+    _time.tzset()
+
 import pytz
+
+REFRESH_HOUR    = 5     # daily refresh time, IST
+REFRESH_MINUTE  = 30
 
 IST             = pytz.timezone("Asia/Kolkata")
 _LOGS_DIR       = os.path.join(_ROOT, "logs")
@@ -69,20 +80,18 @@ def _get_logger() -> logging.Logger:
 # ── Reference date ────────────────────────────────────────────────────────────
 
 def _get_ref_date() -> date:
-    """Most recently completed trading weekday.
+    """Last completed NSE session date, computed in IST (never the server's UTC clock).
 
-    NSE equity_history (bhavcopy) returns wrong or incomplete data when the
-    end_date falls on a Saturday or Sunday.  Always pass the last weekday so
-    the endpoint returns the correct Friday (or Monday-Thursday) close.
-
-    Saturday refresh  → yesterday = Friday  → return Friday  ✓
-    Sunday  refresh   → yesterday = Saturday → walk back → Friday ✓
-    Monday  midnight  → yesterday = Sunday   → walk back → Friday ✓
-    Tuesday midnight  → yesterday = Monday   → return Monday ✓
+    A weekday run after the close (16:30 IST or later) counts today; any earlier
+    run, or a weekend run, uses the previous weekday. Fetchers also roll back to
+    the last available trading day, so a holiday needs no special handling.
     """
-    d = date.today() - timedelta(days=1)   # start from yesterday
-    while d.weekday() >= 5:                # 5=Sat, 6=Sun — walk back
+    now = datetime.now(IST)
+    d = now.date()
+    if d.weekday() >= 5 or (now.hour, now.minute) < (16, 30):
         d -= timedelta(days=1)
+        while d.weekday() >= 5:
+            d -= timedelta(days=1)
     return d
 
 
@@ -886,6 +895,17 @@ def _refresh_darvas(db, user_phone: str, log, scan_type: str = "darvas") -> None
     results = [None] * len(symbols)
     lock    = threading.Lock()
 
+    # Primary: official NSE MCP (same source as the live Darvas scan). Symbols it
+    # cannot fully resolve fall through to the nsepython / yfinance logic below.
+    _mcp_data: dict = {}
+    try:
+        from src.data.nse_mcp import fetch_darvas_bundle, mcp_eligible, today_ist
+        if mcp_eligible(ref_date):
+            _mcp_data = fetch_darvas_bundle(symbols, today_ist())
+        log.info(f"[Darvas:{scan_type}] NSE MCP resolved {len(_mcp_data)}/{len(symbols)} symbols")
+    except Exception as exc:
+        log.warning(f"[Darvas:{scan_type}] NSE MCP unavailable ({exc}) — using legacy fetch")
+
     def _fetch_one(args):
         idx, sym = args
         rec = {
@@ -900,9 +920,17 @@ def _refresh_darvas(db, user_phone: str, log, scan_type: str = "darvas") -> None
         }
         try:
             nse_ok = False
+            _m = _mcp_data.get(sym)
+            if _m:
+                rec.update(_m)
+                rec["data_source"] = "NSE MCP"
+                hd, ld = rec["week52_high_date"] or "", rec["week52_low_date"] or ""
+                if hd and ld:
+                    rec["zone"] = "🟢 Green" if ld > hd else "🔴 Red"
+                nse_ok = True
             try:
                 from nsepython import equity_history
-                raw = equity_history(sym, "EQ",
+                raw = None if nse_ok else equity_history(sym, "EQ",
                                      start_d.strftime("%d-%m-%Y"),
                                      ref_date.strftime("%d-%m-%Y"))
                 if raw is not None and isinstance(raw, pd.DataFrame) and not raw.empty:
@@ -1047,16 +1075,25 @@ def _refresh_reit(db, user_phone: str, log) -> None:
     rows, failed, info = rit.fetch_symbols(symbols, ref_date=ref_date)
     if failed:
         log.warning(f"[REIT] Failed to fetch: {failed}")
-    db.save_scan_session(user_phone, scan_name, rows, scan_type="reit")
-    log.info(f"[REIT] Saved {len(rows)}/{len(symbols)} symbols OK — {info}")
+    # A symbol that failed tonight keeps its previous row instead of vanishing —
+    # saving only the survivors used to shrink the scan permanently.
+    old_by_sym = {r.get("Symbol"): r for r in old_results if r.get("Symbol")}
+    got        = {r.get("Symbol"): r for r in rows}
+    final      = [got.get(s) or old_by_sym.get(s) for s in symbols]
+    final      = [r for r in final if r]
+    kept       = len(final) - len(rows)
+    db.save_scan_session(user_phone, scan_name, final, scan_type="reit")
+    log.info(f"[REIT] Saved {len(final)}/{len(symbols)} symbols "
+             f"({len(rows)} fresh, {kept} kept from previous run) — {info}")
 
 
 # ── Timestamp helpers ─────────────────────────────────────────────────────────
 
-def refresh_due(now_ist: datetime, last_refresh_iso: str, run_hour: int = 2) -> bool:
-    """True when today's scheduled refresh (at `run_hour` IST) has already passed
-    but no refresh has been recorded since then."""
-    scheduled = now_ist.replace(hour=run_hour, minute=0, second=0, microsecond=0)
+def refresh_due(now_ist: datetime, last_refresh_iso: str,
+                run_hour: int = REFRESH_HOUR, run_minute: int = REFRESH_MINUTE) -> bool:
+    """True when today's scheduled refresh (IST) has already passed but no
+    refresh has been recorded since then."""
+    scheduled = now_ist.replace(hour=run_hour, minute=run_minute, second=0, microsecond=0)
     if now_ist < scheduled:
         return False
     try:
