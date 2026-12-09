@@ -7416,14 +7416,9 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
                         f"⚠️ Could not fetch live price for: {', '.join(_other_miss)}. "
                         "NSE may be unavailable — try Refresh Now in a moment."
                     )
-        else:
-            # Prices are fresh — schedule an auto-rerun in 5 min so the page
-            # refreshes automatically even without user interaction
-            _secs_left = max(1, 300 - int((datetime.now(IST) - _last).total_seconds()))
-            st.markdown(
-                f'<meta http-equiv="refresh" content="{_secs_left}">',
-                unsafe_allow_html=True,
-            )
+
+    # NOTE: no timed page reload here — the page must never refresh on its own;
+    # prices update only on user actions (Refresh Now / next interaction when stale).
 
     # ── Summary bar + Portfolio card ──────────────────────────────────────────
     if holdings:
@@ -7599,8 +7594,8 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
                     _ago = int((datetime.now(IST) - _last_at).total_seconds())
                     fetched_syms = [s for s in _open_syms if s in live_prices]
                     st.caption(
-                        f"✅ Auto-updated {_ago}s ago — {', '.join(fetched_syms)}. "
-                        f"Auto-refreshes every 5 min."
+                        f"✅ Prices fetched {_ago}s ago — {', '.join(fetched_syms)}. "
+                        f"Click Refresh Now for the latest."
                     )
                 else:
                     st.caption("Prices will be fetched automatically on next render.")
