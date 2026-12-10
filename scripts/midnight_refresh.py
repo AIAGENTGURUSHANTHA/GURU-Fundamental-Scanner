@@ -907,7 +907,7 @@ def _refresh_turtle_trading(db, user_phone: str, log) -> None:
 # ── Darvas (inline yfinance) ──────────────────────────────────────────────────
 
 def _refresh_darvas(db, user_phone: str, log, scan_type: str = "darvas") -> None:
-    """Refresh Magic Lamp scan.  Primary: NSE equity_history.  Fallback: yfinance."""
+    """Refresh Guru Magic scan.  Primary: NSE equity_history.  Fallback: yfinance."""
     import math
     import pandas as pd
 

@@ -1,4 +1,4 @@
-"""NSE MCP (official) data source for the Magic Lamp scan.
+"""NSE MCP (official) data source for the Guru Magic scan.
 
 Returns, per symbol, the same fields _do_darvas_fetch already produces. Any symbol
 that cannot be fully resolved is simply omitted so the caller falls back to its
