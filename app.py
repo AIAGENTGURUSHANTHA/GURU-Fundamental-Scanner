@@ -49,6 +49,8 @@ from src.data.models import StockData
 from src.data import reit_invit_tracker as _nd
 from src.database.db_manager import db, SHARED_PHONE as _SHARED_PHONE, SHARED_SCAN_NAME as _SHARED_SCAN_NAME
 from src.data.investment_plan import tension_free_plan as _tf_plan
+from src.ui.table_pinning import install_pinned_dataframe
+install_pinned_dataframe()   # freeze the leading columns (through the price column) of every securities table
 from src.ui.styles import get_theme_css
 from src.utils.file_parser import FileParser
 
