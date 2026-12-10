@@ -28,10 +28,10 @@ from pathlib import Path
 
 _STATIC = Path(__file__).resolve().parents[2] / "static"
 
-# kind -> (image file, picture width, background position)
+# kind -> (image file, picture width, background position, extra CSS for the picture)
 _BANNERS = {
-    "lamp":    ("aladdin_lamp_banner.jpg",    "min(345px,55%)", "0 72%"),
-    "khazana": ("aladdin_khazana_banner.jpg", "min(460px,60%)", "0 30%"),
+    "lamp":    ("aladdin_lamp_banner.jpg",     "min(345px,55%)", "0 72%", ""),
+    "khazana": ("khazana_coins_banner.jpg",    "min(520px,62%)", "0 45%", "filter:brightness(.82) saturate(1.05);"),
 }
 
 
@@ -42,7 +42,7 @@ def banner_css(kind: str = "lamp") -> str:
     Only applies to banners carrying the `guru-banner-lamp` class. Returns an empty string
     if the image file is missing, so the banner simply keeps its plain blue look.
     """
-    fname, width, pos = _BANNERS.get(kind, _BANNERS["lamp"])
+    fname, width, pos, extra = _BANNERS.get(kind, _BANNERS["lamp"])
     try:
         uri = "data:image/jpeg;base64," + base64.b64encode((_STATIC / fname).read_bytes()).decode()
     except OSError:
@@ -51,7 +51,7 @@ def banner_css(kind: str = "lamp") -> str:
         "<style>"
         ".guru-page-banner.guru-banner-lamp{position:relative;overflow:hidden;min-height:104px;}"
         ".guru-page-banner.guru-banner-lamp::after{content:'';position:absolute;left:50%;transform:translateX(-50%);top:0;bottom:0;"
-        f"width:{width};"
+        f"width:{width};{extra}"
         f"background:url({uri}) {pos}/cover no-repeat;"
         "-webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 28%,#000 72%,transparent 100%);"
         "mask-image:linear-gradient(90deg,transparent 0%,#000 28%,#000 72%,transparent 100%);z-index:1;pointer-events:none;}"
