@@ -3061,7 +3061,7 @@ section[data-testid="stSidebar"] .stButton > button p {
             if st.button(f"{LAMP} Aladdin Magic Lamp Strategy", use_container_width=True, type=nd_type,       key="nav_nd"):
                 st.session_state.section = "nicolas_darvas"
                 st.rerun()
-            if st.button(f"{KHAZANA} Aladdin Khazana Strategy", use_container_width=True, type=kh_type,        key="nav_kh"):
+            if st.button(f"{KHAZANA} Gold Khazana", use_container_width=True, type=kh_type,        key="nav_kh"):
                 st.session_state.section = "khazana"
                 st.rerun()
 
@@ -14423,9 +14423,9 @@ def render_nicolas_darvas():
 
 
 def render_khazana():
-    """Aladdin Khazana Strategy: the first two tabs of the Magic Lamp strategy (screener + holdings),
+    """Gold Khazana: the first two tabs of the Magic Lamp strategy (screener + holdings),
     with its own scans, holdings and state."""
-    st.markdown(f"## {KHAZANA_HTML} Aladdin Khazana Strategy", unsafe_allow_html=True)
+    st.markdown(f"## {KHAZANA_HTML} Gold Khazana", unsafe_allow_html=True)
     st.markdown('<style>button[data-baseweb="tab"] img{margin:0 6px 0 12px !important;}</style>', unsafe_allow_html=True)
     _tab_kh, _tab_kh_h = st.tabs([
         f"{KHAZANA} Khazana Strategy",
@@ -14685,7 +14685,7 @@ _SECTION_INFO = {
     "paiso_ka_jungle":     ("🌳 Firstock Paiso Ka Jungle",    "Firstock brokerage portfolio overview",                     ["Firstock", "Portfolio"]),
     "admin":               ("⚙️ Admin Panel",                 "User management and system administration",                 ["Admin"]),
     "nicolas_darvas":      (f"{LAMP_HTML} Aladdin Magic Lamp Strategy", "Magic Lamp screener + NSE REIT & InvIT tracker", ["Magic Lamp", "REIT", "InvIT"]),
-    "khazana":             (f"{KHAZANA_HTML} Aladdin Khazana Strategy", "Khazana screener + holdings — NIFTY50 duplicate of the Magic Lamp strategy", ["Khazana", "NIFTY50"]),
+    "khazana":             (f"{KHAZANA_HTML} Gold Khazana", "Khazana screener + holdings — NIFTY50 duplicate of the Magic Lamp strategy", ["Khazana", "NIFTY50"]),
     "reit_reference":      ("🏠 REIT & InvIT Reference",      "Pure NSE bhavcopy REIT/InvIT tracker — reference implementation", ["Bhavcopy", "REIT", "InvIT"]),
 }
 
