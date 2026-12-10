@@ -9,6 +9,7 @@ Run:  python scripts/verify_52w.py
 import json
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -49,13 +50,21 @@ def main() -> int:
         return 1
 
     total_problems = 0
+    inconclusive: list = []
     for scan_type in SCAN_TYPES:
         sessions = db.get_scan_sessions(admin, limit=1, scan_type=scan_type)
         if not sessions:
             print(f"[{scan_type}] no saved scan — skipped")
             continue
         rows = json.loads(sessions[0]["results_json"])
-        official = fetch_official_52w([r.get("symbol") for r in rows if r.get("symbol")])
+        syms = [r.get("symbol") for r in rows if r.get("symbol")]
+        official: dict = {}
+        for attempt in range(1, 5):               # NSE throttles bursts: retry for the missing ones
+            official.update(fetch_official_52w([s for s in syms if s.upper() not in official]))
+            if len(official) >= len(set(s.upper() for s in syms)) * 0.9 or attempt == 4:
+                break
+            print(f"   [{scan_type}] NSE answered {len(official)}/{len(syms)} - waiting 45s and retrying")
+            time.sleep(45)
         compared, problems = check(rows, official)
         print(f"[{scan_type}] '{sessions[0]['scan_name']}': {len(rows)} rows, "
               f"{len(official)} answered by NSE, {compared} compared, {len(problems)} mismatched")
@@ -63,9 +72,16 @@ def main() -> int:
             print("   MISMATCH", p)
         total_problems += len(problems)
         if rows and len(official) < len(rows) * 0.5:
-            print(f"   WARNING: NSE answered only {len(official)}/{len(rows)} symbols — check is incomplete")
+            inconclusive.append(f"{scan_type}: NSE answered only {len(official)}/{len(rows)} symbols")
 
-    print("RESULT:", "ALL 52-WEEK VALUES MATCH NSE" if not total_problems else f"{total_problems} MISMATCHES")
+    for msg in inconclusive:                      # never claim "all match" when nothing was compared
+        print(f"::warning::52-week check INCONCLUSIVE - {msg}")
+    if total_problems:
+        print(f"RESULT: {total_problems} MISMATCHES")
+    elif inconclusive:
+        print("RESULT: INCONCLUSIVE (no mismatches found, but NSE did not answer enough symbols to be sure)")
+    else:
+        print("RESULT: ALL 52-WEEK VALUES MATCH NSE")
     return 1 if total_problems else 0
 
 

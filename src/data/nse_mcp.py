@@ -37,7 +37,7 @@ def _note(exc: BaseException) -> None:
 
 _IST         = timezone(timedelta(hours=5, minutes=30))
 _BULK_CHUNK  = 50      # get_bulk_quote limit
-_CONCURRENCY = 6
+_CONCURRENCY = 3
 _TIMEOUT_S   = 240
 
 
@@ -94,7 +94,16 @@ async def _open_session(url: str):
 
 
 async def _call(session, tool: str, args: dict) -> dict:
-    res  = await session.call_tool(tool, args)
+    # Transport / server-busy errors are retried with backoff; a real answer that says
+    # "not found" (an {"error": ...} payload) is final and is not retried.
+    for attempt in range(4):
+        try:
+            res = await session.call_tool(tool, args)
+            break
+        except Exception:
+            if attempt == 3:
+                raise
+            await asyncio.sleep(1.5 * (attempt + 1))
     text = "".join(getattr(c, "text", "") or "" for c in res.content)
     if res.is_error:
         raise RuntimeError(text[:200] or "tool error")
