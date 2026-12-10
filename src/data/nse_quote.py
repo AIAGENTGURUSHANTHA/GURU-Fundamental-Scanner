@@ -9,6 +9,7 @@ import threading
 import time
 from datetime import datetime
 from typing import Dict, Iterable, Optional
+from urllib.parse import quote
 
 import requests
 
@@ -68,7 +69,7 @@ def fetch_one(symbol: str) -> Optional[dict]:
             try:
                 r = s.get(
                     f"https://{base}/api/NextApi/apiClient/GetQuoteApi"
-                    f"?functionName=getSymbolData&marketType=N&series={series}&symbol={sym}",
+                    f"?functionName=getSymbolData&marketType=N&series={series}&symbol={quote(sym, safe='')}",
                     headers={**_HDR, "Referer": f"https://{base}/"}, timeout=8,
                 )
                 if r.status_code in (401, 403):
