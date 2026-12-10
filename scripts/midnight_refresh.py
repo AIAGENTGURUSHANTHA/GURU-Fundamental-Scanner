@@ -270,6 +270,7 @@ def run_refresh(admin_phone: str = "", screener_user: str = "",
         lambda: _refresh_ll_etf(_d, _p, _lg),
         lambda: _refresh_daily_dukaan(_d, _p, _lg),
         lambda: _refresh_etf_dma(_d, _p, _lg),
+        lambda: _refresh_etf_dma(_d, _p, _lg, "reverse_db", "Reverse-DB"),
         lambda: _refresh_etf_magic_sip(_d, _p, _lg),
         lambda: _refresh_dma(_d, _p, _lg),
         lambda: _refresh_ema(_d, _p, _lg),
@@ -759,10 +760,10 @@ def _refresh_daily_dukaan(db, user_phone: str, log) -> None:
                              DailyDukaanFetcher().fetch, log, "Daily-Dukaan", workers=10)
 
 
-def _refresh_etf_dma(db, user_phone: str, log) -> None:
+def _refresh_etf_dma(db, user_phone: str, log, scan_type: str = "etf_dma", label: str = "ETF-DMA") -> None:
     from src.scrapers.daily_dukaan_fetcher import DailyDukaanFetcher
-    _refresh_simple_fetcher(db, user_phone, "etf_dma",
-                             DailyDukaanFetcher().fetch, log, "ETF-DMA", workers=10)
+    _refresh_simple_fetcher(db, user_phone, scan_type,
+                             DailyDukaanFetcher().fetch, log, label, workers=10)
 
 
 def _refresh_etf_magic_sip(db, user_phone: str, log) -> None:

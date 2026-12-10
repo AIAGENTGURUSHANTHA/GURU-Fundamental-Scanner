@@ -285,7 +285,7 @@ def _init():
     _valid_sections = {
         "fundamentals", "technicals", "guru_smart_business",
         "base_price_screener", "rsi_screener", "turtle_trading",
-        "etf_strategy", "nicolas_darvas", "khazana", "reit_reference",
+        "etf_strategy", "nicolas_darvas", "khazana", "reverse_db", "reit_reference",
         "my_holdings", "paiso_ka_jungle", "admin",
     }
     _qsec = st.query_params.get("_p", "")
@@ -1450,7 +1450,7 @@ def _load_dd_session(s: dict) -> None:
     st.session_state.dd_last_scan_symbols   = [r.symbol for r in results]
 
 
-def _load_etf_dma_session(s: dict) -> None:
+def _load_etf_dma_session(s: dict, prefix: str = "etf_dma") -> None:
     from src.data.daily_dukaan_models import DailyDukaanData as _DD
     raw = json.loads(s["results_json"])
     results = []
@@ -1459,10 +1459,10 @@ def _load_etf_dma_session(s: dict) -> None:
             results.append(_DD(**rd))
         except Exception:
             pass
-    st.session_state.etf_dma_data              = results
-    st.session_state.etf_dma_active_scan_name  = s["scan_name"]
-    st.session_state.etf_dma_last_fetched_at   = None
-    st.session_state.etf_dma_last_scan_symbols = [r.symbol for r in results]
+    st.session_state[f"{prefix}_data"]              = results
+    st.session_state[f"{prefix}_active_scan_name"]  = s["scan_name"]
+    st.session_state[f"{prefix}_last_fetched_at"]   = None
+    st.session_state[f"{prefix}_last_scan_symbols"] = [r.symbol for r in results]
 
 
 def _load_darvas_session(s: dict, prefix: str = "darvas") -> None:
@@ -1745,7 +1745,8 @@ def _fetch_nse_52w_bulk(symbols: list) -> dict:
 
 
 def _do_etf_dma_fetch(symbols: list, scan_name: str, ref_date=None,
-                      save_to_history: bool = False) -> None:
+                      save_to_history: bool = False, prefix: str = "etf_dma",
+                      scan_type: str = "etf_dma") -> None:
     """
     Fetch 20-DMA data for NSE ETFs from NSE India (nsepython) with Yahoo Finance fallback.
     Identical logic to _do_dd_fetch but stores to etf_dma_* session state keys.
@@ -1853,15 +1854,15 @@ def _do_etf_dma_fetch(symbols: list, scan_name: str, ref_date=None,
         nse_slot.empty()
         st.warning(f"⚠️ Could not fetch NSE prices: {exc}")
 
-    st.session_state.etf_dma_data              = results
-    st.session_state.etf_dma_last_fetched_at   = _now_ist()
-    st.session_state.etf_dma_last_scan_symbols = symbols
-    st.session_state.etf_dma_active_scan_name  = scan_name
+    st.session_state[f"{prefix}_data"]              = results
+    st.session_state[f"{prefix}_last_fetched_at"]   = _now_ist()
+    st.session_state[f"{prefix}_last_scan_symbols"] = symbols
+    st.session_state[f"{prefix}_active_scan_name"]  = scan_name
 
     if save_to_history:
         user_phone = st.session_state.user["phone_number"]
         dicts = [r.model_dump() for r in results]
-        _save_scan(user_phone, scan_name, dicts, scan_type="etf_dma")
+        _save_scan(user_phone, scan_name, dicts, scan_type=scan_type)
 
 
 def _do_dd_fetch(symbols: list, scan_name: str, ref_date=None,
@@ -3042,6 +3043,7 @@ section[data-testid="stSidebar"] .stButton > button p {
         etf_strat_type = "primary" if active == "etf_strategy"          else "secondary"
         nd_type        = "primary" if active == "nicolas_darvas"         else "secondary"
         kh_type        = "primary" if active == "khazana"                else "secondary"
+        rdb_type       = "primary" if active == "reverse_db"             else "secondary"
         holdings_type  = "primary" if active == "my_holdings"           else "secondary"
         gss_type       = "primary" if active == "general_strategy"      else "secondary"
         firstok_type   = "primary" if active == "firstok_holdings"      else "secondary"
@@ -3066,6 +3068,9 @@ section[data-testid="stSidebar"] .stButton > button p {
                 st.rerun()
             if st.button("📊 ALL ETF STRATEGY",          use_container_width=True, type=etf_strat_type, key="nav_etf_strat"):
                 st.session_state.section = "etf_strategy"
+                st.rerun()
+            if st.button("🔁 Reverse DB Strategy",       use_container_width=True, type=rdb_type,       key="nav_rdb"):
+                st.session_state.section = "reverse_db"
                 st.rerun()
 
         # Navigation buttons — sorted alphabetically, inside collapsible section (collapsed by default)
@@ -3471,6 +3476,30 @@ section[data-testid="stSidebar"] .stButton > button p {
                         st.caption("No 20DMA ETF scans saved yet.")
             st.markdown("---")
 
+        elif st.session_state.section == "reverse_db":
+            user_phone = user["phone_number"]
+            with st.expander("📂 My Reverse DB Scans", expanded=True):
+                rdb_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="reverse_db")
+                if rdb_sessions:
+                    for s in rdb_sessions:
+                        icon  = "📁" if "." in s["scan_name"] else "📝"
+                        label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                        ts    = _scan_ts(s)
+                        c_load, c_del = st.columns([5, 1])
+                        with c_load:
+                            if st.button(label, key=f"reverse_db_load_{s['id']}",
+                                         help=f"{s['scan_name']} — {ts}",
+                                         use_container_width=True):
+                                _load_etf_dma_session(s, "reverse_db")
+                                st.rerun()
+                        with c_del:
+                            if st.button("🗑", key=f"reverse_db_del_{s['id']}", help="Delete"):
+                                _delete_saved_scan(s, user_phone, "reverse_db")
+                                st.rerun()
+                else:
+                    st.caption("No Reverse DB scans saved yet.")
+            st.markdown("---")
+
         elif st.session_state.section == "rsi_screener":
             user_phone = user["phone_number"]
             with st.expander("📂 My Saved Scans", expanded=True):
@@ -3706,7 +3735,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                 "etf_magic_sip_data",
                 "dma_data", "ema_data", "guru_data", "smc_data",
                 "stock_data", "valuation_data",
-                "tt_data", "darvas_data", "darvas_nn50_data", "khazana_data", "gold_silver_data", "reit_data",
+                "tt_data", "darvas_data", "darvas_nn50_data", "khazana_data", "gold_silver_data", "reverse_db_data", "reit_data",
             ):
                 st.session_state.pop(_k, None)
             st.rerun()
@@ -11056,6 +11085,22 @@ def render_etf_strategy():
         _render_holdings_tab("etf_magic_equity", wrap_transactions=True)
 
 
+def render_reverse_db():
+    """Reverse DB Strategy: a duplicate of the first two ALL ETF Strategy tabs (the 20DMA ETF scan and
+    its holdings) with its own scans, holdings and state."""
+    tab_scan, tab_hold = st.tabs(["📊 Reverse DB Scan", "📂 Reverse DB Holdings"])
+    with tab_scan:
+        _render_etf_dma_tab(prefix="reverse_db", scan_type="reverse_db", label="Reverse DB")
+    with tab_hold:
+        st.markdown(
+            "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
+            "Track your Reverse DB positions — add BUY entries and record SELL "
+            "transactions. Live NSE prices are fetched automatically for open positions.</p>",
+            unsafe_allow_html=True,
+        )
+        _render_holdings_tab("reverse_db_equity", wrap_transactions=True)
+
+
 def _load_etf_magic_sip_session(session: dict) -> None:
     raw = json.loads(session["results_json"])
     results = raw if isinstance(raw, list) else []
@@ -11567,9 +11612,9 @@ def _render_etf_magic_sip_tab() -> None:
                 st.warning(f"{row.get('symbol')}: {row['error']}")
 
 
-def _render_etf_dma_tab():
+def _render_etf_dma_tab(prefix: str = "etf_dma", scan_type: str = "etf_dma", label: str = "20DMA ETF"):
     from datetime import date as _date
-    _auto_restore_scan("etf_dma_data", _load_etf_dma_session, "etf_dma")
+    _auto_restore_scan(f"{prefix}_data", lambda s: _load_etf_dma_session(s, prefix), scan_type)
     st.markdown(
         "<p style='color:gray;font-size:0.9rem;margin-bottom:0.5rem;'>"
         "20-Day Moving Average analysis for NSE ETFs · Data via NSE India</p>",
@@ -11578,19 +11623,19 @@ def _render_etf_dma_tab():
 
     # ── Reference date ────────────────────────────────────────────────────────
     today = _today_ist()
-    if st.session_state.pop("_live_pending_etf_dma", False):
-        st.session_state["etf_dma_date_picker"] = today
+    if st.session_state.pop(f"_live_pending_{prefix}", False):
+        st.session_state[f"{prefix}_date_picker"] = today
     dcol1, dcol2 = st.columns([2, 5])
     with dcol1:
-        saved_date  = _ref_date_default("etf_dma_ref_date", "etf_dma_date_picker", today)
+        saved_date  = _ref_date_default(f"{prefix}_ref_date", f"{prefix}_date_picker", today)
         ref_date_val = st.date_input(
             "Reference Date",
             value=saved_date,
             max_value=today,
             help="20 DMA is calculated as of this date. Weekends / market holidays automatically fall back to the previous trading day.",
-            key="etf_dma_date_picker",
+            key=f"{prefix}_date_picker",
         )
-        st.session_state.etf_dma_ref_date = ref_date_val
+        st.session_state[f"{prefix}_ref_date"] = ref_date_val
     with dcol2:
         st.markdown(
             "<p style='color:gray;font-size:0.85rem;margin-top:1.9rem;'>"
@@ -11610,48 +11655,49 @@ def _render_etf_dma_tab():
             placeholder="Single ETF:  NIFTYBEES\nMultiple:  NIFTYBEES, BANKBEES, GOLDBEES\nOne per line also works",
             height=100,
             label_visibility="collapsed",
-            key="etf_dma_manual_input",
+            key=f"{prefix}_manual_input",
         )
         c1, c2 = st.columns([1, 5])
         with c1:
-            scan_btn = st.button("🔍 Scan", type="primary", use_container_width=True, key="etf_dma_scan_m")
+            scan_btn = st.button("🔍 Scan", type="primary", use_container_width=True, key=f"{prefix}_scan_m")
         with c2:
             st.caption("Use NSE ETF symbols. Data fetched from NSE India.")
         if scan_btn and txt.strip():
-            st.session_state["_etf_dma_pending_scan_name"] = f"20DMA ETF — {_now_ist().strftime('%d %b %H:%M')}"
-            st.session_state["_etf_dma_is_file_upload"]    = False
+            st.session_state[f"_{prefix}_pending_scan_name"] = f"{label} — {_now_ist().strftime('%d %b %H:%M')}"
+            st.session_state[f"_{prefix}_is_file_upload"]    = False
             symbols = _parser.parse_text_input(txt)
 
     with tab_file:
         up = st.file_uploader(
             "Upload CSV / Excel / TXT", type=["csv", "xlsx", "xls", "txt"],
-            label_visibility="collapsed", key="etf_dma_file_uploader",
+            label_visibility="collapsed", key=f"{prefix}_file_uploader",
         )
         c1, c2, c3 = st.columns([1, 1, 4])
         with c1:
-            scan_f = st.button("🔍 Scan File", type="primary", use_container_width=True, key="etf_dma_scan_f")
+            scan_f = st.button("🔍 Scan File", type="primary", use_container_width=True, key=f"{prefix}_scan_f")
         with c2:
             sample = pd.DataFrame({"symbol": ["NIFTYBEES", "BANKBEES", "GOLDBEES", "JUNIORBEES", "ITBEES"]})
             st.download_button("📥 Sample", sample.to_csv(index=False).encode(),
-                               "sample_etfs.csv", "text/csv", key="etf_dma_sample_dl")
+                               "sample_etfs.csv", "text/csv", key=f"{prefix}_sample_dl")
         with c3:
             st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
         if scan_f and up:
-            st.session_state["_etf_dma_pending_scan_name"] = up.name
-            st.session_state["_etf_dma_is_file_upload"]    = True
+            st.session_state[f"_{prefix}_pending_scan_name"] = up.name
+            st.session_state[f"_{prefix}_is_file_upload"]    = True
             symbols = _parser.parse_file(up)
             if not symbols:
                 st.warning("⚠️ No valid symbols found in file.")
 
     # ── Fetch ─────────────────────────────────────────────────────────────────
     if symbols:
-        scan_name = st.session_state.pop("_etf_dma_pending_scan_name", "20DMA ETF")
+        scan_name = st.session_state.pop(f"_{prefix}_pending_scan_name", label)
         st.markdown(
             f"**Calculating 20 DMA for {len(symbols)} ETF(s):** "
             f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
         )
-        _do_etf_dma_fetch(symbols, scan_name, ref_date=ref_date_val, save_to_history=True)
-        _snap_dates = [r.ref_date for r in st.session_state.get("etf_dma_data", [])
+        _do_etf_dma_fetch(symbols, scan_name, ref_date=ref_date_val, save_to_history=True,
+                           prefix=prefix, scan_type=scan_type)
+        _snap_dates = [r.ref_date for r in st.session_state.get(f"{prefix}_data", [])
                        if r.ref_date and not r.error]
         if _snap_dates:
             from collections import Counter as _Ctr
@@ -11660,22 +11706,23 @@ def _render_etf_dma_tab():
             try:
                 _actual = _dp.fromisoformat(_majority_date)
                 if _actual != ref_date_val:
-                    st.session_state["etf_dma_date_picker"] = _actual
+                    st.session_state[f"{prefix}_date_picker"] = _actual
                     st.rerun()
             except Exception:
                 pass
 
     # ── Refresh ───────────────────────────────────────────────────────────────
-    if st.session_state.get("etf_dma_do_refresh"):
-        st.session_state.etf_dma_do_refresh = False
-        syms = st.session_state.get("etf_dma_last_scan_symbols", [])
+    if st.session_state.get(f"{prefix}_do_refresh"):
+        st.session_state[f"{prefix}_do_refresh"] = False
+        syms = st.session_state.get(f"{prefix}_last_scan_symbols", [])
         if not syms:
-            syms = [d.symbol for d in st.session_state.get("etf_dma_data", [])]
+            syms = [d.symbol for d in st.session_state.get(f"{prefix}_data", [])]
         if syms:
-            scan_name = st.session_state.get("etf_dma_active_scan_name") or "20DMA ETF Refresh"
+            scan_name = st.session_state.get(f"{prefix}_active_scan_name") or f"{label} Refresh"
             st.markdown(f"**Refreshing 20 DMA for {len(syms)} ETF(s)…**")
-            _do_etf_dma_fetch(syms, scan_name, ref_date=ref_date_val, save_to_history=True)
-            _snap_dates2 = [r.ref_date for r in st.session_state.get("etf_dma_data", [])
+            _do_etf_dma_fetch(syms, scan_name, ref_date=ref_date_val, save_to_history=True,
+                               prefix=prefix, scan_type=scan_type)
+            _snap_dates2 = [r.ref_date for r in st.session_state.get(f"{prefix}_data", [])
                             if r.ref_date and not r.error]
             if _snap_dates2:
                 from collections import Counter as _Ctr2
@@ -11684,13 +11731,13 @@ def _render_etf_dma_tab():
                 try:
                     _actual2 = _dp2.fromisoformat(_majority2)
                     if _actual2 != ref_date_val:
-                        st.session_state["etf_dma_date_picker"] = _actual2
+                        st.session_state[f"{prefix}_date_picker"] = _actual2
                         st.rerun()
                 except Exception:
                     pass
 
     # ── Render results ────────────────────────────────────────────────────────
-    data = st.session_state.get("etf_dma_data", [])
+    data = st.session_state.get(f"{prefix}_data", [])
     if not data:
         return
 
@@ -11701,10 +11748,10 @@ def _render_etf_dma_tab():
         latest_ref  = date_counts.most_common(1)[0][0]
     else:
         latest_ref = "—"
-    fetched_at = st.session_state.get("etf_dma_last_fetched_at")
+    fetched_at = st.session_state.get(f"{prefix}_last_fetched_at")
     valid      = [d for d in data if not d.error]
 
-    _sn = st.session_state.get("etf_dma_active_scan_name", "")
+    _sn = st.session_state.get(f"{prefix}_active_scan_name", "")
     _sn_d = _sn.rsplit(".", 1)[0] if _sn and "." in _sn else _sn
     if _sn_d:
         _dsc1, _ = st.columns([1, 2])
@@ -11717,20 +11764,20 @@ def _render_etf_dma_tab():
         c4.metric("Last Fetched", (_fmt_ts(fetched_at) if fetched_at else "—"))
     rb1, rb2, rb3, rb4 = st.columns([1, 1, 1, 3])
     with rb1:
-        if st.button("💾 Save", use_container_width=True, key="save_etf_dma_btn",
+        if st.button("💾 Save", use_container_width=True, key=f"save_{prefix}_btn",
                      help="Save current results to your account"):
-            if st.session_state.get("etf_dma_data") and st.session_state.get("user"):
+            if st.session_state.get(f"{prefix}_data") and st.session_state.get("user"):
                 _u = st.session_state.user["phone_number"]
-                _n = st.session_state.get("etf_dma_active_scan_name") or "Saved"
-                _d = [r.model_dump() for r in st.session_state.etf_dma_data]
-                _save_scan(_u, _n, _d, scan_type="etf_dma")
+                _n = st.session_state.get(f"{prefix}_active_scan_name") or "Saved"
+                _d = [r.model_dump() for r in st.session_state[f"{prefix}_data"]]
+                _save_scan(_u, _n, _d, scan_type=scan_type)
                 st.toast("✅ Saved!", icon="💾")
     with rb2:
-        if st.button("🔄 Refresh", use_container_width=True, key="etf_dma_refresh_btn"):
-            st.session_state.etf_dma_do_refresh = True
+        if st.button("🔄 Refresh", use_container_width=True, key=f"{prefix}_refresh_btn"):
+            st.session_state[f"{prefix}_do_refresh"] = True
             st.rerun()
     with rb3:
-        _live_btn("etf_dma", "etf_dma_do_refresh", "etf_dma_live_btn")
+        _live_btn(prefix, f"{prefix}_do_refresh", f"{prefix}_live_btn")
     with rb4:
         if _is_market_open():
             st.success("🟢 **MARKET OPEN** — Live fetches real-time NSE prices.")
@@ -11742,10 +11789,10 @@ def _render_etf_dma_tab():
             )
 
     st.markdown("---")
-    _render_etf_dma_table(data)
+    _render_etf_dma_table(data, prefix)
 
 
-def _render_etf_dma_table(data: list) -> None:
+def _render_etf_dma_table(data: list, prefix: str = "etf_dma") -> None:
     """Main 20-DMA table for ETFs + collapsible suggestions panel (top 10 cheapest)."""
     dark    = st.session_state.get("dark_mode", False)
     valid   = [d for d in data if not d.error]
@@ -11786,7 +11833,7 @@ def _render_etf_dma_table(data: list) -> None:
         )
 
     # ── Stale-date warning ────────────────────────────────────────────────────
-    picker_date  = st.session_state.get("etf_dma_ref_date")
+    picker_date  = st.session_state.get(f"{prefix}_ref_date")
     data_date    = next((d.ref_date for d in valid if d.ref_date), None)
     has_nse_data = bool(nse_live_records or nse_close_records)
     _warn_today  = (picker_date and str(picker_date) == str(date.today()))
@@ -11976,7 +12023,7 @@ def _render_etf_dma_table(data: list) -> None:
 
     if rows:
         df = pd.DataFrame(rows)
-        df = _df_filter_sort(df, "etf_dma")
+        df = _df_filter_sort(df, prefix)
         num_col = st.column_config.NumberColumn
         txt_col = st.column_config.TextColumn
         st.dataframe(
@@ -14745,6 +14792,7 @@ _SECTION_INFO = {
     "admin":               ("⚙️ Admin Panel",                 "User management and system administration",                 ["Admin"]),
     "nicolas_darvas":      (f"{LAMP_HTML} Aladdin Magic Lamp Strategy", "Magic Lamp screener + NSE REIT & InvIT tracker", ["Magic Lamp", "REIT", "InvIT"]),
     "khazana":             (f"{KHAZANA_HTML} Khazana Strategy", "Khazana and Gold and Silver screeners with their own holdings books", ["Khazana", "NIFTY50"]),
+    "reverse_db":          ("🔁 Reverse DB Strategy", "20-Day Moving Average ETF scan and holdings (Reverse DB)", ["Reverse DB", "ETF"]),
     "reit_reference":      ("🏠 REIT & InvIT Reference",      "Pure NSE bhavcopy REIT/InvIT tracker — reference implementation", ["Bhavcopy", "REIT", "InvIT"]),
 }
 
@@ -14810,6 +14858,8 @@ else:
         render_nicolas_darvas()
     elif section == "khazana":
         render_khazana()
+    elif section == "reverse_db":
+        render_reverse_db()
     elif section == "reit_reference":
         render_reit_reference()
     elif section == "admin" and st.session_state.user and st.session_state.user.get("is_admin"):
