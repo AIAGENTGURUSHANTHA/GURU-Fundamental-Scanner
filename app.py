@@ -3619,6 +3619,27 @@ section[data-testid="stSidebar"] .stButton > button p {
                                     st.rerun()
                     else:
                         st.caption("No Khazana scans saved yet.")
+
+                with st.expander(f"{KHAZANA} Gold and Silver Scans", expanded=False):
+                    gs_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="gold_silver")
+                    if gs_sessions:
+                        for s in gs_sessions:
+                            icon  = "📁" if "." in s["scan_name"] else "📝"
+                            label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                            ts    = _scan_ts(s)
+                            c_load, c_del = st.columns([5, 1])
+                            with c_load:
+                                if st.button(label, key=f"gold_silver_load_{s['id']}",
+                                             help=f"{s['scan_name']} — {ts}",
+                                             use_container_width=True):
+                                    _load_darvas_session(s, "gold_silver")
+                                    st.rerun()
+                            with c_del:
+                                if st.button("🗑", key=f"gold_silver_del_{s['id']}", help="Delete"):
+                                    _delete_saved_scan(s, user_phone, "gold_silver")
+                                    st.rerun()
+                    else:
+                        st.caption("No Gold and Silver scans saved yet.")
             st.markdown("---")
 
         if user.get("is_admin"):
@@ -3685,7 +3706,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                 "etf_magic_sip_data",
                 "dma_data", "ema_data", "guru_data", "smc_data",
                 "stock_data", "valuation_data",
-                "tt_data", "darvas_data", "darvas_nn50_data", "khazana_data", "reit_data",
+                "tt_data", "darvas_data", "darvas_nn50_data", "khazana_data", "gold_silver_data", "reit_data",
             ):
                 st.session_state.pop(_k, None)
             st.rerun()
@@ -14423,13 +14444,14 @@ def render_nicolas_darvas():
 
 
 def render_khazana():
-    """Khazana Strategy: Khazana screener + holdings (first two tabs of the Magic Lamp strategy)
-    plus a separate Gold and Silver holdings book, each with its own scans, holdings and state."""
+    """Khazana Strategy: Khazana and Gold and Silver screeners (each a copy of the Magic Lamp NIFTY50
+    screener) with their own holdings books; every tab has its own scans, holdings and state."""
     st.markdown(f"## {KHAZANA_HTML} Khazana Strategy", unsafe_allow_html=True)
     st.markdown('<style>button[data-baseweb="tab"] img{margin:0 6px 0 12px !important;}</style>', unsafe_allow_html=True)
-    _tab_kh, _tab_kh_h, _tab_gs_h = st.tabs([
+    _tab_kh, _tab_kh_h, _tab_gs, _tab_gs_h = st.tabs([
         f"{KHAZANA} Khazana Strategy",
         f"{KHAZANA} Khazana Holdings",
+        f"{KHAZANA} Gold and Silver Strategy",
         f"{KHAZANA} Gold and Silver Holdings",
     ])
     with _tab_kh:
@@ -14449,19 +14471,24 @@ def render_khazana():
                 rows, prefix="khazana", brand="Khazana", holdings_key="khazana_equity"),
             wrap_transactions=True,
         )
+    with _tab_gs:
+        # Independent duplicate of the Khazana screener: own scans, scan type and state
+        _render_darvas_box(prefix="gold_silver", label="Gold and Silver",
+                           scan_type="gold_silver", holdings_key="gold_silver_equity",
+                           brand="Gold and Silver", icon=KHAZANA)
     with _tab_gs_h:
         st.markdown(
             "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
             "Track your Gold and Silver positions — add BUY entries and record SELL "
-            "transactions. This is a separate book from Khazana Holdings.</p>",
+            "transactions based on the Gold and Silver screener recommendations. "
+            "This is a separate book from Khazana Holdings.</p>",
             unsafe_allow_html=True,
         )
-        # Own holdings book (asset type gold_silver_equity). The range analysis reads prev-week-high and
-        # price from the Khazana screener results, so scan e.g. GOLDBEES / SILVERBEES in the Khazana tab.
+        # Own holdings book (asset type gold_silver_equity); the range analysis reads the Gold and Silver screener results
         _render_holdings_tab(
             "gold_silver_equity",
             after_open_positions_fn=lambda rows: _render_advanced_darvas_range(
-                rows, prefix="khazana", brand="Gold and Silver", holdings_key="gold_silver_equity"),
+                rows, prefix="gold_silver", brand="Gold and Silver", holdings_key="gold_silver_equity"),
             wrap_transactions=True,
         )
 
@@ -14701,7 +14728,7 @@ _SECTION_INFO = {
     "paiso_ka_jungle":     ("🌳 Firstock Paiso Ka Jungle",    "Firstock brokerage portfolio overview",                     ["Firstock", "Portfolio"]),
     "admin":               ("⚙️ Admin Panel",                 "User management and system administration",                 ["Admin"]),
     "nicolas_darvas":      (f"{LAMP_HTML} Aladdin Magic Lamp Strategy", "Magic Lamp screener + NSE REIT & InvIT tracker", ["Magic Lamp", "REIT", "InvIT"]),
-    "khazana":             (f"{KHAZANA_HTML} Khazana Strategy", "Khazana screener + holdings, plus a separate Gold and Silver holdings book", ["Khazana", "NIFTY50"]),
+    "khazana":             (f"{KHAZANA_HTML} Khazana Strategy", "Khazana and Gold and Silver screeners with their own holdings books", ["Khazana", "NIFTY50"]),
     "reit_reference":      ("🏠 REIT & InvIT Reference",      "Pure NSE bhavcopy REIT/InvIT tracker — reference implementation", ["Bhavcopy", "REIT", "InvIT"]),
 }
 
