@@ -6,6 +6,7 @@ number we compute ourselves (MCP history, nsepython, Yahoo) is only a fallback.
 """
 import concurrent.futures
 import threading
+import time
 from datetime import datetime
 from typing import Dict, Iterable, Optional
 
@@ -93,15 +94,19 @@ def fetch_official_52w(symbols: Iterable[str], workers: int = 6) -> Dict[str, di
     """{symbol: official 52-week dict} for every symbol NSE could answer. Never raises."""
     syms = list(dict.fromkeys(s.strip().upper() for s in symbols if s))
     out: Dict[str, dict] = {}
-    if not syms:
-        return out
-    try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-            for sym, res in zip(syms, ex.map(fetch_one, syms)):
-                if res:
-                    out[sym] = res
-    except Exception:
-        pass
+    for pause in (0, 3, 8):                       # NSE throttles bursts: retry the ones it skipped
+        todo = [s for s in syms if s not in out]
+        if not todo:
+            break
+        if pause:
+            time.sleep(pause)
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+                for sym, res in zip(todo, ex.map(fetch_one, todo)):
+                    if res:
+                        out[sym] = res
+        except Exception:
+            pass
     return out
 
 

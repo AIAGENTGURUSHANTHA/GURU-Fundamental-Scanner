@@ -24,6 +24,7 @@ logging.getLogger("mcp.client.streamable_http").setLevel(logging.ERROR)
 BHAV_URL     = "https://mcp.nseindia.in/bhavcopy/cm/mcp"
 
 LAST_ERROR = ""   # first failure reason seen since the last reset (shown in job logs)
+_MCP_LOCK = threading.Lock()   # the server rejects overlapping sessions from one client
 
 
 def _note(exc: BaseException) -> None:
@@ -243,9 +244,10 @@ def fetch_darvas_bundle(symbols: List[str], ref_d: Optional[date] = None,
         except BaseException as exc:
             _note(exc)
 
-    t = threading.Thread(target=_worker, daemon=True)
-    t.start()
-    t.join(_TIMEOUT_S + 10)
+    with _MCP_LOCK:
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+        t.join(_TIMEOUT_S + 10)
     return dict(box)
 
 
@@ -280,9 +282,10 @@ def fetch_price_actions(symbols: List[str], ref_d: date) -> Dict[str, list]:
         except BaseException as exc:
             _note(exc)
 
-    t = threading.Thread(target=_worker, daemon=True)
-    t.start()
-    t.join(_TIMEOUT_S + 10)
+    with _MCP_LOCK:
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+        t.join(_TIMEOUT_S + 10)
     return dict(box)
 
 
