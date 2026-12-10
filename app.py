@@ -3064,12 +3064,12 @@ section[data-testid="stSidebar"] .stButton > button p {
             if st.button(f"{KHAZANA} Khazana Strategy", use_container_width=True, type=kh_type,        key="nav_kh"):
                 st.session_state.section = "khazana"
                 st.rerun()
-
-        # Navigation buttons — sorted alphabetically, inside collapsible section (collapsed by default)
-        with st.expander("📂 Strategies", expanded=False):
             if st.button("📊 ALL ETF STRATEGY",          use_container_width=True, type=etf_strat_type, key="nav_etf_strat"):
                 st.session_state.section = "etf_strategy"
                 st.rerun()
+
+        # Navigation buttons — sorted alphabetically, inside collapsible section (collapsed by default)
+        with st.expander("📂 Strategies", expanded=False):
             if st.button("📊 Fundamentals",              use_container_width=True, type=fund_type,      key="nav_fund"):
                 st.session_state.section = "fundamentals"
                 st.session_state.page = "dashboard"
@@ -11031,13 +11031,29 @@ def render_admin():
 # ── ALL ETF STRATEGY ──────────────────────────────────────────────────────────
 
 def render_etf_strategy():
-    tab_etf_dma, tab_etf_magic_sip = st.tabs(
-        ["📊 20DMA ETF SHOP DAILY", "✨ ETF magic SIP"]
+    tab_etf_dma, tab_etf_dma_h, tab_etf_magic_sip, tab_etf_magic_h = st.tabs(
+        ["📊 20DMA ETF SHOP DAILY", "📂 20 DMA ETF Holdings", "✨ ETF magic SIP", "📂 ETF Magic Holdings"]
     )
     with tab_etf_dma:
         _render_etf_dma_tab()
+    with tab_etf_dma_h:
+        st.markdown(
+            "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
+            "Track your 20 DMA ETF positions — add BUY entries and record SELL "
+            "transactions. Live NSE prices are fetched automatically for open positions.</p>",
+            unsafe_allow_html=True,
+        )
+        _render_holdings_tab("etf_20dma_equity", wrap_transactions=True)
     with tab_etf_magic_sip:
         _render_etf_magic_sip_tab()
+    with tab_etf_magic_h:
+        st.markdown(
+            "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
+            "Track your ETF Magic SIP positions — add BUY entries and record SELL "
+            "transactions. Live NSE prices are fetched automatically for open positions.</p>",
+            unsafe_allow_html=True,
+        )
+        _render_holdings_tab("etf_magic_equity", wrap_transactions=True)
 
 
 def _load_etf_magic_sip_session(session: dict) -> None:
