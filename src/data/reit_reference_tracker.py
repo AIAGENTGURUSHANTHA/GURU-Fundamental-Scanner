@@ -555,6 +555,10 @@ def prepare(df: pd.DataFrame) -> pd.DataFrame:
         df[c] = pd.to_datetime(df[c], errors="coerce")
     for c in NUM_COLS:
         df[c] = pd.to_numeric(df[c], errors="coerce")
+    # (Current Price - Prev Week High) / Prev Week High x 100, placed after the prev-week-high date
+    pwh = df["Prev Week High"].where(df["Prev Week High"] > 0)
+    pct = ((df["Current Price"] - pwh) / pwh * 100).round(2)
+    df.insert(df.columns.get_loc("Prev Week High Date") + 1, "% from Prev Wk High", pct)
     return df
 
 
@@ -584,6 +588,7 @@ _FMT = {
     "Current Date":        "{:%d-%b-%Y}",
     "Prev Week High":      "{:.2f}",
     "Prev Week High Date": "{:%d-%b-%Y}",
+    "% from Prev Wk High": "{:+.2f}%",
     "Prev Week Low":       "{:.2f}",
     "Prev Week Low Date":  "{:%d-%b-%Y}",
 }
@@ -605,7 +610,7 @@ def show_table(df: pd.DataFrame, empty_msg: str = "No rows to show.", key_prefix
     cell_map = getattr(styler, "map", None) or styler.applymap
     styler   = cell_map(_style_zone, subset=["Zone"])
     cell_map = getattr(styler, "map", None) or styler.applymap
-    styler   = cell_map(_style_pct,  subset=["% Change"])
+    styler   = cell_map(_style_pct,  subset=["% Change", "% from Prev Wk High"])
     styler   = styler.format(_FMT, na_rep="-")
     evt = st.dataframe(styler, hide_index=True, use_container_width=True,
                        on_select="rerun", selection_mode="single-row",

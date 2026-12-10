@@ -12204,6 +12204,7 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas") -
     # Build prev_week_high lookup from screener session state
     _screener = st.session_state.get(f"{prefix}_data", [])
     _pwh_map  = {d.get("symbol", ""): d.get("prev_week_high") for d in _screener if d.get("symbol")}
+    _cp_map   = {d.get("symbol", ""): d.get("current_price") for d in _screener if d.get("symbol")}
 
     with st.expander("📊 Advanced Darvas Box Range", expanded=True):
         if not open_buy_rows:
@@ -12228,6 +12229,9 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas") -
             rng_low  = round(buy_price * (1 - 0.0275), 2)
             rng_high = round(buy_price * (1 + 0.0275), 2)
             pwh      = _pwh_map.get(sym)
+            _cp_adv  = _cp_map.get(sym)
+            _pct_pwh_adv = (round((_cp_adv - pwh) / pwh * 100, 2)
+                            if _cp_adv and pwh and pwh > 0 else None)
 
             if pwh is not None:
                 in_range   = rng_low <= pwh <= rng_high
@@ -12243,6 +12247,7 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas") -
                 "Range High (₹)":   rng_high,
                 "±2.75% Range":     f"₹{rng_low:,.2f} — ₹{rng_high:,.2f}",
                 "Prev Wk High (₹)": pwh,
+                "% from Prev Wk High": _pct_pwh_adv,
                 "Accumulate":        accumulate,
             })
 
@@ -12294,6 +12299,11 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas") -
                 "±2.75% Range": st.column_config.TextColumn(
                     "±2.75% Darvas Range",
                     help="Buy price ±2.75% — the Darvas Box boundary",
+                ),
+                "% from Prev Wk High": st.column_config.NumberColumn(
+                    "% from Prev Wk High",
+                    help="(Current Price − Prev Wk High) ÷ Prev Wk High × 100, using the price from the latest screener scan",
+                    format="%+.2f%%",
                 ),
             },
         )
@@ -12726,6 +12736,9 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Darvas Box"
                 _lw52  = d.get("week52_low")
                 _pct52 = (round((_cp52 - _lw52) / _lw52 * 100, 2)
                           if _cp52 and _lw52 and _lw52 > 0 else None)
+                _pwh_v = d.get("prev_week_high")
+                _pct_pwh = (round((_cp52 - _pwh_v) / _pwh_v * 100, 2)
+                            if _cp52 and _pwh_v and _pwh_v > 0 else None)
 
                 # Accumulate: check if Prev Wk High is within ±2.75% of latest buy price
                 _sym_acc = d.get("symbol", "")
@@ -12755,6 +12768,7 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Darvas Box"
                     "Zone":                 d.get("zone", "—"),
                     "Prev Wk High (₹)":    d.get("prev_week_high"),
                     "Prev Wk High Date":   d.get("prev_week_high_date") or "—",
+                    "% from Prev Wk High": _pct_pwh,
                     "Prev Wk High ₹↑":    pwh_r,
                     "GTT Amt (₹)":         round(gtt_amt, 2) if gtt_amt else None,
                     "Units":                units,
@@ -12796,6 +12810,7 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Darvas Box"
                 "52W High (₹)":       "{:.2f}",
                 "% from 52W Low":     "{:.2f}%",
                 "Prev Wk High (₹)":   "{:.2f}",
+                "% from Prev Wk High": "{:+.2f}%",
                 "GTT Amt (₹)":        "{:.2f}",
             }
             for _dc in ["52W Low Date", "52W High Date", "Prev Wk High Date"]:
@@ -12807,12 +12822,12 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Darvas Box"
                 styled = (df_show.style
                           .map(_zone_color,  subset=["Zone"])
                           .map(_pct52_color, subset=["% from 52W Low"])
-                          .map(_pct_clr,     subset=["% Chg"]))
+                          .map(_pct_clr,     subset=["% Chg", "% from Prev Wk High"]))
             except AttributeError:
                 styled = (df_show.style
                           .applymap(_zone_color,  subset=["Zone"])
                           .applymap(_pct52_color, subset=["% from 52W Low"])
-                          .applymap(_pct_clr,     subset=["% Chg"]))
+                          .applymap(_pct_clr,     subset=["% Chg", "% from Prev Wk High"]))
             styled = styled.format(_dfmt, na_rep="—")
             _evt_dvs = st.dataframe(
                 styled, use_container_width=True, hide_index=True,
@@ -14096,6 +14111,9 @@ def _render_reit_invit_tracker():
                 for i, d in enumerate(src_data, 1):
                     pwh   = d.get("Prev Week High")
                     pwh_r = round(pwh) if pwh else None
+                    _cp_r = d.get("Current Price")
+                    _pct_pwh_r = (round((_cp_r - pwh) / pwh * 100, 2)
+                                  if _cp_r and pwh and pwh > 0 else None)
                     units = None
                     if pwh_r and pwh_r > 0 and gtt_amt > 0:
                         units = _math.ceil(gtt_amt / pwh_r)
@@ -14114,6 +14132,7 @@ def _render_reit_invit_tracker():
                         "Zone":                d.get("Zone", "—"),
                         "Prev Wk High (₹)":   pwh,
                         "Prev Wk High Date":  d.get("Prev Wk High Date") or "—",
+                        "% from Prev Wk High": _pct_pwh_r,
                         "Prev Wk High ₹↑":   pwh_r,
                         "GTT Amt (₹)":        round(gtt_amt, 2) if gtt_amt else None,
                         "Units":               units,
@@ -14153,6 +14172,7 @@ def _render_reit_invit_tracker():
                     "52W Low (₹)":       "{:.2f}",
                     "52W High (₹)":      "{:.2f}",
                     "Prev Wk High (₹)":  "{:.2f}",
+                    "% from Prev Wk High": "{:+.2f}%",
                     "GTT Amt (₹)":       "{:.2f}",
                 }
                 for _dc in ["52W Low Date", "52W High Date", "Prev Wk High Date"]:
@@ -14161,10 +14181,10 @@ def _render_reit_invit_tracker():
                         _fmt[_dc] = "{:%d-%b-%Y}"
                 try:
                     styled = df_s.style.map(_reit_zone_color, subset=["Zone"])
-                    styled = styled.map(_pct_color, subset=["% Chg"])
+                    styled = styled.map(_pct_color, subset=["% Chg", "% from Prev Wk High"])
                 except AttributeError:
                     styled = df_s.style.applymap(_reit_zone_color, subset=["Zone"])
-                    styled = styled.applymap(_pct_color, subset=["% Chg"])
+                    styled = styled.applymap(_pct_color, subset=["% Chg", "% from Prev Wk High"])
                 styled = styled.format(_fmt, na_rep="—")
                 _evt_reit = st.dataframe(
                     styled, use_container_width=True, hide_index=True,
@@ -14247,6 +14267,7 @@ def _render_reit_invit_tracker():
 - **52W Low / High** — Official NSE 52-week low and high prices (from NSE's own CH_52WEEK data)
 - **52W Low / High Date** — The last trading date where the daily price touched the 52W extreme
 - **Prev Wk High** — Highest price traded during the previous full calendar week (Mon–Fri)
+- **% from Prev Wk High** — (Current Price − Prev Wk High) ÷ Prev Wk High × 100; positive = trading above last week's high
 - **Prev Wk High ₹↑** — Prev Wk High rounded up to nearest ₹1 (used for GTT order price)
 - **GTT Amt (₹)** — Amount allocated per instrument (Investment Amount ÷ 10)
 - **Units** — Number of units = GTT Amt ÷ Prev Wk High ₹↑ (rounded up)
