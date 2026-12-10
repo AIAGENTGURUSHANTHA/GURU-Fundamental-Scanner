@@ -18,6 +18,19 @@ import pandas as pd
 logging.getLogger("mcp.client.streamable_http").setLevel(logging.ERROR)
 
 BHAV_URL     = "https://mcp.nseindia.in/bhavcopy/cm/mcp"
+
+LAST_ERROR = ""   # first failure reason seen since the last reset (shown in job logs)
+
+
+def _note(exc: BaseException) -> None:
+    """Remember the root cause of the first failure (unwraps anyio ExceptionGroups)."""
+    global LAST_ERROR
+    if LAST_ERROR:
+        return
+    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        exc = exc.exceptions[0]
+    LAST_ERROR = f"{type(exc).__name__}: {str(exc)[:300]}"
+
 _IST         = timezone(timedelta(hours=5, minutes=30))
 _BULK_CHUNK  = 50      # get_bulk_quote limit
 _CONCURRENCY = 4
@@ -93,7 +106,8 @@ async def _bulk_quotes(session, symbols: List[str]) -> Dict[str, dict]:
         chunk = symbols[i:i + _BULK_CHUNK]
         try:
             out = await _call(session, "get_bulk_quote", {"symbols": chunk})
-        except Exception:
+        except Exception as exc:
+            _note(exc)
             continue
         for q in out.get("quotes") or []:
             if isinstance(q, dict) and q.get("symbol") and not q.get("error"):
@@ -144,7 +158,8 @@ async def _one_symbol(session, sem, sym: str, quote: Optional[dict], ref_d: date
                 "prev_week_high_rounded": math.ceil(pw_high) if pw_high is not None else None,
                 "ref_date":               _iso(quote.get("date")) if quote else None,
             }
-        except Exception:
+        except Exception as exc:
+            _note(exc)
             return None
 
 
@@ -166,10 +181,18 @@ def fetch_darvas_bundle(symbols: List[str], ref_d: Optional[date] = None) -> Dic
     def _worker():
         try:
             box.update(asyncio.run(asyncio.wait_for(_run(list(symbols), ref_d), _TIMEOUT_S)))
-        except BaseException:
-            pass
+        except BaseException as exc:
+            _note(exc)
 
     t = threading.Thread(target=_worker, daemon=True)
     t.start()
     t.join(_TIMEOUT_S + 10)
     return dict(box)
+
+
+def diagnose(symbol: str = "RELIANCE") -> str:
+    """One-line health check of the NSE MCP from the machine this runs on."""
+    global LAST_ERROR
+    LAST_ERROR = ""
+    ok = fetch_darvas_bundle([symbol])
+    return f"NSE MCP {'OK' if ok else 'FAILED'} for {symbol}" + (f" — {LAST_ERROR}" if LAST_ERROR else "")

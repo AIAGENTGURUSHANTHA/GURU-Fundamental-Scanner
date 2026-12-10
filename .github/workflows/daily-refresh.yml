@@ -41,5 +41,9 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: NSE connectivity check
+        continue-on-error: true
+        run: python scripts/diagnose_nse.py
+
       - name: Refresh all sections
         run: python scripts/midnight_refresh.py

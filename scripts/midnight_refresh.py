@@ -935,7 +935,9 @@ def _refresh_darvas(db, user_phone: str, log, scan_type: str = "darvas") -> None
         from src.data.nse_mcp import fetch_darvas_bundle, mcp_eligible, today_ist
         if mcp_eligible(ref_date):
             _mcp_data = fetch_darvas_bundle(symbols, today_ist())
-        log.info(f"[Darvas:{scan_type}] NSE MCP resolved {len(_mcp_data)}/{len(symbols)} symbols")
+        from src.data import nse_mcp as _nm
+        log.info(f"[Darvas:{scan_type}] NSE MCP resolved {len(_mcp_data)}/{len(symbols)} symbols"
+                 + (f" — first error: {_nm.LAST_ERROR}" if _nm.LAST_ERROR and len(_mcp_data) < len(symbols) else ""))
     except Exception as exc:
         log.warning(f"[Darvas:{scan_type}] NSE MCP unavailable ({exc}) — using legacy fetch")
 
