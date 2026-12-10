@@ -12775,6 +12775,111 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Guru Magic"
 
     st.markdown("---")
 
+    # ── Investment Calculator (always visible: independent of scan results) ────────
+    # Investment calculator cards
+    st.markdown("### 💰 Investment Calculator")
+    _tf = prefix == "khazana"            # the Guru Tension Free plan applies to this strategy only
+    if _tf:
+        _tf_seed_state(prefix)
+    inv_col, _c2, _c3, _c4 = st.columns(4)
+    if _tf:
+        _k = _tf_keys(prefix)
+        with inv_col:
+            _tf_amt = st.number_input(
+                "💰 Amount to Invest in each (₹)", min_value=0.0, value=None, step=1000.0, format="%.2f",
+                key=_k["amount"])
+        with _c2:
+            _tf_n = st.number_input(
+                "🔢 No. of instruments", min_value=1, step=1, value=None, key=_k["n"],
+                help="Total planned = amount to invest in each × this number.")
+        with _c3:
+            _tf_pct = st.number_input(
+                "🥇 First investment (% of amount)", min_value=0.0, max_value=100.0, step=1.0, format="%.1f",
+                value=None, key=_k["pct"],
+                help="Invested up front in each instrument. 20% of ₹30,000 = ₹6,000.")
+        with _c4:
+            _tf_sips = st.number_input(
+                "🔁 No. of SIP instalments", min_value=1, step=1, value=None, key=_k["sips"],
+                help="The amount left after the first investment is split into this many equal SIPs.")
+        invest_amt = float(_tf_amt or 0.0)
+        st.session_state[f"{prefix}_plan_vals"] = {"amount": _tf_amt, "n": _tf_n, "pct": _tf_pct, "sips": _tf_sips}
+        _tf_controls(prefix)
+    else:
+        with inv_col:
+            invest_amt = st.number_input(
+                "💰 Amount to Invest (₹)",
+                min_value=0.0,
+                value=float(st.session_state.get(f"{prefix}_invest_amt", 30000)),
+                step=1000.0,
+                format="%.2f",
+                key=f"{prefix}_invest_input",
+            )
+            st.session_state[f"{prefix}_invest_amt"] = invest_amt
+
+    gtt_amt = invest_amt / 10 if invest_amt else 0.0
+
+    crd1, crd2 = st.columns(2)
+    with crd1:
+        st.markdown(
+            f"""<div style="background:{card_bg};border:1px solid {card_bdr};border-radius:10px;
+                padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
+              <div style="font-size:0.75rem;color:{lbl_c};font-weight:600;text-transform:uppercase;
+                letter-spacing:0.05em;margin-bottom:0.3rem;">💰 Amount to Invest</div>
+              <div style="font-size:1.5rem;font-weight:800;color:{val_c};">₹{invest_amt:,.2f}</div>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+    with crd2:
+        st.markdown(
+            f"""<div style="background:#1d4ed8;border:1px solid #3b82f6;border-radius:10px;
+                padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
+              <div style="font-size:0.75rem;color:#bfdbfe;font-weight:600;text-transform:uppercase;
+                letter-spacing:0.05em;margin-bottom:0.3rem;">🎯 GTT Amount (÷10)</div>
+              <div style="font-size:1.5rem;font-weight:800;color:#ffffff;">₹{gtt_amt:,.2f}</div>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+    if _tf:
+        _cur = st.session_state.get(f"{prefix}_plan_vals") or {}
+        _pl = (_tf_plan(_cur["amount"], _cur["n"], _cur["pct"], _cur["sips"])
+               if _cur and all(v is not None for v in _cur.values()) else None)
+
+        def _plan_card(title: str, value, sub: str, accent: bool = False) -> str:
+            bg, bd = ("#1d4ed8", "#3b82f6") if accent else (card_bg, card_bdr)
+            tc, vc, sc = ("#bfdbfe", "#ffffff", "#dbeafe") if accent else (lbl_c, val_c, lbl_c)
+            shown = "—" if value is None else f"₹{value:,.2f}"
+            return (
+                f'<div style="background:{bg};border:1px solid {bd};border-radius:10px;'
+                f'padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">'
+                f'<div style="font-size:0.75rem;color:{tc};font-weight:600;text-transform:uppercase;'
+                f'letter-spacing:0.05em;margin-bottom:0.3rem;">{title}</div>'
+                f'<div style="font-size:1.5rem;font-weight:800;color:{vc};">{shown}</div>'
+                f'<div style="font-size:0.72rem;color:{sc};margin-top:0.25rem;">{sub}</div></div>'
+            )
+
+        _hint = "Enter all four details"
+        _tp1, _tp2, _tp3, _tp4 = st.columns(4)
+        with _tp1:
+            st.markdown(_plan_card("📦 Total Planned", _pl and _pl["total_planned"],
+                                   f"₹{_pl['amount']:,.2f} × {_pl['instruments']} instruments" if _pl else _hint),
+                        unsafe_allow_html=True)
+        with _tp2:
+            st.markdown(_plan_card("🥇 First Investment (each)", _pl and _pl["first"],
+                                   (f"{_pl['first_pct']:g}% of ₹{_pl['amount']:,.2f} · ₹{_pl['first_total']:,.2f} across {_pl['instruments']}"
+                                    if _pl else _hint)), unsafe_allow_html=True)
+        with _tp3:
+            st.markdown(_plan_card("🧮 Remaining for SIP (each)", _pl and _pl["remaining"],
+                                   (f"₹{_pl['amount']:,.2f} − ₹{_pl['first']:,.2f} · ₹{_pl['remaining_total']:,.2f} across {_pl['instruments']}"
+                                    if _pl else _hint)), unsafe_allow_html=True)
+        with _tp4:
+            st.markdown(_plan_card(f"🔁 SIP per Instalment (÷{_pl['sip_count']})" if _pl else "🔁 SIP per Instalment",
+                                   _pl and _pl["sip"],
+                                   (f"₹{_pl['remaining']:,.2f} ÷ {_pl['sip_count']} · ₹{_pl['sip_total']:,.2f} across {_pl['instruments']}"
+                                    if _pl else _hint), accent=True), unsafe_allow_html=True)
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    st.markdown("---")
+
     # ── Input tabs ────────────────────────────────────────────────────────────
     tab_manual, tab_file = st.tabs(["📝 Enter Symbols", "📁 Upload File"])
     symbols: list = []
@@ -12900,108 +13005,6 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Guru Magic"
                 )
 
         st.markdown("---")
-
-        # Investment calculator cards
-        st.markdown("### 💰 Investment Calculator")
-        _tf = prefix == "khazana"            # the Guru Tension Free plan applies to this strategy only
-        if _tf:
-            _tf_seed_state(prefix)
-        inv_col, _c2, _c3, _c4 = st.columns(4)
-        if _tf:
-            _k = _tf_keys(prefix)
-            with inv_col:
-                _tf_amt = st.number_input(
-                    "💰 Amount to Invest in each (₹)", min_value=0.0, value=None, step=1000.0, format="%.2f",
-                    key=_k["amount"])
-            with _c2:
-                _tf_n = st.number_input(
-                    "🔢 No. of instruments", min_value=1, step=1, value=None, key=_k["n"],
-                    help="Total planned = amount to invest in each × this number.")
-            with _c3:
-                _tf_pct = st.number_input(
-                    "🥇 First investment (% of amount)", min_value=0.0, max_value=100.0, step=1.0, format="%.1f",
-                    value=None, key=_k["pct"],
-                    help="Invested up front in each instrument. 20% of ₹30,000 = ₹6,000.")
-            with _c4:
-                _tf_sips = st.number_input(
-                    "🔁 No. of SIP instalments", min_value=1, step=1, value=None, key=_k["sips"],
-                    help="The amount left after the first investment is split into this many equal SIPs.")
-            invest_amt = float(_tf_amt or 0.0)
-            st.session_state[f"{prefix}_plan_vals"] = {"amount": _tf_amt, "n": _tf_n, "pct": _tf_pct, "sips": _tf_sips}
-            _tf_controls(prefix)
-        else:
-            with inv_col:
-                invest_amt = st.number_input(
-                    "💰 Amount to Invest (₹)",
-                    min_value=0.0,
-                    value=float(st.session_state.get(f"{prefix}_invest_amt", 30000)),
-                    step=1000.0,
-                    format="%.2f",
-                    key=f"{prefix}_invest_input",
-                )
-                st.session_state[f"{prefix}_invest_amt"] = invest_amt
-
-        gtt_amt = invest_amt / 10 if invest_amt else 0.0
-
-        crd1, crd2 = st.columns(2)
-        with crd1:
-            st.markdown(
-                f"""<div style="background:{card_bg};border:1px solid {card_bdr};border-radius:10px;
-                    padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
-                  <div style="font-size:0.75rem;color:{lbl_c};font-weight:600;text-transform:uppercase;
-                    letter-spacing:0.05em;margin-bottom:0.3rem;">💰 Amount to Invest</div>
-                  <div style="font-size:1.5rem;font-weight:800;color:{val_c};">₹{invest_amt:,.2f}</div>
-                </div>""",
-                unsafe_allow_html=True,
-            )
-        with crd2:
-            st.markdown(
-                f"""<div style="background:#1d4ed8;border:1px solid #3b82f6;border-radius:10px;
-                    padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
-                  <div style="font-size:0.75rem;color:#bfdbfe;font-weight:600;text-transform:uppercase;
-                    letter-spacing:0.05em;margin-bottom:0.3rem;">🎯 GTT Amount (÷10)</div>
-                  <div style="font-size:1.5rem;font-weight:800;color:#ffffff;">₹{gtt_amt:,.2f}</div>
-                </div>""",
-                unsafe_allow_html=True,
-            )
-        if _tf:
-            _cur = st.session_state.get(f"{prefix}_plan_vals") or {}
-            _pl = (_tf_plan(_cur["amount"], _cur["n"], _cur["pct"], _cur["sips"])
-                   if _cur and all(v is not None for v in _cur.values()) else None)
-
-            def _plan_card(title: str, value, sub: str, accent: bool = False) -> str:
-                bg, bd = ("#1d4ed8", "#3b82f6") if accent else (card_bg, card_bdr)
-                tc, vc, sc = ("#bfdbfe", "#ffffff", "#dbeafe") if accent else (lbl_c, val_c, lbl_c)
-                shown = "—" if value is None else f"₹{value:,.2f}"
-                return (
-                    f'<div style="background:{bg};border:1px solid {bd};border-radius:10px;'
-                    f'padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">'
-                    f'<div style="font-size:0.75rem;color:{tc};font-weight:600;text-transform:uppercase;'
-                    f'letter-spacing:0.05em;margin-bottom:0.3rem;">{title}</div>'
-                    f'<div style="font-size:1.5rem;font-weight:800;color:{vc};">{shown}</div>'
-                    f'<div style="font-size:0.72rem;color:{sc};margin-top:0.25rem;">{sub}</div></div>'
-                )
-
-            _hint = "Enter all four details"
-            _tp1, _tp2, _tp3, _tp4 = st.columns(4)
-            with _tp1:
-                st.markdown(_plan_card("📦 Total Planned", _pl and _pl["total_planned"],
-                                       f"₹{_pl['amount']:,.2f} × {_pl['instruments']} instruments" if _pl else _hint),
-                            unsafe_allow_html=True)
-            with _tp2:
-                st.markdown(_plan_card("🥇 First Investment (each)", _pl and _pl["first"],
-                                       (f"{_pl['first_pct']:g}% of ₹{_pl['amount']:,.2f} · ₹{_pl['first_total']:,.2f} across {_pl['instruments']}"
-                                        if _pl else _hint)), unsafe_allow_html=True)
-            with _tp3:
-                st.markdown(_plan_card("🧮 Remaining for SIP (each)", _pl and _pl["remaining"],
-                                       (f"₹{_pl['amount']:,.2f} − ₹{_pl['first']:,.2f} · ₹{_pl['remaining_total']:,.2f} across {_pl['instruments']}"
-                                        if _pl else _hint)), unsafe_allow_html=True)
-            with _tp4:
-                st.markdown(_plan_card(f"🔁 SIP per Instalment (÷{_pl['sip_count']})" if _pl else "🔁 SIP per Instalment",
-                                       _pl and _pl["sip"],
-                                       (f"₹{_pl['remaining']:,.2f} ÷ {_pl['sip_count']} · ₹{_pl['sip_total']:,.2f} across {_pl['instruments']}"
-                                        if _pl else _hint), accent=True), unsafe_allow_html=True)
-        st.markdown("<br>", unsafe_allow_html=True)
 
         # Results table (collapsible)
         with st.expander(f"📊 {label} Screener Results ({len(data)} stocks)", expanded=True):
@@ -14200,6 +14203,47 @@ def _render_reit_invit_tracker():
 
     st.markdown("---")
 
+    # ── Investment Calculator (always visible: independent of scan results) ────────
+    st.markdown("### 💰 Investment Calculator")
+    inv_col, _c2, _c3, _c4 = st.columns(4)
+    with inv_col:
+        invest_amt = st.number_input(
+            "💰 Amount to Invest (₹)",
+            min_value=0.0,
+            value=float(st.session_state.get("reit_invest_amt", 50000)),
+            step=1000.0,
+            format="%.2f",
+            key="reit_invest_input",
+        )
+        st.session_state["reit_invest_amt"] = invest_amt
+
+    gtt_amt = invest_amt / 10 if invest_amt else 0.0
+
+    crd1, crd2 = st.columns(2)
+    with crd1:
+        st.markdown(
+            f"""<div style="background:{card_bg};border:1px solid {card_bdr};border-radius:10px;
+                padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
+              <div style="font-size:0.75rem;color:{lbl_c};font-weight:600;text-transform:uppercase;
+                letter-spacing:0.05em;margin-bottom:0.3rem;">💰 Amount to Invest</div>
+              <div style="font-size:1.5rem;font-weight:800;color:{val_c};">₹{invest_amt:,.2f}</div>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+    with crd2:
+        st.markdown(
+            f"""<div style="background:#1d4ed8;border:1px solid #3b82f6;border-radius:10px;
+                padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
+              <div style="font-size:0.75rem;color:#bfdbfe;font-weight:600;text-transform:uppercase;
+                letter-spacing:0.05em;margin-bottom:0.3rem;">🎯 GTT Amount (÷10)</div>
+              <div style="font-size:1.5rem;font-weight:800;color:#ffffff;">₹{gtt_amt:,.2f}</div>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    st.markdown("---")
+
     # ── Input tabs ────────────────────────────────────────────────────────────
     tab_manual, tab_file = st.tabs(["📝 Enter Symbols", "📁 Upload File"])
     symbols: list = []
@@ -14356,45 +14400,6 @@ def _render_reit_invit_tracker():
                 )
 
         st.markdown("---")
-
-        # ── Investment Calculator ─────────────────────────────────────────────
-        st.markdown("### 💰 Investment Calculator")
-        inv_col, _c2, _c3, _c4 = st.columns(4)
-        with inv_col:
-            invest_amt = st.number_input(
-                "💰 Amount to Invest (₹)",
-                min_value=0.0,
-                value=float(st.session_state.get("reit_invest_amt", 50000)),
-                step=1000.0,
-                format="%.2f",
-                key="reit_invest_input",
-            )
-            st.session_state["reit_invest_amt"] = invest_amt
-
-        gtt_amt = invest_amt / 10 if invest_amt else 0.0
-
-        crd1, crd2 = st.columns(2)
-        with crd1:
-            st.markdown(
-                f"""<div style="background:{card_bg};border:1px solid {card_bdr};border-radius:10px;
-                    padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
-                  <div style="font-size:0.75rem;color:{lbl_c};font-weight:600;text-transform:uppercase;
-                    letter-spacing:0.05em;margin-bottom:0.3rem;">💰 Amount to Invest</div>
-                  <div style="font-size:1.5rem;font-weight:800;color:{val_c};">₹{invest_amt:,.2f}</div>
-                </div>""",
-                unsafe_allow_html=True,
-            )
-        with crd2:
-            st.markdown(
-                f"""<div style="background:#1d4ed8;border:1px solid #3b82f6;border-radius:10px;
-                    padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
-                  <div style="font-size:0.75rem;color:#bfdbfe;font-weight:600;text-transform:uppercase;
-                    letter-spacing:0.05em;margin-bottom:0.3rem;">🎯 GTT Amount (÷10)</div>
-                  <div style="font-size:1.5rem;font-weight:800;color:#ffffff;">₹{gtt_amt:,.2f}</div>
-                </div>""",
-                unsafe_allow_html=True,
-            )
-        st.markdown("<br>", unsafe_allow_html=True)
 
         # ── Results table ─────────────────────────────────────────────────────
         with st.expander(f"📊 REIT & InvIT Results ({len(data)} instruments)", expanded=True):
