@@ -12,3 +12,38 @@ LAMP_HTML = (
     f'<img src="{LAMP_URI}" alt="" '
     'style="height:1.15em;width:auto;vertical-align:-0.2em;border-radius:3px;margin-right:0.15em;">'
 )
+
+
+import base64
+from functools import lru_cache
+from pathlib import Path
+
+_BANNER_FILE = Path(__file__).resolve().parents[2] / "static" / "aladdin_lamp_banner.jpg"
+
+
+@lru_cache(maxsize=1)
+def banner_css() -> str:
+    """CSS that paints the Aladdin lamp picture into the right end of the page banner.
+
+    Only applies to banners carrying the `guru-banner-lamp` class. Returns an empty string
+    if the image file is missing, so the banner simply keeps its plain blue look.
+    """
+    try:
+        uri = "data:image/jpeg;base64," + base64.b64encode(_BANNER_FILE.read_bytes()).decode()
+    except OSError:
+        return ""
+    return (
+        "<style>"
+        ".guru-page-banner.guru-banner-lamp{position:relative;overflow:hidden;min-height:104px;}"
+        ".guru-page-banner.guru-banner-lamp::after{content:'';position:absolute;right:0;top:0;bottom:0;"
+        "width:min(345px,55%);"
+        f"background:url({uri}) 0 72%/cover no-repeat;"
+        "-webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 50%);"
+        "mask-image:linear-gradient(90deg,transparent 0%,#000 50%);z-index:1;pointer-events:none;}"
+        ".guru-page-banner.guru-banner-lamp .guru-banner-left,"
+        ".guru-page-banner.guru-banner-lamp .guru-banner-right{position:relative;z-index:2;}"
+        ".guru-page-banner.guru-banner-lamp .guru-banner-right{align-self:flex-start;margin-top:.15rem;}"
+        ".guru-page-banner.guru-banner-lamp .guru-banner-badge{background:rgba(10,30,60,.55);}"
+        "@media (max-width:760px){.guru-page-banner.guru-banner-lamp::after{width:60%;opacity:.55;}}"
+        "</style>"
+    )

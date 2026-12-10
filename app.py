@@ -48,7 +48,7 @@ from src.data.cache_manager import cache_manager
 from src.data.models import StockData
 from src.data import reit_invit_tracker as _nd
 from src.database.db_manager import db, SHARED_PHONE as _SHARED_PHONE, SHARED_SCAN_NAME as _SHARED_SCAN_NAME
-from src.ui.lamp_icon import LAMP, LAMP_HTML
+from src.ui.lamp_icon import LAMP, LAMP_HTML, banner_css as _banner_lamp_css
 from src.ui.styles import get_theme_css
 from src.utils.file_parser import FileParser
 
@@ -14632,8 +14632,11 @@ def _render_page_banner():
     section = st.session_state.get("section", "nicolas_darvas")
     title, desc, badges = _SECTION_INFO.get(section, ("📊 GURU Scanner", "", []))
     badges_html = "".join(f'<span class="guru-banner-badge">{b}</span>' for b in badges)
-    st.markdown(f"""
-<div class="guru-page-banner">
+    _lamp_banner = section == "nicolas_darvas"        # the Aladdin lamp picture sits in this page's banner
+    _lamp_css    = _banner_lamp_css() if _lamp_banner else ""
+    _banner_cls  = "guru-page-banner guru-banner-lamp" if _lamp_banner else "guru-page-banner"
+    st.markdown(f"""{_lamp_css}
+<div class="{_banner_cls}">
     <div class="guru-banner-left">
         <span class="banner-breadcrumb">GURU Scanner /</span>
         <span class="banner-title">&nbsp;{title}</span>
