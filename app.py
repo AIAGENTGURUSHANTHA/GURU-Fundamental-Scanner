@@ -48,7 +48,7 @@ from src.data.cache_manager import cache_manager
 from src.data.models import StockData
 from src.data import reit_invit_tracker as _nd
 from src.database.db_manager import db, SHARED_PHONE as _SHARED_PHONE, SHARED_SCAN_NAME as _SHARED_SCAN_NAME
-from src.ui.lamp_icon import LAMP, LAMP_HTML, banner_css as _banner_lamp_css
+from src.ui.lamp_icon import LAMP, LAMP_HTML, KHAZANA, KHAZANA_HTML, banner_css as _banner_lamp_css
 from src.ui.styles import get_theme_css
 from src.utils.file_parser import FileParser
 
@@ -285,7 +285,7 @@ def _init():
     _valid_sections = {
         "fundamentals", "technicals", "guru_smart_business",
         "base_price_screener", "rsi_screener", "turtle_trading",
-        "etf_strategy", "nicolas_darvas", "reit_reference",
+        "etf_strategy", "nicolas_darvas", "khazana", "reit_reference",
         "my_holdings", "paiso_ka_jungle", "admin",
     }
     _qsec = st.query_params.get("_p", "")
@@ -3041,6 +3041,7 @@ section[data-testid="stSidebar"] .stButton > button p {
         tt_type       = "primary" if active == "turtle_trading"         else "secondary"
         etf_strat_type = "primary" if active == "etf_strategy"          else "secondary"
         nd_type        = "primary" if active == "nicolas_darvas"         else "secondary"
+        kh_type        = "primary" if active == "khazana"                else "secondary"
         holdings_type  = "primary" if active == "my_holdings"           else "secondary"
         gss_type       = "primary" if active == "general_strategy"      else "secondary"
         firstok_type   = "primary" if active == "firstok_holdings"      else "secondary"
@@ -3059,6 +3060,9 @@ section[data-testid="stSidebar"] .stButton > button p {
         with st.expander("⭐ Current Strategies", expanded=False):
             if st.button(f"{LAMP} Aladdin Magic Lamp Strategy", use_container_width=True, type=nd_type,       key="nav_nd"):
                 st.session_state.section = "nicolas_darvas"
+                st.rerun()
+            if st.button(f"{KHAZANA} Aladdin Khazana Strategy", use_container_width=True, type=kh_type,        key="nav_kh"):
+                st.session_state.section = "khazana"
                 st.rerun()
 
         # Navigation buttons — sorted alphabetically, inside collapsible section (collapsed by default)
@@ -3592,6 +3596,31 @@ section[data-testid="stSidebar"] .stButton > button p {
                         st.caption("No REIT & InvIT scans saved yet.")
             st.markdown("---")
 
+        elif st.session_state.section == "khazana":
+            user_phone = user["phone_number"]
+            with st.expander("📂 My Saved Scans", expanded=True):
+                with st.expander(f"{KHAZANA} Khazana Scans", expanded=False):
+                    kh_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="khazana")
+                    if kh_sessions:
+                        for s in kh_sessions:
+                            icon  = "📁" if "." in s["scan_name"] else "📝"
+                            label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                            ts    = _scan_ts(s)
+                            c_load, c_del = st.columns([5, 1])
+                            with c_load:
+                                if st.button(label, key=f"khazana_load_{s['id']}",
+                                             help=f"{s['scan_name']} — {ts}",
+                                             use_container_width=True):
+                                    _load_darvas_session(s, "khazana")
+                                    st.rerun()
+                            with c_del:
+                                if st.button("🗑", key=f"khazana_del_{s['id']}", help="Delete"):
+                                    _delete_saved_scan(s, user_phone, "khazana")
+                                    st.rerun()
+                    else:
+                        st.caption("No Khazana scans saved yet.")
+            st.markdown("---")
+
         if user.get("is_admin"):
             if st.button("⚙️ Admin Panel", use_container_width=True, type="primary", key="nav_admin"):
                 st.session_state.section = "admin"
@@ -3656,7 +3685,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                 "etf_magic_sip_data",
                 "dma_data", "ema_data", "guru_data", "smc_data",
                 "stock_data", "valuation_data",
-                "tt_data", "darvas_data", "darvas_nn50_data", "reit_data",
+                "tt_data", "darvas_data", "darvas_nn50_data", "khazana_data", "reit_data",
             ):
                 st.session_state.pop(_k, None)
             st.rerun()
@@ -11935,13 +11964,14 @@ def _render_etf_dma_table(data: list) -> None:
 
 
 
-def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None, prefix: str = "darvas") -> None:
+def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None, prefix: str = "darvas",
+                     brand: str = "Magic Lamp") -> None:
     """Fetch Magic Lamp data via yfinance (thread-safe, no NSE session needed)."""
     import threading, math
 
     slot = st.empty()
     slot.markdown(
-        _spinner_html(f"⏳ Fetching Magic Lamp data for {len(symbols)} symbol(s)…"),
+        _spinner_html(f"⏳ Fetching {brand} data for {len(symbols)} symbol(s)…"),
         unsafe_allow_html=True,
     )
 
@@ -12203,7 +12233,7 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None, prefix: str =
             except Exception:
                 pass
             slot.markdown(
-                _spinner_html(f"⏳ Fetching Magic Lamp data… {done[0]} / {len(symbols)}"),
+                _spinner_html(f"⏳ Fetching {brand} data… {done[0]} / {len(symbols)}"),
                 unsafe_allow_html=True,
             )
 
@@ -12215,7 +12245,8 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None, prefix: str =
     st.session_state.pop(f"{prefix}_holdings_live_prices", None)
 
 
-def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas") -> None:
+def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas", brand: str = "Magic Lamp",
+                                  holdings_key: str | None = None) -> None:
     """
     'Advanced Magic Lamp Range' section — shown between Open Positions and
     All Transactions in the Magic Lamp holdings tab.
@@ -12225,15 +12256,16 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas") -
     from the screener results to determine whether to Accumulate.
     """
     dark = st.session_state.get("dark_mode", False)
+    hk = holdings_key or {"darvas": "darvas_equity", "darvas_nn50": "darvas_equity_nn50"}.get(prefix, f"{prefix}_equity")
 
     # Build prev_week_high lookup from screener session state
     _screener = st.session_state.get(f"{prefix}_data", [])
     _pwh_map  = {d.get("symbol", ""): d.get("prev_week_high") for d in _screener if d.get("symbol")}
     _cp_map   = {d.get("symbol", ""): d.get("current_price") for d in _screener if d.get("symbol")}
 
-    with st.expander("📊 Advanced Magic Lamp Range", expanded=True):
+    with st.expander(f"📊 Advanced {brand} Range", expanded=True):
         if not open_buy_rows:
-            st.info("No open positions found. Add a BUY transaction above to see the Magic Lamp range analysis.")
+            st.info(f"No open positions found. Add a BUY transaction above to see the {brand} range analysis.")
             return
 
         # Find most recent BUY date per symbol
@@ -12322,8 +12354,8 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas") -
                     help="Buy → Create GTT order for Buy | Not Buy → Prev Wk High is within ±2.75% range, no action needed",
                 ),
                 "±2.75% Range": st.column_config.TextColumn(
-                    "±2.75% Magic Lamp Range",
-                    help="Buy price ±2.75% — the Magic Lamp boundary",
+                    f"±2.75% {brand} Range",
+                    help=f"Buy price ±2.75% — the {brand} boundary",
                 ),
                 "% from Prev Wk High": st.column_config.NumberColumn(
                     "% from Prev Wk High",
@@ -12334,7 +12366,7 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas") -
         )
 
     # ── Darvas Holdings ───────────────────────────────────────────────────────
-    with st.expander("📈 Magic Lamp Holdings", expanded=True):
+    with st.expander(f"📈 {brand} Holdings", expanded=True):
         if not open_buy_rows:
             st.info("No open positions. Add a BUY transaction to see holdings summary.")
             return
@@ -12350,8 +12382,8 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas") -
             _groups[_r["symbol"]].append(_r)
 
         # Auto-fetch prices for symbols not yet cached (None = tried but failed)
-        _auto_prices = st.session_state.get("darvas_holdings_live_prices", {})
-        _btn_prices  = st.session_state.get("darvas_equity_live_prices", {})
+        _auto_prices = st.session_state.get(f"{prefix}_holdings_live_prices", {})
+        _btn_prices  = st.session_state.get(f"{hk}_live_prices", {})
         _missing_syms = [s for s in _groups if s not in _auto_prices and s not in _btn_prices]
         if _missing_syms:
             for _sf in _missing_syms:
@@ -12363,7 +12395,7 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas") -
                     _auto_prices[_sf] = float(_hh["Close"].iloc[-1]) if not _hh.empty else None
                 except Exception:
                     _auto_prices[_sf] = None
-            st.session_state["darvas_holdings_live_prices"] = _auto_prices
+            st.session_state[f"{prefix}_holdings_live_prices"] = _auto_prices
 
         # Live-button prices take priority over auto-fetched prices
         _live_prices = {**_auto_prices, **_btn_prices}
@@ -12516,7 +12548,7 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas") -
                     ):
                         st.session_state["holdings_sell_buy_id"] = _fifo_s
                         st.session_state["holdings_edit_id"]     = None
-                        _sk = "hfs_darvas_equity_"
+                        _sk = f"hfs_{hk}_"
                         if _qty_s > 0:
                             st.session_state[f"{_sk}sell_qty"]   = float(_qty_s)
                         if _live_s and _live_s > 0:
@@ -12525,7 +12557,8 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas") -
 
 
 def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Magic Lamp",
-                       scan_type: str = "darvas", holdings_key: str = "darvas_equity") -> None:
+                       scan_type: str = "darvas", holdings_key: str = "darvas_equity",
+                       brand: str = "Magic Lamp", icon: str = LAMP) -> None:
     """Magic Lamp methodology screener tab."""
     import math
 
@@ -12540,7 +12573,7 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Magic Lamp"
 
     st.markdown(
         f"<p style='color:{lbl_c};font-size:0.9rem;margin-bottom:0.5rem;'>"
-        "Magic Lamp methodology — identifies stocks near 52-week lows with "
+        f"{brand} methodology — identifies stocks near 52-week lows with "
         "breakout potential. Upload your watchlist to screen.</p>",
         unsafe_allow_html=True,
     )
@@ -12557,7 +12590,7 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Magic Lamp"
             "Reference Date",
             value=saved_date,
             max_value=today,
-            help="Magic Lamp data is calculated as of this date. Weekends / market holidays automatically fall back to the previous available trading day.",
+            help=f"{brand} data is calculated as of this date. Weekends / market holidays automatically fall back to the previous available trading day.",
             key=f"{prefix}_date_picker",
         )
         st.session_state[f"{prefix}_ref_date"] = ref_date_val
@@ -12622,7 +12655,7 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Magic Lamp"
             f"**Fetching {label} data for {len(symbols)} symbol(s):** "
             f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
         )
-        _do_darvas_fetch(symbols, scan_name, ref_date=ref_date_val, prefix=prefix)
+        _do_darvas_fetch(symbols, scan_name, ref_date=ref_date_val, prefix=prefix, brand=brand)
 
     # ── Refresh trigger ───────────────────────────────────────────────────────
     if st.session_state.get(f"{prefix}_do_refresh"):
@@ -12632,7 +12665,7 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Magic Lamp"
         ]
         if syms:
             _do_darvas_fetch(syms, st.session_state.get(f"{prefix}_active_scan_name") or label,
-                             ref_date=ref_date_val, prefix=prefix)
+                             ref_date=ref_date_val, prefix=prefix, brand=brand)
     # ── Results ───────────────────────────────────────────────────────────────
     data = st.session_state.get(f"{prefix}_data", [])
     if not data:
@@ -12644,7 +12677,7 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Magic Lamp"
     _dsn       = st.session_state.get(f"{prefix}_active_scan_name", "")
 
     # ── Collapsible "Magic Lamp Strategy" section ─────────────────────────────
-    with st.expander(f"{LAMP} {label} Strategy", expanded=True):
+    with st.expander(f"{icon} {label} Strategy", expanded=True):
 
         _dsn_display = _dsn.rsplit(".", 1)[0] if _dsn and "." in _dsn else _dsn
         if _dsn_display:
@@ -14389,6 +14422,34 @@ def render_nicolas_darvas():
         render_reit_reference()
 
 
+def render_khazana():
+    """Aladdin Khazana Strategy: the first two tabs of the Magic Lamp strategy (screener + holdings),
+    with its own scans, holdings and state."""
+    st.markdown(f"## {KHAZANA_HTML} Aladdin Khazana Strategy", unsafe_allow_html=True)
+    st.markdown('<style>button[data-baseweb="tab"] img{margin:0 6px 0 12px !important;}</style>', unsafe_allow_html=True)
+    _tab_kh, _tab_kh_h = st.tabs([
+        f"{KHAZANA} Khazana Strategy",
+        f"{KHAZANA} Khazana Holdings",
+    ])
+    with _tab_kh:
+        _render_darvas_box(prefix="khazana", label="Khazana",
+                           scan_type="khazana", holdings_key="khazana_equity",
+                           brand="Khazana", icon=KHAZANA)
+    with _tab_kh_h:
+        st.markdown(
+            "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
+            "Track your Khazana positions — add BUY entries and record SELL "
+            "transactions based on the screener recommendations above.</p>",
+            unsafe_allow_html=True,
+        )
+        _render_holdings_tab(
+            "khazana_equity",
+            after_open_positions_fn=lambda rows: _render_advanced_darvas_range(
+                rows, prefix="khazana", brand="Khazana", holdings_key="khazana_equity"),
+            wrap_transactions=True,
+        )
+
+
 # ── REIT & InvIT Reference Tracker (pure bhavcopy, exact reference logic) ────
 
 def render_reit_reference():
@@ -14624,6 +14685,7 @@ _SECTION_INFO = {
     "paiso_ka_jungle":     ("🌳 Firstock Paiso Ka Jungle",    "Firstock brokerage portfolio overview",                     ["Firstock", "Portfolio"]),
     "admin":               ("⚙️ Admin Panel",                 "User management and system administration",                 ["Admin"]),
     "nicolas_darvas":      (f"{LAMP_HTML} Aladdin Magic Lamp Strategy", "Magic Lamp screener + NSE REIT & InvIT tracker", ["Magic Lamp", "REIT", "InvIT"]),
+    "khazana":             (f"{KHAZANA_HTML} Aladdin Khazana Strategy", "Khazana screener + holdings — NIFTY50 duplicate of the Magic Lamp strategy", ["Khazana", "NIFTY50"]),
     "reit_reference":      ("🏠 REIT & InvIT Reference",      "Pure NSE bhavcopy REIT/InvIT tracker — reference implementation", ["Bhavcopy", "REIT", "InvIT"]),
 }
 
@@ -14632,8 +14694,9 @@ def _render_page_banner():
     section = st.session_state.get("section", "nicolas_darvas")
     title, desc, badges = _SECTION_INFO.get(section, ("📊 GURU Scanner", "", []))
     badges_html = "".join(f'<span class="guru-banner-badge">{b}</span>' for b in badges)
-    _lamp_banner = section == "nicolas_darvas"        # the Aladdin lamp picture sits in this page's banner
-    _lamp_css    = _banner_lamp_css() if _lamp_banner else ""
+    _banner_kind = {"nicolas_darvas": "lamp", "khazana": "khazana"}.get(section)   # strategy picture in the banner
+    _lamp_banner = _banner_kind is not None
+    _lamp_css    = _banner_lamp_css(_banner_kind) if _lamp_banner else ""
     _banner_cls  = "guru-page-banner guru-banner-lamp" if _lamp_banner else "guru-page-banner"
     st.markdown(f"""{_lamp_css}
 <div class="{_banner_cls}">
@@ -14686,6 +14749,8 @@ else:
         render_paiso_ka_jungle()
     elif section == "nicolas_darvas":
         render_nicolas_darvas()
+    elif section == "khazana":
+        render_khazana()
     elif section == "reit_reference":
         render_reit_reference()
     elif section == "admin" and st.session_state.user and st.session_state.user.get("is_admin"):

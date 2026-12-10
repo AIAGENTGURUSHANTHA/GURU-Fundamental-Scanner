@@ -278,6 +278,7 @@ def run_refresh(admin_phone: str = "", screener_user: str = "",
         lambda: _refresh_turtle_trading(_d, _p, _lg),
         lambda: _refresh_darvas(_d, _p, _lg),
         lambda: _refresh_darvas(_d, _p, _lg, "darvas_nn50"),
+        lambda: _refresh_darvas(_d, _p, _lg, "khazana"),
         lambda: _refresh_reit(_d, _p, _lg),
     ]
     log.info(f"Phase 3: running {len(nse_tasks)} NSE/yfinance sections in parallel...")

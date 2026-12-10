@@ -13,7 +13,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-SCAN_TYPES = ("darvas", "darvas_nn50")
+SCAN_TYPES = ("darvas", "darvas_nn50", "khazana")
 TOLERANCE  = 0.011          # rupees: official figures are 2-decimal
 
 
