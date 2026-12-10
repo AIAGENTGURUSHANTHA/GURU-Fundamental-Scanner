@@ -48,6 +48,7 @@ from src.data.cache_manager import cache_manager
 from src.data.models import StockData
 from src.data import reit_invit_tracker as _nd
 from src.database.db_manager import db, SHARED_PHONE as _SHARED_PHONE, SHARED_SCAN_NAME as _SHARED_SCAN_NAME
+from src.ui.lamp_icon import LAMP, LAMP_HTML
 from src.ui.styles import get_theme_css
 from src.utils.file_parser import FileParser
 
@@ -3056,7 +3057,7 @@ section[data-testid="stSidebar"] .stButton > button p {
 
         # Current Strategies — collapsed by default; the Aladdin Magic Lamp page is the post-login landing page
         with st.expander("⭐ Current Strategies", expanded=False):
-            if st.button("📦 Aladdin Magic Lamp Strategy", use_container_width=True, type=nd_type,       key="nav_nd"):
+            if st.button(f"{LAMP} Aladdin Magic Lamp Strategy", use_container_width=True, type=nd_type,       key="nav_nd"):
                 st.session_state.section = "nicolas_darvas"
                 st.rerun()
 
@@ -3523,7 +3524,7 @@ section[data-testid="stSidebar"] .stButton > button p {
         elif st.session_state.section == "nicolas_darvas":
             user_phone = user["phone_number"]
             with st.expander("📂 My Saved Scans", expanded=True):
-                with st.expander("📦 NIFTY50 Magic Lamp Scans", expanded=False):
+                with st.expander(f"{LAMP} NIFTY50 Magic Lamp Scans", expanded=False):
                     darvas_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="darvas")
                     if darvas_sessions:
                         for s in darvas_sessions:
@@ -3548,7 +3549,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                         else:
                             st.caption("No Magic Lamp scans saved yet.")
 
-                with st.expander("📦 NIFTYNEXT50 Magic Lamp Scans", expanded=False):
+                with st.expander(f"{LAMP} NIFTYNEXT50 Magic Lamp Scans", expanded=False):
                     nn50_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="darvas_nn50")
                     if nn50_sessions:
                         for s in nn50_sessions:
@@ -12643,7 +12644,7 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Magic Lamp"
     _dsn       = st.session_state.get(f"{prefix}_active_scan_name", "")
 
     # ── Collapsible "Magic Lamp Strategy" section ─────────────────────────────
-    with st.expander(f"📦 {label} Strategy", expanded=True):
+    with st.expander(f"{LAMP} {label} Strategy", expanded=True):
 
         _dsn_display = _dsn.rsplit(".", 1)[0] if _dsn and "." in _dsn else _dsn
         if _dsn_display:
@@ -12891,7 +12892,7 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Magic Lamp"
 
 def render_general_strategy_screener():
     st.markdown("## 🧭 General Strategy Screener")
-    tab_darvas, = st.tabs(["📦 Magic Lamp"])
+    tab_darvas, = st.tabs([f"{LAMP} Magic Lamp"])
     with tab_darvas:
         _render_darvas_box()
 
@@ -14333,15 +14334,16 @@ All prices fetched from **NSE India** via equity_history API (series RR for REIT
 
 def render_nicolas_darvas():
     """Aladdin Magic Lamp Strategy: full Darvas scanner + REIT & InvIT tracker."""
-    st.markdown("## 📦 Aladdin Magic Lamp Strategy")
+    st.markdown(f"## {LAMP_HTML} Aladdin Magic Lamp Strategy", unsafe_allow_html=True)
+    st.markdown('<style>button[data-baseweb="tab"] img{margin:0 6px 0 12px !important;}</style>', unsafe_allow_html=True)
     _tab_darvas, _tab_darvas_h, _tab_reit, _tab_reit_h, _tab_nn50, _tab_nn50_h, _tab_reit_ref = st.tabs([
-        "📦 NIFTY50 Magic Lamp Strategy",
-        "📂 NIFTY50 Magic Lamp Holdings",
-        "🏢 REIT & InvIT Magic Lamp Strategy",
-        "📂 REIT & InvIT Magic Lamp Holdings",
-        "📦 NIFTYNEXT50 Magic Lamp Strategy",
-        "📂 NIFTYNEXT50 Magic Lamp Holdings",
-        "🏠 REIT & InvIT Reference",
+        f"{LAMP} NIFTY50 Strategy",
+        f"{LAMP} NIFTY50 Holdings",
+        f"{LAMP} REIT & InvIT Strategy",
+        f"{LAMP} REIT & InvIT Holdings",
+        f"{LAMP} NIFTYNEXT50 Strategy",
+        f"{LAMP} NIFTYNEXT50 Holdings",
+        f"{LAMP} REIT & InvIT Reference",
     ])
     with _tab_darvas:
         _render_darvas_box(prefix="darvas", label="NIFTY50 Magic Lamp",
@@ -14621,7 +14623,7 @@ _SECTION_INFO = {
     "zerodha_holdings":    ("🟡 Zerodha Holdings",            "Zerodha brokerage portfolio and P&L",                       ["Zerodha", "Portfolio"]),
     "paiso_ka_jungle":     ("🌳 Firstock Paiso Ka Jungle",    "Firstock brokerage portfolio overview",                     ["Firstock", "Portfolio"]),
     "admin":               ("⚙️ Admin Panel",                 "User management and system administration",                 ["Admin"]),
-    "nicolas_darvas":      ("📦 Aladdin Magic Lamp Strategy", "Magic Lamp screener + NSE REIT & InvIT tracker", ["Magic Lamp", "REIT", "InvIT"]),
+    "nicolas_darvas":      (f"{LAMP_HTML} Aladdin Magic Lamp Strategy", "Magic Lamp screener + NSE REIT & InvIT tracker", ["Magic Lamp", "REIT", "InvIT"]),
     "reit_reference":      ("🏠 REIT & InvIT Reference",      "Pure NSE bhavcopy REIT/InvIT tracker — reference implementation", ["Bhavcopy", "REIT", "InvIT"]),
 }
 
