@@ -109,6 +109,17 @@ class SystemSetting(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class UserPlan(Base):
+    """A user's saved plan details (e.g. the Guru Tension Free investment plan), one row per (user, plan_key)."""
+    __tablename__ = "user_plans"
+
+    id         = Column(Integer, primary_key=True, autoincrement=True)
+    user_phone = Column(String(30), nullable=False, index=True)
+    plan_key   = Column(String(60), nullable=False)
+    data_json  = Column(Text, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 # Admin-maintained default scans shown to users who have none of their own.
 SHARED_PHONE     = "__SHARED__"
 SHARED_SCAN_NAME = "__shared_default__"
@@ -716,6 +727,48 @@ class DatabaseManager:
         with self.get_session() as session:
             row = session.query(SystemSetting).filter(SystemSetting.key == key).first()
             return row.value if row else None
+
+    # ── Saved user plans ─────────────────────────────────────────────────────
+
+    def save_user_plan(self, user_phone: str, plan_key: str, data: Dict[str, Any]) -> None:
+        """Upsert one saved plan for a user."""
+        payload = json.dumps(data)
+        with self.get_session() as session:
+            row = (
+                session.query(UserPlan)
+                .filter(UserPlan.user_phone == user_phone, UserPlan.plan_key == plan_key)
+                .first()
+            )
+            if row:
+                row.data_json  = payload
+                row.updated_at = datetime.utcnow()
+            else:
+                session.add(UserPlan(user_phone=user_phone, plan_key=plan_key, data_json=payload))
+
+    def get_user_plan(self, user_phone: str, plan_key: str) -> Optional[Dict[str, Any]]:
+        """{'data': {...}, 'updated_at': 'YYYY-MM-DD HH:MM' (UTC)} or None."""
+        with self.get_session() as session:
+            row = (
+                session.query(UserPlan)
+                .filter(UserPlan.user_phone == user_phone, UserPlan.plan_key == plan_key)
+                .first()
+            )
+            if not row:
+                return None
+            try:
+                data = json.loads(row.data_json)
+            except ValueError:
+                return None
+            return {"data": data, "updated_at": str(row.updated_at)[:16]}
+
+    def delete_user_plan(self, user_phone: str, plan_key: str) -> bool:
+        with self.get_session() as session:
+            n = (
+                session.query(UserPlan)
+                .filter(UserPlan.user_phone == user_phone, UserPlan.plan_key == plan_key)
+                .delete(synchronize_session=False)
+            )
+        return bool(n)
 
     def set_system_setting(self, key: str, value: str) -> None:
         with self.get_session() as session:

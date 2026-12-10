@@ -12640,6 +12640,94 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas", b
                         st.rerun()
 
 
+_TF_DEFAULTS = {"amount": 30000.0, "n": 12, "pct": 20.0, "sips": 15}
+
+
+def _tf_keys(prefix: str) -> dict:
+    return {"amount": f"{prefix}_invest_input", "n": f"{prefix}_plan_n_input",
+            "pct": f"{prefix}_plan_pct_input", "sips": f"{prefix}_plan_sips_input"}
+
+
+def _tf_seed_state(prefix: str) -> None:
+    """Fill the plan inputs before they are drawn: this session's last values, else the user's saved
+    plan (loaded once per session), else the defaults."""
+    vals = st.session_state.get(f"{prefix}_plan_vals")
+    if vals is None:
+        saved, user = None, st.session_state.get("user")
+        if user:
+            try:
+                saved = db.get_user_plan(user["phone_number"], f"{prefix}_plan")
+            except Exception:
+                saved = None
+        st.session_state[f"{prefix}_plan_saved"] = saved
+        vals = dict(saved["data"]) if saved else dict(_TF_DEFAULTS)
+        st.session_state[f"{prefix}_plan_vals"] = vals
+    for field, key in _tf_keys(prefix).items():
+        if key not in st.session_state:
+            v = vals.get(field)
+            st.session_state[key] = None if v is None else (int(v) if field in ("n", "sips") else float(v))
+
+
+def _tf_save_cb(prefix: str) -> None:
+    keys = _tf_keys(prefix)
+    cur = {f: st.session_state.get(k) for f, k in keys.items()}
+    user = st.session_state.get("user")
+    if any(v is None for v in cur.values()):
+        st.session_state[f"{prefix}_plan_msg"] = ("warning", "Fill in all four details before saving.")
+        return
+    if not user:
+        st.session_state[f"{prefix}_plan_msg"] = ("error", "Please log in to save your plan.")
+        return
+    data = {"amount": float(cur["amount"]), "n": int(cur["n"]), "pct": float(cur["pct"]), "sips": int(cur["sips"])}
+    try:
+        db.save_user_plan(user["phone_number"], f"{prefix}_plan", data)
+        st.session_state[f"{prefix}_plan_saved"] = db.get_user_plan(user["phone_number"], f"{prefix}_plan")
+        st.session_state[f"{prefix}_plan_msg"] = ("success", "Plan saved — it will be here next time you come back.")
+    except Exception as exc:
+        st.session_state[f"{prefix}_plan_msg"] = ("error", f"Could not save the plan: {exc}")
+
+
+def _tf_delete_cb(prefix: str) -> None:
+    user = st.session_state.get("user")
+    try:
+        if user:
+            db.delete_user_plan(user["phone_number"], f"{prefix}_plan")
+    except Exception as exc:
+        st.session_state[f"{prefix}_plan_msg"] = ("error", f"Could not delete the plan: {exc}")
+        return
+    for key in _tf_keys(prefix).values():
+        st.session_state[key] = None            # blank every field so the user can start over
+    st.session_state[f"{prefix}_plan_vals"] = {f: None for f in _tf_keys(prefix)}
+    st.session_state[f"{prefix}_plan_saved"] = None
+    st.session_state[f"{prefix}_plan_msg"] = ("info", "Saved plan deleted. Enter your details again, then click Save.")
+
+
+def _tf_controls(prefix: str) -> None:
+    """Save / Delete buttons and a status line under the plan inputs."""
+    b1, b2, b3 = st.columns([1, 1, 3])
+    with b1:
+        st.button("💾 Save plan", key=f"{prefix}_plan_save", type="primary", use_container_width=True,
+                  on_click=_tf_save_cb, args=(prefix,), help="Keep these details for your next visit")
+    with b2:
+        st.button("🗑 Delete plan", key=f"{prefix}_plan_delete", use_container_width=True,
+                  on_click=_tf_delete_cb, args=(prefix,), help="Remove the saved plan and clear all fields")
+    with b3:
+        msg = st.session_state.pop(f"{prefix}_plan_msg", None)
+        if msg:
+            getattr(st, msg[0])(msg[1])
+            return
+        saved = st.session_state.get(f"{prefix}_plan_saved")
+        cur = st.session_state.get(f"{prefix}_plan_vals") or {}
+        if not saved:
+            st.caption("ℹ️ No saved plan yet — click **Save plan** to keep these details.")
+            return
+        when = _created_ist({"created_at": saved["updated_at"]})
+        stamp = when.strftime("%d %b %Y, %I:%M %p IST") if when else saved["updated_at"]
+        same = all(cur.get(f) is not None and abs(float(cur[f]) - float(saved["data"].get(f, 0))) < 1e-9 for f in _TF_DEFAULTS)
+        st.caption(f"✅ Your saved plan — saved {stamp}" if same
+                   else f"✏️ Unsaved changes — your saved plan is from {stamp}")
+
+
 def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Guru Magic",
                        scan_type: str = "darvas", holdings_key: str = "darvas_equity",
                        brand: str = "Guru Magic", icon: str = "📦") -> None:
@@ -12816,37 +12904,42 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Guru Magic"
         # Investment calculator cards
         st.markdown("### 💰 Investment Calculator")
         _tf = prefix == "khazana"            # the Guru Tension Free plan applies to this strategy only
-        inv_col, _c2, _c3, _c4 = st.columns(4)
-        with inv_col:
-            invest_amt = st.number_input(
-                "💰 Amount to Invest in each (₹)" if _tf else "💰 Amount to Invest (₹)",
-                min_value=0.0,
-                value=float(st.session_state.get(f"{prefix}_invest_amt", 30000)),
-                step=1000.0,
-                format="%.2f",
-                key=f"{prefix}_invest_input",
-            )
-            st.session_state[f"{prefix}_invest_amt"] = invest_amt
-
         if _tf:
+            _tf_seed_state(prefix)
+        inv_col, _c2, _c3, _c4 = st.columns(4)
+        if _tf:
+            _k = _tf_keys(prefix)
+            with inv_col:
+                _tf_amt = st.number_input(
+                    "💰 Amount to Invest in each (₹)", min_value=0.0, value=None, step=1000.0, format="%.2f",
+                    key=_k["amount"])
             with _c2:
                 _tf_n = st.number_input(
-                    "🔢 No. of instruments", min_value=1, step=1,
-                    value=int(st.session_state.get(f"{prefix}_plan_n", 12)), key=f"{prefix}_plan_n_input",
+                    "🔢 No. of instruments", min_value=1, step=1, value=None, key=_k["n"],
                     help="Total planned = amount to invest in each × this number.")
-                st.session_state[f"{prefix}_plan_n"] = _tf_n
             with _c3:
                 _tf_pct = st.number_input(
                     "🥇 First investment (% of amount)", min_value=0.0, max_value=100.0, step=1.0, format="%.1f",
-                    value=float(st.session_state.get(f"{prefix}_plan_pct", 20.0)), key=f"{prefix}_plan_pct_input",
+                    value=None, key=_k["pct"],
                     help="Invested up front in each instrument. 20% of ₹30,000 = ₹6,000.")
-                st.session_state[f"{prefix}_plan_pct"] = _tf_pct
             with _c4:
                 _tf_sips = st.number_input(
-                    "🔁 No. of SIP instalments", min_value=1, step=1,
-                    value=int(st.session_state.get(f"{prefix}_plan_sips", 15)), key=f"{prefix}_plan_sips_input",
+                    "🔁 No. of SIP instalments", min_value=1, step=1, value=None, key=_k["sips"],
                     help="The amount left after the first investment is split into this many equal SIPs.")
-                st.session_state[f"{prefix}_plan_sips"] = _tf_sips
+            invest_amt = float(_tf_amt or 0.0)
+            st.session_state[f"{prefix}_plan_vals"] = {"amount": _tf_amt, "n": _tf_n, "pct": _tf_pct, "sips": _tf_sips}
+            _tf_controls(prefix)
+        else:
+            with inv_col:
+                invest_amt = st.number_input(
+                    "💰 Amount to Invest (₹)",
+                    min_value=0.0,
+                    value=float(st.session_state.get(f"{prefix}_invest_amt", 30000)),
+                    step=1000.0,
+                    format="%.2f",
+                    key=f"{prefix}_invest_input",
+                )
+                st.session_state[f"{prefix}_invest_amt"] = invest_amt
 
         gtt_amt = invest_amt / 10 if invest_amt else 0.0
 
@@ -12872,37 +12965,42 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Guru Magic"
                 unsafe_allow_html=True,
             )
         if _tf:
-            _pl = _tf_plan(invest_amt, _tf_n, _tf_pct, _tf_sips)
+            _cur = st.session_state.get(f"{prefix}_plan_vals") or {}
+            _pl = (_tf_plan(_cur["amount"], _cur["n"], _cur["pct"], _cur["sips"])
+                   if _cur and all(v is not None for v in _cur.values()) else None)
 
-            def _plan_card(title: str, value: float, sub: str, accent: bool = False) -> str:
+            def _plan_card(title: str, value, sub: str, accent: bool = False) -> str:
                 bg, bd = ("#1d4ed8", "#3b82f6") if accent else (card_bg, card_bdr)
                 tc, vc, sc = ("#bfdbfe", "#ffffff", "#dbeafe") if accent else (lbl_c, val_c, lbl_c)
+                shown = "—" if value is None else f"₹{value:,.2f}"
                 return (
                     f'<div style="background:{bg};border:1px solid {bd};border-radius:10px;'
                     f'padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">'
                     f'<div style="font-size:0.75rem;color:{tc};font-weight:600;text-transform:uppercase;'
                     f'letter-spacing:0.05em;margin-bottom:0.3rem;">{title}</div>'
-                    f'<div style="font-size:1.5rem;font-weight:800;color:{vc};">₹{value:,.2f}</div>'
+                    f'<div style="font-size:1.5rem;font-weight:800;color:{vc};">{shown}</div>'
                     f'<div style="font-size:0.72rem;color:{sc};margin-top:0.25rem;">{sub}</div></div>'
                 )
 
-            _n = _pl["instruments"]
+            _hint = "Enter all four details"
             _tp1, _tp2, _tp3, _tp4 = st.columns(4)
             with _tp1:
-                st.markdown(_plan_card("📦 Total Planned", _pl["total_planned"],
-                                       f"₹{_pl['amount']:,.2f} × {_n} instruments"), unsafe_allow_html=True)
+                st.markdown(_plan_card("📦 Total Planned", _pl and _pl["total_planned"],
+                                       f"₹{_pl['amount']:,.2f} × {_pl['instruments']} instruments" if _pl else _hint),
+                            unsafe_allow_html=True)
             with _tp2:
-                st.markdown(_plan_card("🥇 First Investment (each)", _pl["first"],
-                                       f"{_pl['first_pct']:g}% of ₹{_pl['amount']:,.2f} · ₹{_pl['first_total']:,.2f} across {_n}"),
-                            unsafe_allow_html=True)
+                st.markdown(_plan_card("🥇 First Investment (each)", _pl and _pl["first"],
+                                       (f"{_pl['first_pct']:g}% of ₹{_pl['amount']:,.2f} · ₹{_pl['first_total']:,.2f} across {_pl['instruments']}"
+                                        if _pl else _hint)), unsafe_allow_html=True)
             with _tp3:
-                st.markdown(_plan_card("🧮 Remaining for SIP (each)", _pl["remaining"],
-                                       f"₹{_pl['amount']:,.2f} − ₹{_pl['first']:,.2f} · ₹{_pl['remaining_total']:,.2f} across {_n}"),
-                            unsafe_allow_html=True)
+                st.markdown(_plan_card("🧮 Remaining for SIP (each)", _pl and _pl["remaining"],
+                                       (f"₹{_pl['amount']:,.2f} − ₹{_pl['first']:,.2f} · ₹{_pl['remaining_total']:,.2f} across {_pl['instruments']}"
+                                        if _pl else _hint)), unsafe_allow_html=True)
             with _tp4:
-                st.markdown(_plan_card(f"🔁 SIP per Instalment (÷{_pl['sip_count']})", _pl["sip"],
-                                       f"₹{_pl['remaining']:,.2f} ÷ {_pl['sip_count']} · ₹{_pl['sip_total']:,.2f} across {_n}",
-                                       accent=True), unsafe_allow_html=True)
+                st.markdown(_plan_card(f"🔁 SIP per Instalment (÷{_pl['sip_count']})" if _pl else "🔁 SIP per Instalment",
+                                       _pl and _pl["sip"],
+                                       (f"₹{_pl['remaining']:,.2f} ÷ {_pl['sip_count']} · ₹{_pl['sip_total']:,.2f} across {_pl['instruments']}"
+                                        if _pl else _hint), accent=True), unsafe_allow_html=True)
         st.markdown("<br>", unsafe_allow_html=True)
 
         # Results table (collapsible)
