@@ -1,0 +1,45 @@
+name: Daily data refresh
+
+# Runs the nightly refresh independently of the Streamlit app, so it happens even when
+# the app is asleep. 00:00 UTC == 05:30 AM IST. GitHub may start scheduled runs a few
+# minutes late under load.
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: daily-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TZ: Asia/Kolkata
+      NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+      ADMIN_PHONE: ${{ secrets.ADMIN_PHONE }}
+      SCREENER_USERNAME: ${{ secrets.SCREENER_USERNAME }}
+      SCREENER_PASSWORD: ${{ secrets.SCREENER_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Check required secrets
+        run: |
+          # Without the database URL the job would silently use an empty local SQLite
+          # file and "succeed" while refreshing nothing.
+          for v in NEON_DATABASE_URL ADMIN_PHONE; do
+            if [ -z "${!v}" ]; then echo "::error::Repository secret $v is not set"; exit 1; fi
+          done
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Refresh all sections
+        run: python scripts/midnight_refresh.py

@@ -108,7 +108,40 @@ class _SharedMirrorDB:
     def __getattr__(self, name):
         return getattr(self._db, name)
 
+    @staticmethod
+    def _key(row):
+        return row.get("symbol") or row.get("Symbol") if isinstance(row, dict) else None
+
+    @staticmethod
+    def _is_good(row) -> bool:
+        """A usable row: no error, and (for price rows) a price present."""
+        if not isinstance(row, dict) or row.get("error"):
+            return False
+        return not ("current_price" in row and row["current_price"] is None)
+
+    def _keep_last_good(self, user_phone, scan_name, results_dicts, scan_type):
+        """A symbol that failed tonight keeps its previous good row, and symbols absent
+        from tonight's results are carried over, so one bad run can never shrink a scan
+        or replace good data with errors."""
+        try:
+            prev = next((s for s in self._db.get_scan_sessions(user_phone, limit=50, scan_type=scan_type)
+                         if s["scan_name"] == scan_name), None)
+            if not prev:
+                return results_dicts
+            old = {self._key(r): r for r in json.loads(prev["results_json"]) if self._key(r)}
+        except Exception:
+            return results_dicts
+        out, seen = [], set()
+        for r in results_dicts:
+            k = self._key(r)
+            seen.add(k)
+            out.append(old[k] if (k in old and not self._is_good(r) and self._is_good(old[k])) else r)
+        out.extend(r for k, r in old.items() if k not in seen)
+        return out
+
     def save_scan_session(self, user_phone, scan_name, results_dicts, scan_type="fundamentals"):
+        if user_phone == self._admin:
+            results_dicts = self._keep_last_good(user_phone, scan_name, results_dicts, scan_type)
         rid = self._db.save_scan_session(user_phone, scan_name, results_dicts, scan_type=scan_type)
         if user_phone == self._admin:
             from src.database.db_manager import SHARED_PHONE, SHARED_SCAN_NAME
@@ -133,7 +166,7 @@ def _refresh_simple_fetcher(db, user_phone: str, scan_type: str,
     scan_name   = sessions[0]["scan_name"]
     old_results = json.loads(sessions[0]["results_json"])
     symbols     = [r.get("symbol") for r in old_results
-                   if r.get("symbol") and not r.get("error")]
+                   if r.get("symbol")]
     if not symbols:
         log.info(f"[{label}] No valid symbols in saved scan — skipping")
         return
@@ -295,7 +328,7 @@ def _refresh_ltha(db, user_phone: str, screener_user: str,
     scan_name   = sessions[0]["scan_name"]
     old_results = json.loads(sessions[0]["results_json"])
     symbols     = [r.get("symbol") for r in old_results
-                   if r.get("symbol") and not r.get("error")]
+                   if r.get("symbol")]
     if not symbols:
         log.info("[LTHA] No valid symbols in saved scan — skipping")
         return []
@@ -561,7 +594,7 @@ def _refresh_valuation(db, user_phone: str, screener_user: str,
     scan_name   = sessions[0]["scan_name"]
     old_results = json.loads(sessions[0]["results_json"])
     symbols     = [r.get("symbol") for r in old_results
-                   if r.get("symbol") and not r.get("error")]
+                   if r.get("symbol")]
     if not symbols:
         log.info("[Valuation] No valid symbols — skipping")
         return
@@ -622,7 +655,7 @@ def _refresh_fundamentals(db, user_phone: str, log) -> None:
     scan_name   = sessions[0]["scan_name"]
     old_results = json.loads(sessions[0]["results_json"])
     symbols     = [r.get("symbol") for r in old_results
-                   if r.get("symbol") and not r.get("error")]
+                   if r.get("symbol")]
     if not symbols:
         log.info("[Fundamentals] No valid symbols — skipping")
         return
@@ -775,7 +808,7 @@ def _refresh_turtle_trading(db, user_phone: str, log) -> None:
     scan_name   = sessions[0]["scan_name"]
     old_results = json.loads(sessions[0]["results_json"])
     symbols     = [r.get("symbol") for r in old_results
-                   if r.get("symbol") and not r.get("error")]
+                   if r.get("symbol")]
     if not symbols:
         log.info("[TurtleTrade] No valid symbols — skipping")
         return
@@ -883,7 +916,7 @@ def _refresh_darvas(db, user_phone: str, log, scan_type: str = "darvas") -> None
     scan_name   = sessions[0]["scan_name"]
     old_results = json.loads(sessions[0]["results_json"])
     symbols     = [r.get("symbol") for r in old_results
-                   if r.get("symbol") and not r.get("error")]
+                   if r.get("symbol")]
     if not symbols:
         log.info("[Darvas] No valid symbols — skipping")
         return
@@ -1042,6 +1075,8 @@ def _refresh_darvas(db, user_phone: str, log, scan_type: str = "darvas") -> None
                 pass
         except Exception as e:
             rec["error"] = str(e)[:200]
+        if not rec["error"] and rec["current_price"] is None:
+            rec["error"] = "no price data"
         with lock:
             results[idx] = rec
 
