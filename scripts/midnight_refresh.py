@@ -931,10 +931,14 @@ def _refresh_darvas(db, user_phone: str, log, scan_type: str = "darvas") -> None
     # Primary: official NSE MCP (same source as the live Darvas scan). Symbols it
     # cannot fully resolve fall through to the nsepython / yfinance logic below.
     _mcp_data: dict = {}
+    _official: dict = {}
     try:
         from src.data.nse_mcp import fetch_darvas_bundle, mcp_eligible, today_ist
+        from src.data.nse_quote import fetch_official_52w
         if mcp_eligible(ref_date):
-            _mcp_data = fetch_darvas_bundle(symbols, today_ist())
+            _official = fetch_official_52w(symbols)          # NSE's own (adjusted) 52W figures
+            _mcp_data = fetch_darvas_bundle(symbols, today_ist(), official=_official)
+        log.info(f"[Darvas:{scan_type}] official NSE 52W figures for {len(_official)}/{len(symbols)} symbols")
         from src.data import nse_mcp as _nm
         log.info(f"[Darvas:{scan_type}] NSE MCP resolved {len(_mcp_data)}/{len(symbols)} symbols"
                  + (f" — first error: {_nm.LAST_ERROR}" if _nm.LAST_ERROR and len(_mcp_data) < len(symbols) else ""))
@@ -1077,6 +1081,11 @@ def _refresh_darvas(db, user_phone: str, log, scan_type: str = "darvas") -> None
                 pass
         except Exception as e:
             rec["error"] = str(e)[:200]
+        try:   # whatever source filled the row, NSE's official 52-week figures win
+            from src.data.nse_quote import apply_official
+            apply_official(rec, _official.get(sym.upper()))
+        except Exception:
+            pass
         if not rec["error"] and rec["current_price"] is None:
             rec["error"] = "no price data"
         with lock:

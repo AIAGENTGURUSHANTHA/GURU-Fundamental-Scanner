@@ -11950,13 +11950,22 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None, prefix: str =
     # existing nsepython / Yahoo logic below. Symbols the MCP cannot fully
     # resolve are absent from _mcp_data and fall through to that same logic.
     _mcp_data: dict = {}
+    _official: dict = {}
+    _actions: dict = {}
     try:
         from datetime import date as _dm
         _rd_m = (ref_date if isinstance(ref_date, _dm)
                  else _dm.fromisoformat(str(ref_date))) if ref_date else _today_ist()
         from src.data.nse_mcp import fetch_darvas_bundle as _mcp_bundle, mcp_eligible as _mcp_ok
+        from src.data.nse_quote import fetch_official_52w as _off52
         if _mcp_ok(_rd_m):
-            _mcp_data = _mcp_bundle(symbols, _today_ist())
+            # NSE's own 52-week figures (split/bonus adjusted) are the source of truth
+            _official = _off52(symbols)
+            _mcp_data = _mcp_bundle(symbols, _today_ist(), official=_official)
+        else:
+            # as-of-a-past-date scan uses raw NSE history: adjust it for splits/bonus up to that date
+            from src.data.nse_mcp import fetch_price_actions as _fpa
+            _actions = _fpa(symbols, _rd_m)
     except Exception:
         _mcp_data = {}
 
@@ -12008,6 +12017,12 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None, prefix: str =
                         "W52L":  pd.to_numeric(_raw["CH_52WEEK_LOW_PRICE"],    errors="coerce"),
                     }).dropna(subset=["_dt", "Close"]).sort_values("_dt")
                     _df = _df[_df["_dt"].dt.date <= _ref_d]
+                    _acts = [a for a in _actions.get(sym.upper(), []) if a[0] <= _ref_d]
+                    if _acts and not _df.empty:
+                        from src.data.price_adjust import adjust_factor as _adj_f
+                        _fac = _df["_dt"].dt.date.map(lambda _x: _adj_f(_x, _acts))
+                        for _c in ("Close", "Prev", "High", "Low", "W52H", "W52L"):
+                            _df[_c] = _df[_c] * _fac
 
                     if not _df.empty:
                         _last = _df.iloc[-1]
@@ -12021,12 +12036,12 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None, prefix: str =
 
                         # 52W window: exactly 365 calendar days (matches NSE 52W calculation)
                         # Direct idxmax/idxmin avoids floating-point threshold issues
-                        _52w_start = _ref_d - _td(days=365)
-                        _df_52w = _df[_df["_dt"].dt.date > _52w_start]
+                        from src.data.price_adjust import window_start as _wstart
+                        _df_52w = _df[_df["_dt"].dt.date >= _wstart(_last["_dt"].date())]   # NSE's window
                         if _df_52w.empty:
                             _df_52w = _df
-                        _wh_idx = _df_52w["High"].idxmax()
-                        _wl_idx = _df_52w["Low"].idxmin()
+                        _wh_idx = _df_52w["High"].iloc[::-1].idxmax()    # ties -> later date (as NSE)
+                        _wl_idx = _df_52w["Low"].iloc[::-1].idxmin()
                         rec["week52_high"]      = round(float(_df_52w.loc[_wh_idx, "High"]), 2)
                         rec["week52_low"]       = round(float(_df_52w.loc[_wl_idx, "Low"]),  2)
                         rec["week52_high_date"] = str(_df_52w.loc[_wh_idx, "_dt"].date())
@@ -12164,6 +12179,12 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None, prefix: str =
 
         except Exception as exc:
             rec["error"] = str(exc)
+
+        try:   # whatever source filled the row, NSE's official 52-week figures win
+            from src.data.nse_quote import apply_official as _apply_off
+            _apply_off(rec, _official.get(sym.upper()))
+        except Exception:
+            pass
 
         with lock:
             results[idx] = rec

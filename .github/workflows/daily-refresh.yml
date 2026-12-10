@@ -47,3 +47,8 @@ jobs:
 
       - name: Refresh all sections
         run: python scripts/midnight_refresh.py
+
+      - name: Verify 52-week values against NSE
+        # Fails the run (and triggers GitHub's failure email) if any saved Darvas row
+        # disagrees with NSE's official, split/bonus-adjusted 52-week figures.
+        run: python scripts/verify_52w.py

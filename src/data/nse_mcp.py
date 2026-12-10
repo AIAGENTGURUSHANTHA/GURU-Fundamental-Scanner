@@ -15,6 +15,10 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
+from src.data.price_adjust import (
+    adjust_factor, adjusted_extremes, adjusted_period_high, parse_actions, window_start,
+)
+
 logging.getLogger("mcp.client.streamable_http").setLevel(logging.ERROR)
 
 BHAV_URL     = "https://mcp.nseindia.in/bhavcopy/cm/mcp"
@@ -33,8 +37,8 @@ def _note(exc: BaseException) -> None:
 
 _IST         = timezone(timedelta(hours=5, minutes=30))
 _BULK_CHUNK  = 50      # get_bulk_quote limit
-_CONCURRENCY = 4
-_TIMEOUT_S   = 120
+_CONCURRENCY = 6
+_TIMEOUT_S   = 240
 
 
 def _f(v) -> Optional[float]:
@@ -115,72 +119,155 @@ async def _bulk_quotes(session, symbols: List[str]) -> Dict[str, dict]:
     return quotes
 
 
-async def _one_symbol(session, sem, sym: str, quote: Optional[dict], ref_d: date) -> Optional[dict]:
+async def _history(session, sym: str, end: date, since: date, chunks: int) -> List[dict]:
+    """Daily rows (newest chunk first) back to `since`, at most `chunks` 3-month requests."""
+    rows: List[dict] = []
+    cur_end = end.isoformat()
+    for _ in range(chunks):
+        h = await _call(session, "get_stock_history", {"symbol": sym, "months": 3, "endDate": cur_end})
+        data = h.get("data") or []
+        rows.extend(data)
+        earliest = min((str(r.get("date")) for r in data), default=None)
+        nxt = h.get("next_end_date")
+        if not nxt or not earliest or earliest <= since.isoformat():
+            break
+        cur_end = nxt
+    return rows
+
+
+async def _one_symbol(session, sem, sym: str, quote: Optional[dict], ref_d: date,
+                      official: Optional[dict]) -> Optional[dict]:
+    """Full Darvas record from the MCP. 52-week values come from NSE's official quote when
+    available; otherwise they are rebuilt from history adjusted for splits/bonus issues."""
     async with sem:
         try:
-            w52 = await _call(session, "get_52_week_high_low", {"symbol": sym})
-            lo, hi = _f(w52.get("52w_low")), _f(w52.get("52w_high"))
-            lo_d, hi_d = _iso(w52.get("52w_low_date")), _iso(w52.get("52w_high_date"))
-            if lo is None or hi is None or not lo_d or not hi_d:
+            # Corporate actions: without them an unadjusted history can't be trusted.
+            actions, actions_known = [], True
+            try:
+                ca = await _call(session, "get_corporate_actions", {
+                    "symbol": sym,
+                    "fromDate": (ref_d - timedelta(days=400)).isoformat(),
+                    "toDate": ref_d.isoformat()})
+                actions = parse_actions(ca.get("actions"))
+            except Exception as exc:
+                _note(exc)
+                actions_known = False
+            if official is None and not actions_known:
                 return None
 
-            price = prev = pct = None
+            mon, fri = prev_week_bounds(ref_d)
+            need_full = official is None
+            since = window_start(ref_d) - timedelta(days=7) if need_full else mon - timedelta(days=3)
+            rows = await _history(session, sym, ref_d, since, 6 if need_full else 1)
+            if not rows:
+                return None
+            latest = max(d for d in (pd.to_datetime(r.get("date")).date() for r in rows))
+
+            if official:
+                w = {k: official[k] for k in ("week52_high", "week52_high_date", "week52_low", "week52_low_date")}
+                w52_source = "NSE quote API"
+            else:
+                w = adjusted_extremes(rows, actions, latest)
+                if not w or w["rows_used"] < 150:        # too little history to trust
+                    return None
+                w52_source = "NSE MCP history (adjusted)"
+
+            price = prev = None
             if quote:
                 price, prev = _f(quote.get("close")), _f(quote.get("prev_close"))
             if price is None:
-                price = _f(w52.get("last_close"))
+                last_row = max(rows, key=lambda r: pd.to_datetime(r.get("date")))
+                price = _f(last_row.get("close"))
             if price is None:
                 return None
-            if prev and prev > 0:
-                pct = round((price - prev) / prev * 100, 2)
+            session_d = _iso(quote.get("date")) if quote else latest.isoformat()
+            if prev:
+                # on an ex-date the exchange's raw previous close is pre-split: bring it to today's basis
+                prev = prev * adjust_factor(latest - timedelta(days=1), actions)
+            pct = round((price - prev) / prev * 100, 2) if prev and prev > 0 else None
 
-            mon, fri = prev_week_bounds(ref_d)
-            hist = await _call(session, "get_stock_history",
-                               {"symbol": sym, "months": 1, "endDate": ref_d.isoformat()})
-            pw_high = pw_date = None
-            for r in hist.get("data") or []:
-                d, h = _iso(r.get("date")), _f(r.get("high"))
-                if d is None or h is None or not (mon.isoformat() <= d <= fri.isoformat()):
-                    continue
-                if pw_high is None or h > pw_high:
-                    pw_high, pw_date = h, d
-
+            pw = adjusted_period_high(rows, actions, mon, fri)
             return {
                 "current_price":          round(price, 2),
                 "prev_close":             round(prev, 2) if prev else None,
                 "pct_change":             pct,
-                "week52_low":             round(lo, 2),
-                "week52_low_date":        lo_d,
-                "week52_high":            round(hi, 2),
-                "week52_high_date":       hi_d,
-                "prev_week_high":         round(pw_high, 2) if pw_high is not None else None,
-                "prev_week_high_date":    pw_date,
-                "prev_week_high_rounded": math.ceil(pw_high) if pw_high is not None else None,
-                "ref_date":               _iso(quote.get("date")) if quote else None,
+                "week52_low":             w["week52_low"],
+                "week52_low_date":        w["week52_low_date"],
+                "week52_high":            w["week52_high"],
+                "week52_high_date":       w["week52_high_date"],
+                "prev_week_high":         pw[0] if pw else None,
+                "prev_week_high_date":    pw[1] if pw else None,
+                "prev_week_high_rounded": math.ceil(pw[0]) if pw else None,
+                "ref_date":               session_d,
+                "w52_source":             w52_source,
             }
         except Exception as exc:
             _note(exc)
             return None
 
 
-async def _run(symbols: List[str], ref_d: date) -> Dict[str, dict]:
+async def _run(symbols: List[str], ref_d: date, official: Dict[str, dict]) -> Dict[str, dict]:
     async with _open_session(BHAV_URL) as session:
         quotes = await _bulk_quotes(session, symbols)
         sem    = asyncio.Semaphore(_CONCURRENCY)
         rows   = await asyncio.gather(*[
-            _one_symbol(session, sem, s, quotes.get(s.upper()), ref_d) for s in symbols
+            _one_symbol(session, sem, s, quotes.get(s.upper()), ref_d, official.get(s.upper()))
+            for s in symbols
         ])
     return {s: r for s, r in zip(symbols, rows) if r}
 
 
-def fetch_darvas_bundle(symbols: List[str], ref_d: Optional[date] = None) -> Dict[str, dict]:
-    """Blocking helper. Never raises; returns {} when the MCP is unavailable."""
+def fetch_darvas_bundle(symbols: List[str], ref_d: Optional[date] = None,
+                        official: Optional[Dict[str, dict]] = None) -> Dict[str, dict]:
+    """Blocking helper. Never raises; returns {} when the MCP is unavailable.
+
+    `official` is {symbol: NSE quote-API 52-week dict} (see nse_quote.fetch_official_52w);
+    symbols without an entry get adjusted-history 52-week values instead.
+    """
     ref_d = ref_d or today_ist()
+    off   = {k.upper(): v for k, v in (official or {}).items()}
     box: Dict[str, dict] = {}
 
     def _worker():
         try:
-            box.update(asyncio.run(asyncio.wait_for(_run(list(symbols), ref_d), _TIMEOUT_S)))
+            box.update(asyncio.run(asyncio.wait_for(_run(list(symbols), ref_d, off), _TIMEOUT_S)))
+        except BaseException as exc:
+            _note(exc)
+
+    t = threading.Thread(target=_worker, daemon=True)
+    t.start()
+    t.join(_TIMEOUT_S + 10)
+    return dict(box)
+
+
+async def _actions_run(symbols: List[str], ref_d: date) -> Dict[str, list]:
+    out: Dict[str, list] = {}
+    async with _open_session(BHAV_URL) as session:
+        sem = asyncio.Semaphore(_CONCURRENCY)
+
+        async def one(sym: str):
+            async with sem:
+                try:
+                    ca = await _call(session, "get_corporate_actions", {
+                        "symbol": sym,
+                        "fromDate": (ref_d - timedelta(days=400)).isoformat(),
+                        "toDate": ref_d.isoformat()})
+                    out[sym.upper()] = parse_actions(ca.get("actions"))
+                except Exception as exc:
+                    _note(exc)
+
+        await asyncio.gather(*[one(s) for s in symbols])
+    return out
+
+
+def fetch_price_actions(symbols: List[str], ref_d: date) -> Dict[str, list]:
+    """{symbol: [(ex_date, factor), ...]} of split/bonus actions up to ref_d. Never raises;
+    symbols whose lookup failed are simply absent."""
+    box: Dict[str, list] = {}
+
+    def _worker():
+        try:
+            box.update(asyncio.run(asyncio.wait_for(_actions_run(list(symbols), ref_d), _TIMEOUT_S)))
         except BaseException as exc:
             _note(exc)
 
@@ -194,5 +281,8 @@ def diagnose(symbol: str = "RELIANCE") -> str:
     """One-line health check of the NSE MCP from the machine this runs on."""
     global LAST_ERROR
     LAST_ERROR = ""
-    ok = fetch_darvas_bundle([symbol])
-    return f"NSE MCP {'OK' if ok else 'FAILED'} for {symbol}" + (f" — {LAST_ERROR}" if LAST_ERROR else "")
+    from src.data.nse_quote import fetch_official_52w
+    off = fetch_official_52w([symbol])
+    ok = fetch_darvas_bundle([symbol], official=off)
+    return (f"NSE MCP {'OK' if ok else 'FAILED'} / official quote API {'OK' if off else 'FAILED'} for {symbol}"
+            + (f" — {LAST_ERROR}" if LAST_ERROR else ""))
