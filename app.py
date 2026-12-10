@@ -48,6 +48,7 @@ from src.data.cache_manager import cache_manager
 from src.data.models import StockData
 from src.data import reit_invit_tracker as _nd
 from src.database.db_manager import db, SHARED_PHONE as _SHARED_PHONE, SHARED_SCAN_NAME as _SHARED_SCAN_NAME
+from src.data.investment_plan import tension_free_plan as _tf_plan
 from src.ui.styles import get_theme_css
 from src.utils.file_parser import FileParser
 
@@ -12814,10 +12815,11 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Guru Magic"
 
         # Investment calculator cards
         st.markdown("### 💰 Investment Calculator")
+        _tf = prefix == "khazana"            # the Guru Tension Free plan applies to this strategy only
         inv_col, _c2, _c3, _c4 = st.columns(4)
         with inv_col:
             invest_amt = st.number_input(
-                "💰 Amount to Invest (₹)",
+                "💰 Amount to Invest in each (₹)" if _tf else "💰 Amount to Invest (₹)",
                 min_value=0.0,
                 value=float(st.session_state.get(f"{prefix}_invest_amt", 30000)),
                 step=1000.0,
@@ -12825,6 +12827,26 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Guru Magic"
                 key=f"{prefix}_invest_input",
             )
             st.session_state[f"{prefix}_invest_amt"] = invest_amt
+
+        if _tf:
+            with _c2:
+                _tf_n = st.number_input(
+                    "🔢 No. of instruments", min_value=1, step=1,
+                    value=int(st.session_state.get(f"{prefix}_plan_n", 12)), key=f"{prefix}_plan_n_input",
+                    help="Total planned = amount to invest in each × this number.")
+                st.session_state[f"{prefix}_plan_n"] = _tf_n
+            with _c3:
+                _tf_pct = st.number_input(
+                    "🥇 First investment (% of amount)", min_value=0.0, max_value=100.0, step=1.0, format="%.1f",
+                    value=float(st.session_state.get(f"{prefix}_plan_pct", 20.0)), key=f"{prefix}_plan_pct_input",
+                    help="Invested up front in each instrument. 20% of ₹30,000 = ₹6,000.")
+                st.session_state[f"{prefix}_plan_pct"] = _tf_pct
+            with _c4:
+                _tf_sips = st.number_input(
+                    "🔁 No. of SIP instalments", min_value=1, step=1,
+                    value=int(st.session_state.get(f"{prefix}_plan_sips", 15)), key=f"{prefix}_plan_sips_input",
+                    help="The amount left after the first investment is split into this many equal SIPs.")
+                st.session_state[f"{prefix}_plan_sips"] = _tf_sips
 
         gtt_amt = invest_amt / 10 if invest_amt else 0.0
 
@@ -12849,6 +12871,38 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Guru Magic"
                 </div>""",
                 unsafe_allow_html=True,
             )
+        if _tf:
+            _pl = _tf_plan(invest_amt, _tf_n, _tf_pct, _tf_sips)
+
+            def _plan_card(title: str, value: float, sub: str, accent: bool = False) -> str:
+                bg, bd = ("#1d4ed8", "#3b82f6") if accent else (card_bg, card_bdr)
+                tc, vc, sc = ("#bfdbfe", "#ffffff", "#dbeafe") if accent else (lbl_c, val_c, lbl_c)
+                return (
+                    f'<div style="background:{bg};border:1px solid {bd};border-radius:10px;'
+                    f'padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">'
+                    f'<div style="font-size:0.75rem;color:{tc};font-weight:600;text-transform:uppercase;'
+                    f'letter-spacing:0.05em;margin-bottom:0.3rem;">{title}</div>'
+                    f'<div style="font-size:1.5rem;font-weight:800;color:{vc};">₹{value:,.2f}</div>'
+                    f'<div style="font-size:0.72rem;color:{sc};margin-top:0.25rem;">{sub}</div></div>'
+                )
+
+            _n = _pl["instruments"]
+            _tp1, _tp2, _tp3, _tp4 = st.columns(4)
+            with _tp1:
+                st.markdown(_plan_card("📦 Total Planned", _pl["total_planned"],
+                                       f"₹{_pl['amount']:,.2f} × {_n} instruments"), unsafe_allow_html=True)
+            with _tp2:
+                st.markdown(_plan_card("🥇 First Investment (each)", _pl["first"],
+                                       f"{_pl['first_pct']:g}% of ₹{_pl['amount']:,.2f} · ₹{_pl['first_total']:,.2f} across {_n}"),
+                            unsafe_allow_html=True)
+            with _tp3:
+                st.markdown(_plan_card("🧮 Remaining for SIP (each)", _pl["remaining"],
+                                       f"₹{_pl['amount']:,.2f} − ₹{_pl['first']:,.2f} · ₹{_pl['remaining_total']:,.2f} across {_n}"),
+                            unsafe_allow_html=True)
+            with _tp4:
+                st.markdown(_plan_card(f"🔁 SIP per Instalment (÷{_pl['sip_count']})", _pl["sip"],
+                                       f"₹{_pl['remaining']:,.2f} ÷ {_pl['sip_count']} · ₹{_pl['sip_total']:,.2f} across {_n}",
+                                       accent=True), unsafe_allow_html=True)
         st.markdown("<br>", unsafe_allow_html=True)
 
         # Results table (collapsible)
