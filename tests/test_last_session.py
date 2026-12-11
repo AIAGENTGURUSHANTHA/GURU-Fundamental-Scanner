@@ -81,6 +81,25 @@ def test_etf_dma_trading_day_is_the_latest_session_even_when_yahoo_is_stale():
     assert r.dma20 == round(sum(closes[-19:] + [200.0]) / 20, 2)   # DMA includes the new close
 
 
+def test_network_can_be_switched_off_so_nightly_sections_open_no_extra_mcp_sessions():
+    import src.data.last_session as ls
+    h = _yahoo(["2026-12-08", "2026-12-09"], [296.29, 296.03])
+    ls._cache["PRE"] = (float("inf"), {**BAR, "symbol": "PRE"})        # prefetched up front
+    calls = []
+    import src.data.nse_mcp as mcp
+    real = mcp.fetch_last_session_quotes
+    mcp.fetch_last_session_quotes = lambda s, *a, **k: calls.append(s) or {}
+    ls.set_network(False)
+    try:
+        assert patch_history("PRE", h, date(2026, 12, 11)).index[-1].date() == date(2026, 12, 10)   # cache still works
+        assert patch_history("NOTCACHED", h, date(2026, 12, 11)) is h                                # no lookup
+        ls.prefetch(["NOTCACHED"])
+        assert calls == []                                                                           # no MCP call
+    finally:
+        ls.set_network(True)
+        mcp.fetch_last_session_quotes = real
+
+
 def test_freshness_check_flags_only_old_trading_days():
     rows = [{"ref_date": "2026-12-09"}] * 5 + [{"ref_date": "2026-12-10"}] * 2 + [{"ref_date": "2026-12-01", "error": "x"}]
     assert majority_date(rows) == "2026-12-09"

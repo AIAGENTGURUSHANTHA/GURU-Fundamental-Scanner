@@ -21,6 +21,7 @@ _TTL_OK   = 600.0      # a fetched bar is reused for 10 minutes
 _TTL_FAIL = 90.0       # a failed lookup is not retried for 90 seconds
 _BATCH_WAIT = 0.25     # let concurrent workers queue up so one MCP session serves them all
 
+_network = True                        # False: serve only what is already cached (see set_network)
 _cache: Dict[str, tuple] = {}          # SYMBOL -> (expires_monotonic, bar-or-None)
 _pending: set = set()
 _batch_lock = threading.Lock()
@@ -34,8 +35,17 @@ def _lookup(sym: str):
     return _MISS
 
 
-def prefetch(symbols: Iterable[str]) -> None:
+def set_network(enabled: bool) -> None:
+    """Allow/forbid MCP calls. The nightly job prefetches everything once, then forbids more so that
+    the parallel sections never open extra MCP sessions next to the Darvas scan's own."""
+    global _network
+    _network = bool(enabled)
+
+
+def prefetch(symbols: Iterable[str], ttl: float = _TTL_OK) -> None:
     """Load the official bars of all `symbols` not already cached in a single MCP session."""
+    if not _network:
+        return
     todo = [s for s in dict.fromkeys(str(x).strip().upper() for x in symbols if x)
             if _lookup(s) is _MISS]
     if not todo:
@@ -49,7 +59,7 @@ def prefetch(symbols: Iterable[str]) -> None:
     for s in todo:
         q = quotes.get(s)
         ok = bool(q and q.get("date") and q.get("close") not in (None, 0))
-        _cache[s] = (now + (_TTL_OK if ok else _TTL_FAIL), q if ok else None)
+        _cache[s] = (now + (ttl if ok else _TTL_FAIL), q if ok else None)
 
 
 def get_bar(symbol: str) -> Optional[dict]:
@@ -58,6 +68,8 @@ def get_bar(symbol: str) -> Optional[dict]:
     hit = _lookup(sym)
     if hit is not _MISS:
         return hit
+    if not _network:
+        return None
     _pending.add(sym)
     with _batch_lock:                      # first thread in becomes the batch leader
         hit = _lookup(sym)

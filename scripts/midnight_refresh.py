@@ -172,11 +172,6 @@ def _refresh_simple_fetcher(db, user_phone: str, scan_type: str,
         return
 
     log.info(f"[{label}] Refreshing {len(symbols)} symbols...")
-    try:   # one NSE MCP session serves every worker: used to correct a stale Yahoo bar
-        from src.data import last_session
-        last_session.prefetch(symbols)
-    except Exception as exc:
-        log.warning(f"[{label}] official last-session prefetch failed ({exc})")
 
     results = [None] * len(symbols)
     lock    = threading.Lock()
@@ -285,6 +280,26 @@ def run_refresh(admin_phone: str = "", screener_user: str = "",
     log.info(f"Phase 2: running {len(phase2)} Screener.in/yfinance sections in parallel...")
     _run_group(phase2, workers=2)
 
+    # ── Official last-session bars: ONE NSE MCP session for every symbol of every section ──
+    # (corrects a stale Yahoo bar). Afterwards the helper is cache-only, so the 15 parallel
+    # sections never open MCP sessions beside the Darvas scan's own.
+    from src.data import last_session
+    try:
+        _syms = {"NIFTYBEES", "RELIANCE", "HDFCBANK"}
+        for _st in ("etf_dma", "reverse_db", "daily_dukaan", "ll_etf", "eff", "etf_magic_sip", "dma", "ema",
+                    "guru_buy", "smc", "rsi_stock", "rsi_etf", "turtle_trading"):
+            _ss = db.get_scan_sessions(phone, limit=1, scan_type=_st)
+            if _ss:
+                _syms.update(str(r.get("symbol")).upper() for r in json.loads(_ss[0]["results_json"])
+                             if isinstance(r, dict) and r.get("symbol"))
+        last_session.prefetch(_syms, ttl=7200)
+        _got = sum(1 for s in _syms if last_session.get_bar(s))
+        log.info(f"Official last-session bars: {_got}/{len(_syms)} symbols"
+                 + (f" (latest session {last_session.latest_session_date()})" if _got else " — MCP unavailable"))
+    except Exception as exc:
+        log.warning(f"Official last-session prefetch failed ({exc})")
+    last_session.set_network(False)
+
     # ── Phase 3: All NSE / yfinance sections in parallel (max 5 at a time) ──
     _d, _p, _lg = db, phone, log
     nse_tasks = [
@@ -308,7 +323,10 @@ def run_refresh(admin_phone: str = "", screener_user: str = "",
         lambda: _refresh_reit(_d, _p, _lg),
     ]
     log.info(f"Phase 3: running {len(nse_tasks)} NSE/yfinance sections in parallel...")
-    _run_group(nse_tasks, workers=5)
+    try:
+        _run_group(nse_tasks, workers=5)
+    finally:
+        last_session.set_network(True)   # the in-app scheduler runs this inside the web server process
 
     # Persist "data refreshed today" in the DB (survives redeploys / app sleep) so a
     # missed night can be caught up; the file stamp is only for the sidebar label.

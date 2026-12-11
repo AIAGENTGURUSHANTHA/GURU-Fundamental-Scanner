@@ -54,6 +54,7 @@ jobs:
         run: python scripts/verify_52w.py
 
       - name: Verify every scan is on the latest NSE session
+        if: always()   # report staleness even when an earlier check failed
         # Fails the run (and triggers GitHub's failure email) if any section's Trading Day is
         # behind NSE's latest completed session, i.e. the app would show stale data.
         run: python scripts/verify_freshness.py
