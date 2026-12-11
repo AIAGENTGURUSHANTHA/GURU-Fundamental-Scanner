@@ -52,3 +52,8 @@ jobs:
         # Fails the run (and triggers GitHub's failure email) if any saved Darvas row
         # disagrees with NSE's official, split/bonus-adjusted 52-week figures.
         run: python scripts/verify_52w.py
+
+      - name: Verify every scan is on the latest NSE session
+        # Fails the run (and triggers GitHub's failure email) if any section's Trading Day is
+        # behind NSE's latest completed session, i.e. the app would show stale data.
+        run: python scripts/verify_freshness.py

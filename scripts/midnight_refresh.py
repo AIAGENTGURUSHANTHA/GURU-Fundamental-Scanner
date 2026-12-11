@@ -33,7 +33,7 @@ import json
 import logging
 import threading
 from datetime import date, datetime, timedelta
-from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError as FuturesTimeoutError
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
@@ -172,6 +172,11 @@ def _refresh_simple_fetcher(db, user_phone: str, scan_type: str,
         return
 
     log.info(f"[{label}] Refreshing {len(symbols)} symbols...")
+    try:   # one NSE MCP session serves every worker: used to correct a stale Yahoo bar
+        from src.data import last_session
+        last_session.prefetch(symbols)
+    except Exception as exc:
+        log.warning(f"[{label}] official last-session prefetch failed ({exc})")
 
     results = [None] * len(symbols)
     lock    = threading.Lock()
@@ -198,6 +203,25 @@ def _refresh_simple_fetcher(db, user_phone: str, scan_type: str,
     db.save_scan_session(user_phone, scan_name, final, scan_type=scan_type)
     ok = sum(1 for r in final if not r.get("error"))
     log.info(f"[{label}] Saved {ok}/{len(final)} symbols OK")
+    _log_freshness(log, label, final)
+
+
+def _log_freshness(log, label: str, rows: list) -> None:
+    """Warn when the saved Trading Day is behind NSE's latest completed session."""
+    try:
+        from collections import Counter
+        from src.data.last_session import latest_session_date
+        days = Counter(str(r.get("ref_date"))[:10] for r in rows
+                       if isinstance(r, dict) and not r.get("error") and r.get("ref_date"))
+        latest = latest_session_date()
+        if days and latest:
+            day = days.most_common(1)[0][0]
+            if day < latest.isoformat():
+                log.warning(f"[{label}] STALE: Trading Day {day} is behind the latest NSE session {latest}")
+            else:
+                log.info(f"[{label}] Trading Day {day} is current")
+    except Exception:
+        pass
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
@@ -841,6 +865,10 @@ def _refresh_turtle_trading(db, user_phone: str, log) -> None:
             else:
                 if hist.index.tz is not None:
                     hist.index = hist.index.tz_localize(None)
+                # Yahoo can lag a session or end with an all-NaN placeholder row
+                from src.data import last_session as _ls
+                hist = _ls.patch_history(sym, hist, _get_ref_date())
+                hist = hist[hist["Close"].notna()]
                 # Company name
                 try:
                     fi = t.fast_info
@@ -1155,30 +1183,6 @@ def refresh_due(now_ist: datetime, last_refresh_iso: str,
     except Exception:
         return True
     return last < scheduled
-
-
-def get_last_refresh_time() -> str:
-    """Return human-readable last auto-refresh time, or '' if never run."""
-    try:
-        if os.path.exists(_TS_FILE):
-            with open(_TS_FILE) as f:
-                ts = datetime.fromisoformat(f.read().strip())
-            return ts.strftime("%d %b %Y, %I:%M %p IST")
-    except Exception:
-        pass
-    return ""
-
-
-def get_last_manual_refresh_time() -> str:
-    """Return human-readable last manual refresh time, or '' if never run."""
-    try:
-        if os.path.exists(_MANUAL_TS_FILE):
-            with open(_MANUAL_TS_FILE) as f:
-                ts = datetime.fromisoformat(f.read().strip())
-            return ts.strftime("%d %b %Y, %I:%M %p IST")
-    except Exception:
-        pass
-    return ""
 
 
 # ── Standalone entry point ────────────────────────────────────────────────────

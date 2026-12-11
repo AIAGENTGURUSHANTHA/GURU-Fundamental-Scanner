@@ -26,13 +26,13 @@ Data sources:
   - Yahoo Finance (400-day history) — Rainbow EMA calculations. Falls back for price/date if nsepython fails.
 """
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
-from typing import List, Optional, Tuple
+from typing import Optional, Tuple
 
 import pandas as pd
 import yfinance as yf
 
+from src.data import last_session as _last_session
 from src.data.guru_buy_models import GURUBuyData
 
 _NSE_HIST_DAYS = 35  # keeps nsepython to 1 HTTP request per symbol
@@ -105,6 +105,7 @@ class GURUBuyFetcher:
         hist.index = pd.to_datetime(hist.index)
         if hist.index.tz is not None:
             hist.index = hist.index.tz_localize(None)
+        hist = _last_session.patch_history(sym, hist, ref_date)   # add NSE's official latest close if Yahoo is stale
         hist = hist[hist.index.date <= ref_date]
         if hist.empty:
             return GURUBuyData(symbol=sym, company_name=company_name,

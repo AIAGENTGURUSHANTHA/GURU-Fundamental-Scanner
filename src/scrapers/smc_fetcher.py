@@ -26,13 +26,13 @@ Data sources:
   - Yahoo Finance (800-day OHLC history) — swing detection & zone calculations. Falls back for price/date if nsepython fails.
 """
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
-from typing import List, Optional, Tuple
+from typing import Optional, Tuple
 
 import pandas as pd
 import yfinance as yf
 
+from src.data import last_session as _last_session
 from src.data.smc_models import SMCData
 
 # Matches swingsLengthInput default in the PineScript
@@ -164,6 +164,7 @@ class SMCFetcher:
         if hist.index.tz is not None:
             hist.index = hist.index.tz_localize(None)
 
+        hist = _last_session.patch_history(sym, hist, ref_date)   # add NSE's official latest close if Yahoo is stale
         hist = hist[hist.index.date <= ref_date]
         if hist.empty:
             return SMCData(symbol=sym, company_name=company_name,

@@ -9,7 +9,6 @@ Primary source: NSE GetQuoteApi (fast, works on Streamlit Cloud).
 
 Call load_nse_year()     — 20h-cached bhavcopy DataFrame (feeds live-price Layer 6)
 Call fetch_symbols(...)  — primary scanner (GetQuoteApi + 5-file prev-week bhavcopy)
-Call fetch_all(...)      — wrapper for Refresh Data flow
 """
 
 import io
@@ -670,83 +669,7 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
     return rows, failed, info
 
 
-def fetch_all(use_demo, on_progress, ref_date=None):
-    """Wrapper used by legacy Refresh Data flow. Delegates to fetch_symbols."""
-    today = ref_date or _today_ist()
-    if use_demo:
-        return pd.DataFrame(demo_rows(today), columns=COLUMNS), [], "DEMO data (not real prices)"
-
-    on_progress(0.05, "Fetching NSE quote data…")
-    syms = [e["symbol"] for e in SYMBOL_REGISTRY]
-
-    rows, failed, info = fetch_symbols(syms, ref_date=today)
-    on_progress(1.0, "Done")
-
-    return pd.DataFrame(rows, columns=COLUMNS), failed, info
-
-
 # ----------------------------------------------------------- display helpers
-
-def prepare_df(df):
-    df = df.copy()
-    for c in DATE_COLS:
-        if c in df.columns:
-            df[c] = pd.to_datetime(df[c], errors="coerce")
-    for c in NUM_COLS:
-        if c in df.columns:
-            df[c] = pd.to_numeric(df[c], errors="coerce")
-    return df
-
-
-def style_zone(v):
-    if v == "GREEN":
-        return "background-color:#C6EFCE;color:#006100;font-weight:bold"
-    if v == "RED":
-        return "background-color:#FFC7CE;color:#9C0006;font-weight:bold"
-    return ""
-
-
-def style_pct(v):
-    if pd.isna(v):
-        return ""
-    return "color:#0a8a3a" if v > 0 else ("color:#c62828" if v < 0 else "")
-
-
-def show_reit_table(df, empty_msg="No rows to show."):
-    if df.empty:
-        st.info(empty_msg)
-        return
-
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Total", len(df))
-    c2.metric("Green zone", int((df["Zone"] == "GREEN").sum()))
-    c3.metric("Red zone",   int((df["Zone"] == "RED").sum()))
-
-    fmt = {
-        "Current Price":     "{:.2f}",
-        "Previous Close":    "{:.2f}",
-        "% Change":          "{:+.2f}%",
-        "52W Low":           "{:.2f}",
-        "52W High":          "{:.2f}",
-    }
-    for col, spec in [
-        ("52W Low Date",      "{:%d-%b-%Y}"),
-        ("52W High Date",     "{:%d-%b-%Y}"),
-        ("Current Date",      "{:%d-%b-%Y}"),
-        ("Prev Week High",    "{:.2f}"),
-        ("Prev Wk High Date", "{:%d-%b-%Y}"),
-    ]:
-        if col in df.columns:
-            fmt[col] = spec
-
-    styler   = df.style
-    cell_map = getattr(styler, "map", None) or styler.applymap
-    styler   = cell_map(style_zone, subset=["Zone"])
-    cell_map = getattr(styler, "map", None) or styler.applymap
-    styler   = cell_map(style_pct,  subset=["% Change"])
-    styler   = styler.format(fmt, na_rep="-")
-    st.dataframe(styler, hide_index=True, use_container_width=True)
-
 
 def to_excel_bytes(df):
     buf = io.BytesIO()

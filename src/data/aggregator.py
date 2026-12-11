@@ -1,8 +1,6 @@
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone, timedelta
 
 _IST = timezone(timedelta(hours=5, minutes=30))
-from typing import List
 
 from src.data.cache_manager import cache_manager
 from src.data.models import StockData

@@ -372,6 +372,7 @@ def fetch_all_ref(use_demo: bool, on_progress) -> tuple:
     on_progress(0.90, "Computing prices and 52-week metrics…")
 
     if all_data.empty:
+        load_nse_year_ref.clear()   # don't keep an empty result (NSE blocked/down) cached for 20 h
         return (
             pd.DataFrame(columns=COLUMNS),
             [e["symbol"] for e in SYMBOL_REGISTRY],

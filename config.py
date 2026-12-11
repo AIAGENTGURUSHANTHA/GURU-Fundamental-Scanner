@@ -49,7 +49,6 @@ class Config:
     # Scraper
     REQUEST_DELAY = 1.0
     REQUEST_TIMEOUT = 30
-    MAX_RETRIES = 3
 
     # Cache TTL seconds
     CACHE_TTL = 300

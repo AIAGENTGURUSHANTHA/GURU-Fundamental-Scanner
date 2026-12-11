@@ -69,8 +69,3 @@ class StockData(BaseModel):
     fetched_at: Optional[datetime] = None
     error: Optional[str] = None
 
-
-class UserInfo(BaseModel):
-    phone_number: str
-    is_admin: bool = False
-    is_active: bool = True

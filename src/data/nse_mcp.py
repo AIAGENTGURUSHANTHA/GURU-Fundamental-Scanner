@@ -251,6 +251,35 @@ def fetch_darvas_bundle(symbols: List[str], ref_d: Optional[date] = None,
     return dict(box)
 
 
+async def _quotes_run(symbols: List[str]) -> Dict[str, dict]:
+    async with _open_session(BHAV_URL) as session:
+        return await _bulk_quotes(session, symbols)
+
+
+def fetch_last_session_quotes(symbols: List[str], timeout: float = 60.0) -> Dict[str, dict]:
+    """{SYMBOL: official OHLCV quote of the latest completed NSE session}. Never raises.
+
+    Each quote is {symbol, open, high, low, close, prev_close, pct_change, volume, date}.
+    Symbols the MCP cannot answer are simply absent.
+    """
+    syms = list(dict.fromkeys(str(x).strip().upper() for x in symbols if x))
+    box: Dict[str, dict] = {}
+    if not syms:
+        return box
+
+    def _worker():
+        try:
+            box.update(asyncio.run(asyncio.wait_for(_quotes_run(syms), timeout)))
+        except BaseException as exc:
+            _note(exc)
+
+    with _MCP_LOCK:
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+        t.join(timeout + 10)
+    return dict(box)
+
+
 async def _actions_run(symbols: List[str], ref_d: date) -> Dict[str, list]:
     out: Dict[str, list] = {}
     async with _open_session(BHAV_URL) as session:

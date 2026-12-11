@@ -1,0 +1,96 @@
+"""Offline tests for the stale-history guard (a Thursday close shown as Wednesday on Friday morning).
+
+Run:  python tests/test_last_session.py
+"""
+import os
+import sys
+from datetime import date
+
+import pandas as pd
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from src.data.last_session import patch_history
+from src.scrapers.daily_dukaan_fetcher import DailyDukaanFetcher
+from scripts.verify_freshness import is_stale, majority_date
+
+BAR = {"symbol": "X", "date": "2026-12-10", "open": 293.74, "high": 296.75, "low": 293.55,
+       "close": 294.05, "prev_close": 296.03, "volume": 4729517}
+
+
+def _yahoo(days, closes, tz=None, nan_last=False):
+    idx = pd.DatetimeIndex(pd.to_datetime(days)).tz_localize(tz) if tz else pd.to_datetime(days)
+    df = pd.DataFrame({"Open": closes, "High": closes, "Low": closes, "Close": closes, "Volume": 1.0,
+                       "Dividends": 0.0}, index=idx)
+    if nan_last:
+        df.iloc[-1, :4] = float("nan")
+    return df
+
+
+def test_trailing_nan_row_is_replaced_by_the_official_bar():
+    """The real incident: Yahoo had a 12-10 row with all-NaN prices, so the last valid close was 12-09."""
+    h = _yahoo(["2026-12-08", "2026-12-09", "2026-12-10"], [296.29, 296.03, 0.0], nan_last=True)
+    out = patch_history("X", h, date(2026, 12, 11), bar=BAR)
+    assert out["Close"].notna().all()
+    assert out.index[-1].date() == date(2026, 12, 10) and out["Close"].iloc[-1] == 294.05
+    assert out["High"].iloc[-1] == 296.75 and out["Volume"].iloc[-1] == 4729517
+    assert len(out) == 3                                           # replaced, not duplicated
+
+
+def test_history_that_ends_a_session_early_gets_the_bar_appended():
+    h = _yahoo(["2026-12-08", "2026-12-09"], [296.29, 296.03])
+    out = patch_history("X", h, date(2026, 12, 11), bar=BAR)
+    assert [d.date().isoformat() for d in out.index] == ["2026-12-08", "2026-12-09", "2026-12-10"]
+    assert not out.index.duplicated().any()
+
+
+def test_timezone_aware_yahoo_index_is_handled():
+    h = _yahoo(["2026-12-08", "2026-12-09"], [296.29, 296.03], tz="Asia/Kolkata")
+    out = patch_history("X", h, date(2026, 12, 11), bar=BAR)
+    assert out.index.tz is None and out.index[-1].date() == date(2026, 12, 10)
+
+
+def test_current_history_is_left_alone():
+    h = _yahoo(["2026-12-09", "2026-12-10"], [296.03, 294.04])
+    out = patch_history("X", h, date(2026, 12, 11), bar=BAR)
+    assert out is h                                                # already has 12-10: untouched
+
+
+def test_an_older_reference_date_is_never_overwritten_with_a_newer_bar():
+    h = _yahoo(["2026-12-08", "2026-12-09"], [296.29, 296.03])
+    out = patch_history("X", h, date(2026, 12, 9), bar=BAR)        # user picked 12-09
+    assert out is h
+
+
+def test_no_official_bar_means_no_change():
+    h = _yahoo(["2026-12-08", "2026-12-09"], [296.29, 296.03])
+    import src.data.last_session as ls
+    ls._cache["NOBAR"] = (float("inf"), None)                      # MCP could not answer
+    assert patch_history("NOBAR", h, date(2026, 12, 11)) is h
+
+
+def test_etf_dma_trading_day_is_the_latest_session_even_when_yahoo_is_stale():
+    """End to end through the fetcher the ETF tab uses: stale Yahoo -> official 12-10 close and DMA."""
+    closes = [100.0 + i for i in range(30)]                        # 30 sessions ending 12-09
+    days = pd.bdate_range(end="2026-12-09", periods=30)
+    h = pd.DataFrame({"Close": closes}, index=days)
+    import src.data.last_session as ls
+    ls._cache["ZZETF"] = (float("inf"), {**BAR, "symbol": "ZZETF", "close": 200.0})
+    r = DailyDukaanFetcher._calc("ZZETF", "Test ETF", h, date(2026, 12, 11))
+    assert r.ref_date == "2026-12-10" and r.current_price == 200.0
+    assert r.dma20 == round(sum(closes[-19:] + [200.0]) / 20, 2)   # DMA includes the new close
+
+
+def test_freshness_check_flags_only_old_trading_days():
+    rows = [{"ref_date": "2026-12-09"}] * 5 + [{"ref_date": "2026-12-10"}] * 2 + [{"ref_date": "2026-12-01", "error": "x"}]
+    assert majority_date(rows) == "2026-12-09"
+    assert is_stale("2026-12-09", date(2026, 12, 10))
+    assert not is_stale("2026-12-10", date(2026, 12, 10))
+    assert not is_stale("", date(2026, 12, 10))                    # no dated rows: nothing to judge
+
+
+if __name__ == "__main__":
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for t in tests:
+        t(); print("PASS", t.__name__)
+    print(f"{len(tests)} tests passed")

@@ -7,6 +7,7 @@ from typing import Any
 import pandas as pd
 import yfinance as yf
 
+from src.data import last_session as _last_session
 from src.data.etf_magic_sip import calculate_dma124
 
 _LOGGER = logging.getLogger(__name__)
@@ -60,6 +61,10 @@ class ETFMagicSIPFetcher:
                 fallback_error = ""
         else:
             fallback_error = ""
+
+        if history is not None and "Close" in history:
+            # NSE history / Yahoo can end a session early; add NSE's official latest close
+            history = _last_session.patch_history(sym, history, as_of)
 
         closes = (
             history["Close"].dropna()

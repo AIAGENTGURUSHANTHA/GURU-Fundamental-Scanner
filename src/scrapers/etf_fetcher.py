@@ -10,14 +10,14 @@ Two responsibilities:
 """
 
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
-from typing import List, Optional
+from typing import Optional
 
 import pandas as pd
 import requests
 import yfinance as yf
 
+from src.data import last_session as _last_session
 from src.data.ema_models import EMAData
 from src.data.etf_models import ETFLiveData, ETFMarketSummary
 
@@ -206,6 +206,7 @@ class ETFFetcher:
         if hist.index.tz is not None:
             hist.index = hist.index.tz_localize(None)
 
+        hist = _last_session.patch_history(sym, hist, ref_date)   # add NSE's official latest close if Yahoo is stale
         hist = hist[hist.index.date <= ref_date]
         if hist.empty:
             return EMAData(symbol=sym, company_name=scheme_name,

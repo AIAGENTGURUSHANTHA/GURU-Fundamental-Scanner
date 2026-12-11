@@ -120,6 +120,21 @@ class UserPlan(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class _LazyScan(dict):
+    """A saved-scan row whose heavy `results_json` is fetched on first access (see get_scan_sessions)."""
+
+    def __init__(self, manager: "DatabaseManager", data: Dict[str, Any]) -> None:
+        super().__init__(data)
+        self._manager = manager
+
+    def __missing__(self, key: str):
+        if key != "results_json":
+            raise KeyError(key)
+        value = self._manager.get_scan_results_json(self["id"])
+        self[key] = value
+        return value
+
+
 # Admin-maintained default scans shown to users who have none of their own.
 SHARED_PHONE     = "__SHARED__"
 SHARED_SCAN_NAME = "__shared_default__"
@@ -456,9 +471,15 @@ class DatabaseManager:
     def get_scan_sessions(
         self, user_phone: str, limit: int = 20, scan_type: str = "fundamentals"
     ) -> List[Dict[str, Any]]:
+        """Newest-first saved scans. `results_json` (the large blob) is NOT read here: each returned
+        dict loads it from the database the first time ["results_json"] is accessed, so the sidebar
+        scan lists (which only need names/counts) no longer transfer every saved result on each rerun."""
         with self.get_session() as session:
             rows = (
-                session.query(ScanSession)
+                session.query(
+                    ScanSession.id, ScanSession.scan_name, ScanSession.scan_type,
+                    ScanSession.symbol_count, ScanSession.created_at,
+                )
                 .filter(
                     ScanSession.user_phone == user_phone,
                     ScanSession.scan_type == scan_type,
@@ -468,16 +489,21 @@ class DatabaseManager:
                 .all()
             )
             return [
-                {
+                _LazyScan(self, {
                     "id": r.id,
                     "scan_name": r.scan_name,
                     "scan_type": r.scan_type,
                     "symbol_count": r.symbol_count,
-                    "results_json": r.results_json,
                     "created_at": str(r.created_at)[:16],
-                }
+                })
                 for r in rows
             ]
+
+    def get_scan_results_json(self, session_id: int) -> str:
+        """The saved results blob of one scan ('[]' if the scan no longer exists)."""
+        with self.get_session() as session:
+            row = session.query(ScanSession.results_json).filter(ScanSession.id == session_id).first()
+            return row[0] if row else "[]"
 
     def delete_scan_session(self, session_id: int, user_phone: str) -> bool:
         with self.get_session() as session:

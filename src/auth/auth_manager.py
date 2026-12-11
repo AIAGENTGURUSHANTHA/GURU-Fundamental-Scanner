@@ -9,7 +9,6 @@ from src.database.db_manager import db
 class AuthManager:
     """Handles user authentication and admin user management."""
 
-    PHONE_RE = re.compile(r"^\+?[0-9\s\-]{7,15}$")
 
     # ── OTP flow ──────────────────────────────────────────────────────────────
 

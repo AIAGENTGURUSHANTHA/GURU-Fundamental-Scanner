@@ -11,13 +11,13 @@ Data sources:
     Falls back to Yahoo Finance price/date if nsepython fails.
 """
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
-from typing import List, Optional, Tuple
+from typing import Optional, Tuple
 
 import pandas as pd
 import yfinance as yf
 
+from src.data import last_session as _last_session
 from src.data.ll_etf_models import LLETFData
 
 # NSE India history window (< 40 days = 1 HTTP request per symbol in nsepython)
@@ -64,6 +64,7 @@ class LLETFFetcher:
             hist.index = pd.to_datetime(hist.index)
             if hist.index.tz is not None:
                 hist.index = hist.index.tz_localize(None)
+            hist = _last_session.patch_history(sym, hist, ref_date)   # add NSE's official latest close if Yahoo is stale
             hist = hist[hist.index.date <= ref_date].copy()
 
             if hist.empty:

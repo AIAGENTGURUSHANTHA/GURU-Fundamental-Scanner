@@ -15,13 +15,13 @@ Speed notes:
     empty names for ETFs.
 """
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
-from typing import List, Optional
+from typing import Optional
 
 import pandas as pd
 import yfinance as yf
 
+from src.data import last_session as _last_session
 from src.data.daily_dukaan_models import DailyDukaanData
 
 # Keep < 40 so nsepython makes exactly 1 API call per symbol
@@ -147,6 +147,7 @@ class DailyDukaanFetcher:
         if hist.index.tz is not None:
             hist.index = hist.index.tz_localize(None)
 
+        hist = _last_session.patch_history(sym, hist, ref_date)   # add NSE's official latest close if Yahoo is stale
         hist = hist[hist.index.date <= ref_date]
         if hist.empty:
             return DailyDukaanData(

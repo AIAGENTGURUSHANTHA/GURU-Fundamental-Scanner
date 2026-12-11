@@ -3,8 +3,6 @@ GURU Fundamental Scanner — Main Streamlit Application
 Run:  streamlit run app.py
 """
 
-import base64
-import io
 import json
 import os
 import sys
@@ -54,16 +52,6 @@ install_pinned_dataframe()   # freeze the leading columns (through the price col
 from src.ui.styles import get_theme_css
 from src.utils.file_parser import FileParser
 
-
-@st.cache_data(show_spinner=False)
-def _pkj_banner_b64() -> str:
-    """Load, crop, and base64-encode the PKJ tree banner once per session."""
-    path = os.path.join(os.path.dirname(__file__), "static", "pkj_banner.png")
-    try:
-        with open(path, "rb") as _f:
-            return base64.b64encode(_f.read()).decode()
-    except Exception:
-        return ""
 
 st.set_page_config(
     page_title=config.APP_NAME,
@@ -732,7 +720,7 @@ def _fetch_nse_live_prices_bulk(symbols: list) -> dict:
                     f"https://www.nseindia.in/api/quote-equity?symbol={sym}",
                 ):
                     try:
-                        _r = _sess4.get(_url, headers=_nse_headers, timeout=8)
+                        _r = _sess4.get(_url, headers=_NSE_IN_HEADERS, timeout=8)
                         if _r.status_code == 200:
                             _j   = _r.json()
                             _pi  = _j.get("priceInfo") or {}
@@ -1687,65 +1675,6 @@ def _do_valuation_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
     st.session_state["valuation_active_scan_name"]  = scan_name
 
 
-def _fetch_nse_52w_bulk(symbols: list) -> dict:
-    """
-    Fetch 52W High/Low + current price info from NSE API for given symbols.
-    Returns {symbol: {week52_high, week52_low, week52_high_date, week52_low_date,
-                      current_price, prev_close, pct_change}}.
-    """
-    import threading as _thr52
-    _lock52 = _thr52.Lock()
-    _w52: dict = {}
-
-    def _fmt_dt52(d):
-        try:
-            from datetime import datetime as _dt2
-            return _dt2.strptime(str(d), "%d-%b-%Y").strftime("%Y-%m-%d")
-        except Exception:
-            return str(d) if d else None
-
-    def _safe_float52(v):
-        try:
-            return round(float(str(v).replace(",", "")), 2) if v is not None else None
-        except Exception:
-            return None
-
-    try:
-        _sess52 = _nse_in_session()
-
-        def _fetch_one52(sym: str) -> None:
-            for _url in (
-                f"https://www.nseindia.in/api/quote-equity?symbol={sym}&series=EQ",
-                f"https://www.nseindia.in/api/quote-equity?symbol={sym}",
-            ):
-                try:
-                    _resp = _sess52.get(_url, headers=_NSE_IN_HEADERS, timeout=8)
-                    if _resp.status_code == 200:
-                        _pi  = _resp.json().get("priceInfo") or {}
-                        _whl = _pi.get("weekHighLow") or {}
-                        _h, _l = _whl.get("max"), _whl.get("min")
-                        if _h and _l:
-                            with _lock52:
-                                _w52[sym] = {
-                                    "week52_high":      _safe_float52(_h),
-                                    "week52_low":       _safe_float52(_l),
-                                    "week52_high_date": _fmt_dt52(_whl.get("maxDate")),
-                                    "week52_low_date":  _fmt_dt52(_whl.get("minDate")),
-                                    "current_price":    _safe_float52(_pi.get("lastPrice")),
-                                    "prev_close":       _safe_float52(_pi.get("previousClose")),
-                                    "pct_change":       _safe_float52(_pi.get("pChange")),
-                                }
-                            return
-                except Exception:
-                    pass
-
-        with ThreadPoolExecutor(max_workers=20) as _ex52b:
-            list(_ex52b.map(_fetch_one52, symbols))
-    except Exception:
-        pass
-    return _w52
-
-
 def _do_etf_dma_fetch(symbols: list, scan_name: str, ref_date=None,
                       save_to_history: bool = False, prefix: str = "etf_dma",
                       scan_type: str = "etf_dma") -> None:
@@ -2343,10 +2272,15 @@ def _fetch_tt_single(symbol: str, ref_date=None) -> dict:
                 result["prev_close"] = round(float(_pc_raw), 2)
         except Exception:
             pass
+        # Yahoo can lag a session or end with an all-NaN placeholder row: add NSE's official latest close
+        from datetime import date as _date
+        from src.data import last_session as _ls
+        _rd = (ref_date if isinstance(ref_date, _date) else _date.fromisoformat(str(ref_date))) if ref_date else _today_ist()
+        hist = _ls.patch_history(symbol, hist, _rd)
+        hist = hist[hist["Close"].notna()]
         # Clip to ref_date if provided
         if ref_date:
-            from datetime import date as _date
-            hist = hist[hist.index.date <= (ref_date if isinstance(ref_date, _date) else _date.fromisoformat(str(ref_date)))]
+            hist = hist[hist.index.date <= _rd]
         if hist.empty:
             result["error"] = "No data for selected date"
             return result
@@ -3797,7 +3731,6 @@ def render_dashboard():
             st.caption("Use NSE symbols. Single stock → detailed card view. Multiple → table.")
         if scan_btn and txt.strip():
             st.session_state["_pending_scan_name"] = f"Manual — {_now_ist().strftime('%d %b %H:%M')}"
-            st.session_state["_is_file_upload"] = False
             symbols = _parser.parse_text_input(txt)
 
     with tab_file:
@@ -3814,7 +3747,6 @@ def render_dashboard():
             st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
         if scan_f and up:
             st.session_state["_pending_scan_name"] = up.name
-            st.session_state["_is_file_upload"] = True   # mark for history save
             symbols = _parser.parse_file(up)
             if not symbols:
                 st.warning("⚠️ No valid symbols found in file.")
@@ -3822,7 +3754,6 @@ def render_dashboard():
     # Fetch new symbols
     if symbols:
         scan_name = st.session_state.pop("_pending_scan_name", "Manual Scan")
-        is_file = st.session_state.pop("_is_file_upload", False)
         st.markdown(
             f"**Scanning {len(symbols)} symbol(s):** "
             f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
@@ -3940,7 +3871,6 @@ def _render_single_card(s: StockData):
         f"₹ {s.high_52w:,.0f} / {s.low_52w:,.0f}"
         if s.high_52w and s.low_52w else "—"
     )
-    pb_str = f"{s.pb_ratio:.2f}" if s.pb_ratio else "—"
     pe_str = f"{s.stock_pe:.1f}" if s.stock_pe else "—"
     bv_str = f"₹ {s.book_value:.0f}" if s.book_value else "—"
     dy_str = f"{s.dividend_yield:.2f} %" if s.dividend_yield else "—"
@@ -4776,7 +4706,6 @@ def render_technicals():
 
 
 def _render_dma_analysis():
-    from datetime import date as _date
     _auto_restore_scan("dma_data", _load_dma_session, "dma")
 
     # ── Reference date ────────────────────────────────────────────────────────
@@ -4822,7 +4751,6 @@ def _render_dma_analysis():
             st.caption("Use NSE symbols. Data fetched from Yahoo Finance (NSE: prefix applied internally).")
         if scan_btn and txt.strip():
             st.session_state["_dma_pending_scan_name"] = f"DMA — {_now_ist().strftime('%d %b %H:%M')}"
-            st.session_state["_dma_is_file_upload"] = False
             symbols = _parser.parse_text_input(txt)
 
     with tab_file:
@@ -4841,7 +4769,6 @@ def _render_dma_analysis():
             st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
         if scan_f and up:
             st.session_state["_dma_pending_scan_name"] = up.name
-            st.session_state["_dma_is_file_upload"] = True
             symbols = _parser.parse_file(up)
             if not symbols:
                 st.warning("⚠️ No valid symbols found in file.")
@@ -4849,7 +4776,6 @@ def _render_dma_analysis():
     # ── Fetch ─────────────────────────────────────────────────────────────────
     if symbols:
         scan_name = st.session_state.pop("_dma_pending_scan_name", "DMA Scan")
-        is_file = st.session_state.pop("_dma_is_file_upload", False)
         st.markdown(
             f"**Calculating DMA for {len(symbols)} symbol(s):** "
             f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
@@ -4989,7 +4915,7 @@ def _render_dma_card(d):
             </div>"""
 
         def row3(*cells):
-            return f'<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:0.5rem;margin-bottom:0.5rem;">' \
+            return '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:0.5rem;margin-bottom:0.5rem;">' \
                    + "".join(cells) + "</div>"
 
         def section_header(title):
@@ -5207,7 +5133,6 @@ def _render_dma_table(dma_list: list):
 # ── EMA Analysis ──────────────────────────────────────────────────────────────
 
 def _render_ema_analysis():
-    from datetime import date as _date
     _auto_restore_scan("ema_data", _load_ema_session, "ema")
 
     today = _today_ist()
@@ -5251,7 +5176,6 @@ def _render_ema_analysis():
             st.caption("Use NSE symbols. EMA data fetched from Yahoo Finance.")
         if scan_btn and txt.strip():
             st.session_state["_ema_pending_scan_name"] = f"EMA — {_now_ist().strftime('%d %b %H:%M')}"
-            st.session_state["_ema_is_file_upload"] = False
             symbols = _parser.parse_text_input(txt)
 
     with tab_file:
@@ -5270,14 +5194,12 @@ def _render_ema_analysis():
             st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
         if scan_f and up:
             st.session_state["_ema_pending_scan_name"] = up.name
-            st.session_state["_ema_is_file_upload"] = True
             symbols = _parser.parse_file(up)
             if not symbols:
                 st.warning("⚠️ No valid symbols found in file.")
 
     if symbols:
         scan_name = st.session_state.pop("_ema_pending_scan_name", "EMA Scan")
-        is_file = st.session_state.pop("_ema_is_file_upload", False)
         st.markdown(
             f"**Calculating EMA for {len(symbols)} symbol(s):** "
             f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
@@ -5624,7 +5546,6 @@ def _guru_badge(signal: str) -> str:
 
 
 def _render_guru_buy_analysis():
-    from datetime import date as _date
     _auto_restore_scan("guru_data", _load_guru_buy_session, "guru_buy")
 
     today = _today_ist()
@@ -5665,7 +5586,6 @@ def _render_guru_buy_analysis():
             st.caption("Rainbow EMA(2)×7 indicator — based on Pine Script logic.")
         if scan_btn and txt.strip():
             st.session_state["_guru_pending"] = f"GURU BUY — {_now_ist().strftime('%d %b %H:%M')}"
-            st.session_state["_guru_is_file"] = False
             symbols = _parser.parse_text_input(txt)
 
     with tab_file:
@@ -5682,14 +5602,12 @@ def _render_guru_buy_analysis():
             st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
         if scan_f and up:
             st.session_state["_guru_pending"] = up.name
-            st.session_state["_guru_is_file"] = True
             symbols = _parser.parse_file(up)
             if not symbols:
                 st.warning("⚠️ No valid symbols found in file.")
 
     if symbols:
         scan_name = st.session_state.pop("_guru_pending", "GURU BUY Scan")
-        is_file   = st.session_state.pop("_guru_is_file", False)
         st.markdown(
             f"**Calculating GURU BUY for {len(symbols)} symbol(s):** "
             f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
@@ -6022,7 +5940,6 @@ def _render_guru_buy_table(guru_list: list):
 
     # Summary
     retrieved = df["Price (₹)"].notna().sum()
-    strong_buy = df["GURU BUY"].str.contains("STRONG BUY", na=False).sum()
     buy_total  = df["GURU BUY"].str.contains("BUY", na=False).sum()
     ref_dates  = df["Ref Date"].dropna()
     latest_ref = ref_dates.iloc[0] if not ref_dates.empty else "—"
@@ -6177,7 +6094,6 @@ def _fvg_label(val) -> str:
 
 
 def _render_smc_analysis():
-    from datetime import date as _date
     _auto_restore_scan("smc_data", _load_smc_session, "smc")
 
     today = _today_ist()
@@ -6222,7 +6138,6 @@ def _render_smc_analysis():
             st.caption("Use NSE symbols. Data fetched from Yahoo Finance — same source as the LuxAlgo SMC indicator.")
         if scan_btn and txt.strip():
             st.session_state["_smc_pending_scan_name"] = f"SMC — {_now_ist().strftime('%d %b %H:%M')}"
-            st.session_state["_smc_is_file_upload"] = False
             symbols = _parser.parse_text_input(txt)
 
     with tab_file:
@@ -6241,14 +6156,12 @@ def _render_smc_analysis():
             st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
         if scan_f and up:
             st.session_state["_smc_pending_scan_name"] = up.name
-            st.session_state["_smc_is_file_upload"] = True
             symbols = _parser.parse_file(up)
             if not symbols:
                 st.warning("⚠️ No valid symbols found in file.")
 
     if symbols:
         scan_name = st.session_state.pop("_smc_pending_scan_name", "SMC Scan")
-        is_file = st.session_state.pop("_smc_is_file_upload", False)
         st.markdown(
             f"**Calculating SMC zones for {len(symbols)} symbol(s):** "
             f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
@@ -6996,39 +6909,7 @@ def _portfolio_metrics_html(buy_cnt, sell_cnt, total_invested,
             f'letter-spacing:0.07em;color:{lbl_c};margin-bottom:5px;">{label}</div>'
             f'<div style="font-size:1.5rem;font-weight:800;color:{vc};line-height:1.1;">{value}</div>'
             + sub_html +
-            f'</div>'
-        )
-
-    # Current price card — date and time shown separately, one below another
-    price_card = ""
-    if cur_price and cur_price > 0:
-        date_str = time_str = ""
-        if price_ts:
-            try:
-                # Convert naive UTC → IST, or re-attach IST for aware timestamps
-                _ts = price_ts
-                if _ts.tzinfo is None:
-                    _ts = _ts.replace(tzinfo=timezone.utc).astimezone(IST)
-                else:
-                    _ts = _ts.astimezone(IST)
-                date_str = _ts.strftime("%d-%b-%Y")
-                time_str = _ts.strftime("%H:%M:%S IST")
-            except Exception:
-                date_str = str(price_ts)[:10]
-                time_str = str(price_ts)[11:19]
-        ts_html = ""
-        if date_str:
-            ts_html = (f'<div style="font-size:0.6rem;color:{lbl_c};margin-top:3px;">{date_str}</div>'
-                       f'<div style="font-size:0.6rem;color:{lbl_c};">{time_str}</div>')
-        price_card = (
-            f'<div style="background:{card_bg};border:1px solid {card_bdr};border-radius:12px;'
-            f'padding:0.9rem 1rem;text-align:center;flex:1;min-width:110px;">'
-            f'<div style="font-size:0.65rem;font-weight:600;text-transform:uppercase;'
-            f'letter-spacing:0.07em;color:{lbl_c};margin-bottom:5px;">Live Price</div>'
-            f'<div style="font-size:1.5rem;font-weight:800;color:{"#38bdf8" if dark else "#0369a1"};line-height:1.1;">'
-            f'₹{cur_price:,.2f}</div>'
-            + ts_html +
-            f'</div>'
+            '</div>'
         )
 
     # Net Qty / Sold Qty card — two-line layout
@@ -7080,7 +6961,7 @@ def _portfolio_metrics_html(buy_cnt, sell_cnt, total_invested,
     )
 
     return (
-        f'<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:stretch;margin-bottom:1.2rem;">'
+        '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:stretch;margin-bottom:1.2rem;">'
         + card("BUY Rows",        str(buy_cnt))
         + card("SELL Txns",       str(sell_cnt))
         + qty_card
@@ -7088,7 +6969,7 @@ def _portfolio_metrics_html(buy_cnt, sell_cnt, total_invested,
         + card("Virtual P&L",     vpnl_str,  vpnl_c)
         + bkd_card
         + alert_html
-        + f'</div>'
+        + '</div>'
     )
 
 
@@ -7198,10 +7079,10 @@ def _sell_summary_card_html(sell_entries: list, total_booked: float, dark: bool)
         f'<th {th_style}>Net Gain (₹)</th>'
         f'<th {th_style}>Gain %</th>'
         f'</tr></thead>'
-        f'<tbody>' + "".join(detail_rows) + f'</tbody>'
-        f'</table>'
-        f'</div>'
-        f'</details>'
+        f'<tbody>' + "".join(detail_rows) + '</tbody>'
+        '</table>'
+        '</div>'
+        '</details>'
     )
 
     return (
@@ -7224,7 +7105,7 @@ def _sell_summary_card_html(sell_entries: list, total_booked: float, dark: bool)
         f'font-size:0.78rem;line-height:1.6;">'
         + "".join(sym_lines)
         + details_html
-        + f'</div></div>'
+        + '</div></div>'
     )
 
 
@@ -7686,7 +7567,6 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
         # Metric strip — booked profit + optional orange alert
         # _avg_bp_map and total_booked_pnl already computed above
         total_invested    = base_investment  # gross original investment, never reduced by sells
-        cur_val_sum = cur_val_open   # already computed with correct net qty
         virt_cnt    = priced_cnt
         virt_pnl    = virt_pnl_total  # same formula as top card: cur_val_remaining − base_investment
 
@@ -7781,11 +7661,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
     if editing_is_sell:
         _se   = f"hfe_{asset_type}_"
         se_target = f"sell_{editing['id']}"
-        parent_row = next(
-            (h for h in holdings if h["id"] == editing.get("parent_buy_id")), None
-        )
         old_qty = float(editing["buy_qty"] or 0)
-        max_qty = old_qty + float(parent_row.get("remaining_qty") or 0) if parent_row else old_qty
 
         if st.session_state.get(f"{_se}target") != se_target:
             from datetime import date as _di
@@ -7842,7 +7718,7 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
                             },
                         )
                         if ok:
-                            st.success(f"✅ SELL updated.")
+                            st.success("✅ SELL updated.")
                             for _sfx in _se_sfx:
                                 st.session_state.pop(f"{_se}{_sfx}", None)
                             st.session_state["holdings_edit_id"] = None
@@ -8007,19 +7883,19 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
             )
             sf1, sf2 = st.columns([1, 1])
             with sf1:
-                s_qty = st.number_input(
+                st.number_input(
                     "Sell Qty *",
                     key=f"{_sk}sell_qty", min_value=0.0,
                     format="%.4f",
                 )
-                s_price = st.number_input(
+                st.number_input(
                     "Sell Price (₹) *", key=f"{_sk}sell_price",
                     min_value=0.0, format="%.4f",
                 )
             with sf2:
-                s_date  = st.date_input("Sell Date *", key=f"{_sk}sell_date",
+                st.date_input("Sell Date *", key=f"{_sk}sell_date",
                                         max_value=date.today())
-                s_notes = st.text_area("Notes", key=f"{_sk}notes", height=68)
+                st.text_area("Notes", key=f"{_sk}notes", height=68)
 
             ss1, ss2 = st.columns([1, 1])
             with ss1:
@@ -8398,12 +8274,12 @@ def _render_holdings_tab(asset_type: str, after_open_positions_fn=None, wrap_tra
                 ac1, ac2, _ = st.columns(btns)
 
             with ac1:
-                if st.button(f"✏️ Edit", key=f"h_edit_{asset_type}", width='stretch'):
+                if st.button("✏️ Edit", key=f"h_edit_{asset_type}", width='stretch'):
                     st.session_state["holdings_edit_id"]   = sel_id
                     st.session_state["holdings_sell_buy_id"] = None
                     st.rerun()
             with ac2:
-                if st.button(f"🗑 Delete", key=f"h_del_{asset_type}",
+                if st.button("🗑 Delete", key=f"h_del_{asset_type}",
                              width='stretch', type="secondary"):
                     db.delete_holding(sel_id, user_phone)
                     st.session_state["holdings_edit_id"]   = None
@@ -8645,7 +8521,6 @@ def render_rsi_screener():
 
 
 def _render_rsi_tab(prefix: str, label: str, sample_syms: list) -> None:
-    from datetime import date as _date
     scan_type_key = "rsi_stock" if prefix == "rsi_stock" else "rsi_etf"
     _auto_restore_scan(f"{prefix}_data", lambda s: _load_rsi_session(s, prefix), scan_type_key)
 
@@ -9013,6 +8888,8 @@ def _fetch_base_price_single(symbol: str) -> dict:
         if hist.empty:
             result["error"] = "No data from Yahoo Finance"
             return result
+        from src.data import last_session as _ls
+        hist   = _ls.patch_history(sym, hist, _today_ist())      # Yahoo can be a session behind
         closes = hist["Close"].dropna()
         result["current_price"] = round(float(closes.iloc[-1]), 2)
         if len(closes) >= 2:
@@ -9252,7 +9129,7 @@ def _render_base_price_tab(tab_key: str) -> None:
 
     # ── Top 3 Buy Signals (collapsed) ─────────────────────────────────────────
     if buy_3yr:
-        with st.expander(f"💡 Top 3 Buy Signals — 3-Year SMA (Most Below)", expanded=False):
+        with st.expander("💡 Top 3 Buy Signals — 3-Year SMA (Most Below)", expanded=False):
             top3_3yr = buy_3yr[:3]
             rows3 = [{
                 "Rank": i + 1,
@@ -9277,7 +9154,7 @@ def _render_base_price_tab(tab_key: str) -> None:
             st.dataframe(styled3, hide_index=True, use_container_width=True)
 
     if buy_5yr:
-        with st.expander(f"💡 Top 3 Buy Signals — 5-Year SMA (Most Below)", expanded=False):
+        with st.expander("💡 Top 3 Buy Signals — 5-Year SMA (Most Below)", expanded=False):
             top3_5yr = buy_5yr[:3]
             rows5 = [{
                 "Rank": i + 1,
@@ -9506,7 +9383,6 @@ def render_base_price_screener() -> None:
 # ── TURTLE TRADING ────────────────────────────────────────────────────────────
 
 def render_turtle_trading():
-    from datetime import date as _date
     st.markdown("## 🐢 Turtle Trading")
     st.markdown(
         "<p style='color:gray;font-size:0.9rem;margin-bottom:0.5rem;'>"
@@ -9779,7 +9655,6 @@ def render_guru_smart_business():
 
 
 def _render_daily_dukaan():
-    from datetime import date as _date
     _auto_restore_scan("dd_data", _load_dd_session, "daily_dukaan")
     st.markdown(
         "<p style='color:gray;font-size:0.9rem;margin-bottom:0.5rem;'>"
@@ -9830,7 +9705,6 @@ def _render_daily_dukaan():
             st.caption("Use NSE symbols (stocks or ETFs). Data fetched from NSE India.")
         if scan_btn and txt.strip():
             st.session_state["_dd_pending_scan_name"] = f"Daily Dukaan — {_now_ist().strftime('%d %b %H:%M')}"
-            st.session_state["_dd_is_file_upload"]    = False
             symbols = _parser.parse_text_input(txt)
 
     with tab_file:
@@ -9849,7 +9723,6 @@ def _render_daily_dukaan():
             st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
         if scan_f and up:
             st.session_state["_dd_pending_scan_name"] = up.name
-            st.session_state["_dd_is_file_upload"]    = True
             symbols = _parser.parse_file(up)
             if not symbols:
                 st.warning("⚠️ No valid symbols found in file.")
@@ -9857,7 +9730,6 @@ def _render_daily_dukaan():
     # ── Fetch ─────────────────────────────────────────────────────────────────
     if symbols:
         scan_name = st.session_state.pop("_dd_pending_scan_name", "Daily Dukaan")
-        is_file   = st.session_state.pop("_dd_is_file_upload", False)
         st.markdown(
             f"**Calculating 20 DMA for {len(symbols)} symbol(s):** "
             f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
@@ -10223,7 +10095,6 @@ def _render_daily_dukaan_table(data: list) -> None:
 # ── Life Long ETFs ────────────────────────────────────────────────────────────
 
 def _render_ll_etf():
-    from datetime import date as _date
     _auto_restore_scan("ll_etf_data", _load_ll_etf_session, "ll_etf")
 
     st.markdown(
@@ -10275,7 +10146,6 @@ def _render_ll_etf():
             st.caption("Use NSE symbols. Current price via NSE India · 5-year history via Yahoo Finance.")
         if scan_btn and txt.strip():
             st.session_state["_ll_etf_pending_scan_name"] = f"Life Long ETF — {_now_ist().strftime('%d %b %H:%M')}"
-            st.session_state["_ll_etf_is_file_upload"]    = False
             symbols = _parser.parse_text_input(txt)
 
     with tab_file:
@@ -10294,7 +10164,6 @@ def _render_ll_etf():
             st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
         if scan_f and up:
             st.session_state["_ll_etf_pending_scan_name"] = up.name
-            st.session_state["_ll_etf_is_file_upload"]    = True
             symbols = _parser.parse_file(up)
             if not symbols:
                 st.warning("⚠️ No valid symbols found in file.")
@@ -10302,7 +10171,6 @@ def _render_ll_etf():
     # ── Fetch ─────────────────────────────────────────────────────────────────
     if symbols:
         scan_name = st.session_state.pop("_ll_etf_pending_scan_name", "Life Long ETF")
-        is_file   = st.session_state.pop("_ll_etf_is_file_upload", False)
         st.markdown(
             f"**Fetching Life Long ETF data for {len(symbols)} symbol(s):** "
             f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
@@ -10616,7 +10484,6 @@ def _render_ll_etf_table(data: list) -> None:
 
 
 def _render_eff():
-    from datetime import date as _date
     _auto_restore_scan("eff_data", _load_eff_session, "eff")
 
     st.markdown(
@@ -10668,7 +10535,6 @@ def _render_eff():
             st.caption("Use NSE symbols. Current price via NSE India · 5-year history via Yahoo Finance.")
         if scan_btn and txt.strip():
             st.session_state["_eff_pending_scan_name"] = f"Eshwarana Fruit Forest — {_now_ist().strftime('%d %b %H:%M')}"
-            st.session_state["_eff_is_file_upload"]    = False
             symbols = _parser.parse_text_input(txt)
 
     with tab_file:
@@ -10687,7 +10553,6 @@ def _render_eff():
             st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
         if scan_f and up:
             st.session_state["_eff_pending_scan_name"] = up.name
-            st.session_state["_eff_is_file_upload"]    = True
             symbols = _parser.parse_file(up)
             if not symbols:
                 st.warning("⚠️ No valid symbols found in file.")
@@ -10695,7 +10560,6 @@ def _render_eff():
     # ── Fetch ─────────────────────────────────────────────────────────────────
     if symbols:
         scan_name = st.session_state.pop("_eff_pending_scan_name", "Eshwarana Fruit Forest")
-        is_file   = st.session_state.pop("_eff_is_file_upload", False)
         st.markdown(
             f"**Fetching Eshwarana Fruit Forest data for {len(symbols)} symbol(s):** "
             f"{', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}"
@@ -11615,7 +11479,6 @@ def _render_etf_magic_sip_tab() -> None:
 
 
 def _render_etf_dma_tab(prefix: str = "etf_dma", scan_type: str = "etf_dma", label: str = "20DMA ETF"):
-    from datetime import date as _date
     _auto_restore_scan(f"{prefix}_data", lambda s: _load_etf_dma_session(s, prefix), scan_type)
     st.markdown(
         "<p style='color:gray;font-size:0.9rem;margin-bottom:0.5rem;'>"
@@ -11666,7 +11529,6 @@ def _render_etf_dma_tab(prefix: str = "etf_dma", scan_type: str = "etf_dma", lab
             st.caption("Use NSE ETF symbols. Data fetched from NSE India.")
         if scan_btn and txt.strip():
             st.session_state[f"_{prefix}_pending_scan_name"] = f"{label} — {_now_ist().strftime('%d %b %H:%M')}"
-            st.session_state[f"_{prefix}_is_file_upload"]    = False
             symbols = _parser.parse_text_input(txt)
 
     with tab_file:
@@ -11685,7 +11547,6 @@ def _render_etf_dma_tab(prefix: str = "etf_dma", scan_type: str = "etf_dma", lab
             st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
         if scan_f and up:
             st.session_state[f"_{prefix}_pending_scan_name"] = up.name
-            st.session_state[f"_{prefix}_is_file_upload"]    = True
             symbols = _parser.parse_file(up)
             if not symbols:
                 st.warning("⚠️ No valid symbols found in file.")
@@ -12501,13 +12362,11 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas", b
                 cur_val    = round(live * net_qty, 2)
                 pnl        = round(cur_val - base_inv, 2)
                 pnl_pct    = round(pnl / base_inv * 100, 2) if base_inv else 0.0
-                qty_sell   = max(0, int(pnl / live)) if pnl > 0 else 0
                 alert_val  = "✅ Achieved" if live >= sell_gtt else "—"
             else:
                 cur_val   = None
                 pnl       = None
                 pnl_pct   = None
-                qty_sell  = None
                 alert_val = "—"
 
             _hold_rows.append({
@@ -12753,7 +12612,6 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Guru Magic"
     )
 
     # ── Reference date ────────────────────────────────────────────────────────
-    from datetime import date as _date_cls
     today = _today_ist()
     if st.session_state.pop(f"_live_pending_{prefix}", False):
         st.session_state[f"{prefix}_date_picker"] = today
@@ -13025,11 +12883,8 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Guru Magic"
             for d in data:
                 pwh_r    = d.get("prev_week_high_rounded")
                 units    = None
-                sell_gtt = None
                 if pwh_r and pwh_r > 0 and gtt_amt > 0:
                     units = math.ceil(gtt_amt / pwh_r)
-                    if units > 0:
-                        sell_gtt = math.ceil((gtt_amt / units) * 1.0628)
                 _cp52  = d.get("current_price")
                 _lw52  = d.get("week52_low")
                 _pct52 = (round((_cp52 - _lw52) / _lw52 * 100, 2)
@@ -13175,7 +13030,6 @@ def render_general_strategy_screener():
 
 def _render_ltha_analysis() -> None:
     """Long Term Holding Stocks Analysis — price data with reference date."""
-    from datetime import date as _date_cls
     from collections import Counter as _Ctr
 
     dark    = st.session_state.get("dark_mode", False)
@@ -13892,7 +13746,6 @@ def render_ltha() -> None:
 
 def render_valuation_stocks() -> None:
     """Valuation Stocks Analysis — same infrastructure as LTHA; columns TBD."""
-    from datetime import date as _date_cls
     from collections import Counter as _Ctr
 
     dark  = st.session_state.get("dark_mode", False)
@@ -14181,7 +14034,6 @@ def _render_reit_invit_tracker():
     )
 
     # ── Reference date ────────────────────────────────────────────────────────
-    from datetime import date as _date_cls
     today = _today_ist()
     if st.session_state.pop("_live_pending_reit", False):
         st.session_state["reit_date_picker"] = today
@@ -14660,7 +14512,7 @@ def render_nicolas_darvas():
             wrap_transactions=True,
         )
     with _tab_reit_ref:
-        render_reit_reference()
+        render_reit_reference(auto_fetch=False)   # heavy NSE download: only when Refresh Data is clicked
 
 
 def render_khazana():
@@ -14714,11 +14566,15 @@ def render_khazana():
 
 # ── REIT & InvIT Reference Tracker (pure bhavcopy, exact reference logic) ────
 
-def render_reit_reference():
+def render_reit_reference(auto_fetch: bool = True):
     """
     Standalone REIT & InvIT Reference Tracker.
     Replicates the reference app exactly: pure NSE bhavcopy, no equity_history,
     5 parallel workers, All / REITs / InvITs / Green zone / Red zone / Help tabs.
+
+    auto_fetch=False is used when this sits inside a tab group: Streamlit runs every tab's code on
+    every rerun, so an automatic ~30 s NSE download would block the page for a tab nobody opened.
+    The data then loads when the user clicks Refresh Data.
     """
     from src.data import reit_reference_tracker as _rrt
 
@@ -14735,7 +14591,11 @@ def render_reit_reference():
     st.session_state.setdefault("rr_failed",     [])
     st.session_state.setdefault("rr_info",       "")
     st.session_state.setdefault("rr_fetched_at", "")
-    st.session_state.setdefault("rr_want_fetch", True)
+    st.session_state.setdefault("rr_want_fetch", False)
+    if auto_fetch and not st.session_state.get("rr_auto_tried"):
+        st.session_state["rr_auto_tried"] = True        # one automatic load per session, never a retry loop
+        if st.session_state.rr_df is None:
+            st.session_state.rr_want_fetch = True
     st.session_state.setdefault("rr_use_demo",   False)
 
     # ── Controls row ──────────────────────────────────────────────────────────
