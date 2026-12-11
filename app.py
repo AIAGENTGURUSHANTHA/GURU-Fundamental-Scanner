@@ -12581,11 +12581,21 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas", b
 
 
 _TF_DEFAULTS = {"amount": 30000.0, "n": 12, "pct": 20.0, "sips": 15}
+_PLAN_INT_FIELDS = ("n", "sips")
+
+
+def _plan_defaults(prefix: str) -> dict:
+    """Starting values of a tab's Investment Calculator. Guru Tension Free has the full four-field plan;
+    every other tab (Guru Magic NIFTY50 / NIFTYNEXT50, Gold and Silver, REIT & InvIT) has the amount only."""
+    if prefix == "khazana":
+        return dict(_TF_DEFAULTS)
+    return {"amount": 50000.0 if prefix == "reit" else 30000.0}
 
 
 def _tf_keys(prefix: str) -> dict:
-    return {"amount": f"{prefix}_invest_input", "n": f"{prefix}_plan_n_input",
+    keys = {"amount": f"{prefix}_invest_input", "n": f"{prefix}_plan_n_input",
             "pct": f"{prefix}_plan_pct_input", "sips": f"{prefix}_plan_sips_input"}
+    return {f: keys[f] for f in _plan_defaults(prefix)}
 
 
 def _tf_seed_state(prefix: str) -> None:
@@ -12600,12 +12610,12 @@ def _tf_seed_state(prefix: str) -> None:
             except Exception:
                 saved = None
         st.session_state[f"{prefix}_plan_saved"] = saved
-        vals = dict(saved["data"]) if saved else dict(_TF_DEFAULTS)
+        vals = dict(saved["data"]) if saved else _plan_defaults(prefix)
         st.session_state[f"{prefix}_plan_vals"] = vals
     for field, key in _tf_keys(prefix).items():
         if key not in st.session_state:
             v = vals.get(field)
-            st.session_state[key] = None if v is None else (int(v) if field in ("n", "sips") else float(v))
+            st.session_state[key] = None if v is None else (int(v) if field in _PLAN_INT_FIELDS else float(v))
 
 
 def _tf_save_cb(prefix: str) -> None:
@@ -12613,12 +12623,12 @@ def _tf_save_cb(prefix: str) -> None:
     cur = {f: st.session_state.get(k) for f, k in keys.items()}
     user = st.session_state.get("user")
     if any(v is None for v in cur.values()):
-        st.session_state[f"{prefix}_plan_msg"] = ("warning", "Fill in all four details before saving.")
+        st.session_state[f"{prefix}_plan_msg"] = ("warning", "Fill in all the details before saving.")
         return
     if not user:
         st.session_state[f"{prefix}_plan_msg"] = ("error", "Please log in to save your plan.")
         return
-    data = {"amount": float(cur["amount"]), "n": int(cur["n"]), "pct": float(cur["pct"]), "sips": int(cur["sips"])}
+    data = {f: (int(v) if f in _PLAN_INT_FIELDS else float(v)) for f, v in cur.items()}
     try:
         db.save_user_plan(user["phone_number"], f"{prefix}_plan", data)
         st.session_state[f"{prefix}_plan_saved"] = db.get_user_plan(user["phone_number"], f"{prefix}_plan")
@@ -12663,7 +12673,7 @@ def _tf_controls(prefix: str) -> None:
             return
         when = _created_ist({"created_at": saved["updated_at"]})
         stamp = when.strftime("%d %b %Y, %I:%M %p IST") if when else saved["updated_at"]
-        same = all(cur.get(f) is not None and abs(float(cur[f]) - float(saved["data"].get(f, 0))) < 1e-9 for f in _TF_DEFAULTS)
+        same = all(cur.get(f) is not None and abs(float(cur[f]) - float(saved["data"].get(f, 0))) < 1e-9 for f in _tf_keys(prefix))
         st.caption(f"✅ Your saved plan — saved {stamp}" if same
                    else f"✏️ Unsaved changes — your saved plan is from {stamp}")
 
@@ -12717,9 +12727,8 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Guru Magic"
     # ── Investment Calculator (always visible: independent of scan results) ────────
     # Investment calculator cards
     st.markdown("### 💰 Investment Calculator")
-    _tf = prefix == "khazana"            # the Guru Tension Free plan applies to this strategy only
-    if _tf:
-        _tf_seed_state(prefix)
+    _tf = prefix == "khazana"            # the full four-field plan applies to Guru Tension Free only
+    _tf_seed_state(prefix)               # every tab: restore this session's / the user's saved amount
     inv_col, _c2, _c3, _c4 = st.columns(4)
     if _tf:
         _k = _tf_keys(prefix)
@@ -12745,15 +12754,12 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Guru Magic"
         _tf_controls(prefix)
     else:
         with inv_col:
-            invest_amt = st.number_input(
-                "💰 Amount to Invest (₹)",
-                min_value=0.0,
-                value=float(st.session_state.get(f"{prefix}_invest_amt", 30000)),
-                step=1000.0,
-                format="%.2f",
-                key=f"{prefix}_invest_input",
-            )
-            st.session_state[f"{prefix}_invest_amt"] = invest_amt
+            _amt = st.number_input(
+                "💰 Amount to Invest (₹)", min_value=0.0, value=None, step=1000.0, format="%.2f",
+                key=_tf_keys(prefix)["amount"])
+        invest_amt = float(_amt or 0.0)
+        st.session_state[f"{prefix}_plan_vals"] = {"amount": _amt}
+        _tf_controls(prefix)
 
     gtt_amt = invest_amt / 10 if invest_amt else 0.0
 
@@ -14138,17 +14144,15 @@ def _render_reit_invit_tracker():
 
     # ── Investment Calculator (always visible: independent of scan results) ────────
     st.markdown("### 💰 Investment Calculator")
+    _tf_seed_state("reit")
     inv_col, _c2, _c3, _c4 = st.columns(4)
     with inv_col:
-        invest_amt = st.number_input(
-            "💰 Amount to Invest (₹)",
-            min_value=0.0,
-            value=float(st.session_state.get("reit_invest_amt", 50000)),
-            step=1000.0,
-            format="%.2f",
-            key="reit_invest_input",
-        )
-        st.session_state["reit_invest_amt"] = invest_amt
+        _amt = st.number_input(
+            "💰 Amount to Invest (₹)", min_value=0.0, value=None, step=1000.0, format="%.2f",
+            key=_tf_keys("reit")["amount"])
+    invest_amt = float(_amt or 0.0)
+    st.session_state["reit_plan_vals"] = {"amount": _amt}
+    _tf_controls("reit")
 
     gtt_amt = invest_amt / 10 if invest_amt else 0.0
 
