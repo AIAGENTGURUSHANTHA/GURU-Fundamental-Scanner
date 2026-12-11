@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.data.last_session import patch_history
 from src.scrapers.daily_dukaan_fetcher import DailyDukaanFetcher
-from scripts.verify_freshness import is_stale, majority_date
+from scripts.verify_freshness import is_stale, majority_date, rows_behind
 
 BAR = {"symbol": "X", "date": "2026-12-10", "open": 293.74, "high": 296.75, "low": 293.55,
        "close": 294.05, "prev_close": 296.03, "volume": 4729517}
@@ -106,6 +106,16 @@ def test_freshness_check_flags_only_old_trading_days():
     assert is_stale("2026-12-09", date(2026, 12, 10))
     assert not is_stale("2026-12-10", date(2026, 12, 10))
     assert not is_stale("", date(2026, 12, 10))                    # no dated rows: nothing to judge
+
+
+def test_a_single_stale_row_is_caught_even_when_the_majority_is_current():
+    """SILVER1 / CEMNTGROWW case: most rows on 12-10, two kept from the old 12-09 scan."""
+    rows = [{"symbol": "NIFTYBEES", "ref_date": "2026-12-10"}, {"symbol": "SILVER1", "ref_date": "2026-12-09"},
+            {"symbol": "THIN", "ref_date": "2026-12-04"}, {"symbol": "BAD", "ref_date": "2026-12-01", "error": "x"}]
+    bars = {"NIFTYBEES": {"date": "2026-12-10"}, "SILVER1": {"date": "2026-12-10"},
+            "THIN": {"date": "2026-12-04"}}                       # THIN genuinely did not trade since 12-04
+    assert majority_date(rows) in {"2026-12-10", "2026-12-09", "2026-12-04"}
+    assert rows_behind(rows, bars.get) == ["SILVER1 (2026-12-09 < 2026-12-10)"]
 
 
 if __name__ == "__main__":

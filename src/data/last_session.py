@@ -42,12 +42,13 @@ def set_network(enabled: bool) -> None:
     _network = bool(enabled)
 
 
-def prefetch(symbols: Iterable[str], ttl: float = _TTL_OK) -> None:
-    """Load the official bars of all `symbols` not already cached in a single MCP session."""
+def prefetch(symbols: Iterable[str], ttl: float = _TTL_OK, force: bool = False) -> None:
+    """Load the official bars of all `symbols` not already cached in a single MCP session
+    (`force` re-reads them even if cached: used by the in-app Refresh / Live buttons)."""
     if not _network:
         return
     todo = [s for s in dict.fromkeys(str(x).strip().upper() for x in symbols if x)
-            if _lookup(s) is _MISS]
+            if force or _lookup(s) is _MISS]
     if not todo:
         return
     try:

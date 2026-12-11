@@ -49,6 +49,10 @@ from src.database.db_manager import db, SHARED_PHONE as _SHARED_PHONE, SHARED_SC
 from src.data.investment_plan import tension_free_plan as _tf_plan
 from src.ui.table_pinning import install_pinned_dataframe
 install_pinned_dataframe()   # freeze the leading columns (through the price column) of every securities table
+from src.ui.stock_links import install_stock_links
+install_stock_links()        # click a row of any securities table -> NSE Chart / TradingView / Screener.in
+from src.ui.stale_notice import install_stale_notice
+install_stale_notice()       # a "Trading Day" older than NSE's latest session is flagged on screen
 from src.ui.styles import get_theme_css
 from src.utils.file_parser import FileParser
 
@@ -542,7 +546,82 @@ def _nse_in_session():
     return s
 
 
+def _expected_session_by_clock() -> date:
+    """The NSE session date that should already be available from the exchange right now (IST):
+    today once the 15:30 close has passed on a weekday, otherwise the previous weekday."""
+    now = datetime.now(IST)
+    d = now.date()
+    if d.weekday() < 5 and (now.hour, now.minute) >= (15, 30):
+        return d
+    d -= timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
+
+
+def _price_date(v: dict):
+    """Session date of a price record's NSE timestamp ('10-Dec-2026 15:30:00'), or None."""
+    t = str((v or {}).get("time") or "").strip()
+    for fmt, n in (("%d-%b-%Y %H:%M:%S", 20), ("%d-%b-%Y", 11)):
+        try:
+            return datetime.strptime(t[:n], fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _official_closes(symbols: list) -> dict:
+    """{symbol: {"price","time","prev_close"}} from the official NSE MCP (latest completed session).
+    The same source the nightly refresh and the stale-history guard use, so every tab agrees."""
+    from src.data import last_session
+    last_session.prefetch(symbols, force=True)
+    out = {}
+    for sym in symbols:
+        b = last_session.get_bar(sym)
+        if b and b.get("close"):
+            out[sym] = {
+                "price":      round(float(b["close"]), 2),
+                "time":       datetime.fromisoformat(str(b["date"])[:10]).strftime("%d-%b-%Y") + " 15:30:00",
+                "prev_close": round(float(b["prev_close"]), 2) if b.get("prev_close") else None,
+                "source":     "NSE MCP",
+            }
+    return out
+
+
 def _fetch_nse_live_prices_bulk(symbols: list) -> dict:
+    """NSE prices for `symbols`, uniform across the whole app: {symbol: {"price","time","prev_close"}}.
+
+    1. The official NSE MCP close of the latest completed session. When it is as recent as the
+       clock says it should be (and the market is closed) it is used as is: one call, no scraping.
+    2. Everything else -- live quotes during market hours, or the minutes after the close before
+       the MCP publishes -- goes through the scraping layers below. Per symbol the record with
+       the later session date wins, so the MCP can never make a price older than before.
+    """
+    syms = list(dict.fromkeys(str(x).strip().upper() for x in symbols if x))
+    if not syms:
+        return {}
+    market_open = _is_market_open()
+    try:
+        official = _official_closes(syms)
+    except Exception:
+        official = {}
+    expected = _expected_session_by_clock()
+    out = {s: v for s, v in official.items()
+           if not market_open and (_price_date(v) or date.min) >= expected}
+    rest = [s for s in syms if s not in out]
+    if rest:
+        for s, v in _fetch_nse_prices_scraped(rest).items():
+            m = official.get(s)
+            if m and (_price_date(v) or date.min) < (_price_date(m) or date.min):
+                out[s] = m
+            else:
+                out[s] = v
+        for s, m in official.items():
+            out.setdefault(s, m)
+    return out
+
+
+def _fetch_nse_prices_scraped(symbols: list) -> dict:
     """
     Fetch live prices from NSE India only — no yfinance fallback.
     Four parallel layers:
