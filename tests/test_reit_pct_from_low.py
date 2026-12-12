@@ -36,7 +36,8 @@ def test_the_column_sits_after_52w_low_date_and_uses_the_guru_magic_formula():
     at.session_state["section"] = "nicolas_darvas"
     at.run()
     assert not at.exception, [str(e.value) for e in at.exception]
-    tables = [d.value for d in at.dataframe if "% from 52W Low" in d.value.columns]
+    # the results table (the Top 5 suggestions table above it also has a "% from 52W Low" column)
+    tables = [d.value for d in at.dataframe if "% from 52W Low" in d.value.columns and "52W Low Date" in d.value.columns]
     assert tables, "the REIT table has no '% from 52W Low' column"
     df = tables[0]
     cols = list(df.columns)

@@ -11366,7 +11366,7 @@ def _render_etf_magic_sip_tab() -> None:
     if valid_sip:
         ranked_srtv = sorted(valid_sip, key=lambda x: float(x.get("srtv") or 999))
         top5_sip = ranked_srtv[:5]
-        top3_sip_cards = ranked_srtv[:3]
+        top3_sip_cards = ranked_srtv[:5]            # one card per table row (was 3 cards under a 5-row table)
 
         if len(ranked_srtv) >= 2:
             st.markdown("**💡 Top 5 Suggestions — Best Value ETF Picks (Most Below 124 DMA)**")
@@ -11419,7 +11419,7 @@ def _render_etf_magic_sip_tab() -> None:
                     _diff_v  = round(_price_v - _dma124, 2)
                     srtv_color = "#16a34a" if _srtv_v < 1 else "#dc2626"
                     diff_sign  = "+" if _diff_v >= 0 else ""
-                    medal      = ["🥇", "🥈", "🥉"][_rank - 1]
+                    medal      = _PICK_MEDALS[_rank - 1]
                     card_bg    = "#161b22" if dark else "#ffffff"
                     border_c   = "#30363d" if dark else "#dde3ec"
                     val_c      = "#c9d1d9" if dark else "#111827"
@@ -11735,6 +11735,155 @@ def _render_etf_dma_tab(prefix: str = "etf_dma", scan_type: str = "etf_dma", lab
     _render_etf_dma_table(data, prefix)
 
 
+_PICK_MEDALS = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣"]
+
+
+def _day_change_pct(price, prev):
+    """% change on the day, or NaN when either price is missing."""
+    try:
+        return round((float(price) - float(prev)) / float(prev) * 100, 2) if price and prev else float("nan")
+    except (TypeError, ValueError, ZeroDivisionError):
+        return float("nan")
+
+
+def _render_top_picks(picks: list, *, key: str, title: str, metric_label: str, blurb: str, cards_title: str,
+                      must_title: str, dark: bool, n: int = 5, must_buy: bool = True,
+                      metric_fmt: str = "{:+.2f}%") -> None:
+    """The "Top 5 suggestions" block used by every current strategy (table, pick cards, MUST BUY card).
+
+    `picks` is best-first: dicts with symbol, company, price, prev_close, metric (float) and detail (the grey line
+    on the card). The table is row-selectable and gets the NSE Chart / TradingView / Screener.in buttons from
+    src/ui/stock_links.py. `must_buy=False` hides the big card for the first pick."""
+    import html as _html
+    picks = [p for p in picks if p.get("metric") is not None and p["metric"] == p["metric"]][:n]
+    if not picks:
+        return
+    st.markdown(f"**💡 {title}**")
+    sdf = pd.DataFrame([{
+        "Rank": i + 1,
+        metric_label: p["metric"],
+        "Symbol": p["symbol"],
+        "Company Name": p.get("company") or p["symbol"],
+        "Current Price": p.get("price"),
+        "Prev Close": p.get("prev_close") if p.get("prev_close") is not None else float("nan"),
+        "% Day Change": _day_change_pct(p.get("price"), p.get("prev_close")),
+    } for i, p in enumerate(picks)])
+    for _c in ("Current Price", "Prev Close", "% Day Change"):
+        sdf[_c] = pd.to_numeric(sdf[_c], errors="coerce")
+
+    def _day_color(col):
+        return [f"color: {'#dc2626' if (pd.notna(v) and v < 0) else '#16a34a'}; font-weight: 700" if pd.notna(v) else ""
+                for v in col]
+    styled = (sdf.style
+              .format({metric_label: metric_fmt, "Current Price": lambda v: f"₹{v:.2f}" if pd.notna(v) else "—",
+                       "Prev Close": lambda v: f"₹{v:.2f}" if pd.notna(v) else "—",
+                       "% Day Change": lambda v: f"{v:+.2f}%" if pd.notna(v) else "—"}, na_rep="—")
+              .apply(_day_color, subset=["% Day Change"]))
+    st.dataframe(styled, hide_index=True, use_container_width=True, key=f"{key}_tbl")
+
+    card_bg, border_c = ("#161b22", "#30363d") if dark else ("#ffffff", "#dde3ec")
+    val_c, label_c = ("#c9d1d9", "#8b949e") if dark else ("#111827", "#6b7280")
+    with st.expander(f"💡 {cards_title}", expanded=True):
+        st.markdown(f"<p style='color:gray;font-size:0.85rem;margin-bottom:0.8rem;'>{blurb}</p>", unsafe_allow_html=True)
+        for rank, p in enumerate(picks, start=1):
+            sym = _html.escape(str(p["symbol"]))
+            comp = _html.escape(str(p.get("company") or p["symbol"]))
+            pct_color = "#16a34a" if p["metric"] >= 0 else "#dc2626"
+            st.markdown(f"""
+            <div style="background:{card_bg};border:1px solid {border_c};border-radius:12px;
+                        padding:0.9rem 1.2rem;margin-bottom:0.5rem;">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
+                <div style="display:flex;align-items:center;gap:0.8rem;">
+                  <span style="font-size:1.5rem;">{_PICK_MEDALS[rank - 1]}</span>
+                  <div>
+                    <div style="font-size:1rem;font-weight:700;color:{val_c};">{sym}</div>
+                    <div style="font-size:0.8rem;color:{label_c};">{comp}</div>
+                    <div style="display:flex;gap:0.35rem;margin-top:0.25rem;">
+                      <a href="https://www.tradingview.com/chart/?symbol=NSE:{sym}" target="_blank"
+                         style="font-size:0.72rem;font-weight:600;color:#2563eb;text-decoration:none;
+                                background:rgba(37,99,235,0.08);border:1px solid #bfdbfe;
+                                border-radius:4px;padding:0.1rem 0.4rem;">📈 TradingView</a>
+                      <a href="https://www.nseindia.in/get-quotes/equity?symbol={sym}" target="_blank"
+                         style="font-size:0.72rem;font-weight:600;color:#2563eb;text-decoration:none;
+                                background:rgba(37,99,235,0.08);border:1px solid #bfdbfe;
+                                border-radius:4px;padding:0.1rem 0.4rem;">🏛️ NSE</a>
+                    </div>
+                  </div>
+                </div>
+                <div style="text-align:right;">
+                  <div style="font-size:1.3rem;font-weight:700;color:{pct_color};">{metric_fmt.format(p["metric"])}</div>
+                  <div style="font-size:0.8rem;color:{label_c};">{_html.escape(str(p.get("detail") or ""))}</div>
+                </div>
+              </div>
+            </div>
+            """, unsafe_allow_html=True)
+
+    if must_buy:
+        best = picks[0]
+        sym = _html.escape(str(best["symbol"]))
+        mb_bg = "#052e16" if dark else "#f0fdf4"
+        mb_border = "#16a34a"
+        mb_text = "#bbf7d0" if dark else "#14532d"
+        mb_label = "#86efac" if dark else "#15803d"
+        m_color = "#16a34a" if best["metric"] >= 0 else "#dc2626"
+        st.markdown(f"""
+<div style="background:{mb_bg};border:2px solid {mb_border};border-radius:12px;
+            padding:1rem 1.4rem;margin-bottom:1rem;">
+  <div style="font-size:1.3rem;font-weight:800;color:{mb_border};margin-bottom:0.5rem;">🥇 {_html.escape(must_title)}</div>
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.8rem;">
+    <div>
+      <div style="font-size:1.5rem;font-weight:800;color:{mb_border};">{sym}</div>
+      <div style="font-size:0.9rem;color:{mb_text};">{_html.escape(str(best.get("company") or best["symbol"]))}</div>
+    </div>
+    <div style="text-align:right;">
+      <div style="font-size:1.6rem;font-weight:800;color:{m_color};">{metric_fmt.format(best["metric"])}</div>
+      <div style="font-size:0.85rem;color:{mb_label};">{_html.escape(str(best.get("detail") or ""))}</div>
+    </div>
+  </div>
+  <div style="display:flex;gap:0.5rem;margin-top:0.75rem;padding-top:0.65rem;border-top:1px solid {mb_border}40;">
+    <a href="https://www.tradingview.com/chart/?symbol=NSE:{sym}" target="_blank"
+       style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;font-weight:600;
+              color:{mb_border};background:rgba(255,255,255,0.4);border:1px solid {mb_border};
+              border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">📈 TradingView</a>
+    <a href="https://www.nseindia.in/get-quotes/equity?symbol={sym}" target="_blank"
+       style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;font-weight:600;
+              color:{mb_border};background:rgba(255,255,255,0.4);border:1px solid {mb_border};
+              border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">🏛️ NSE</a>
+  </div>
+</div>
+""", unsafe_allow_html=True)
+
+
+def _near_52w_low_picks(rows: list, k: dict, n: int = 5) -> list:
+    """Top picks for the stock strategies (Guru Magic BOX, Peace Of Mind, REIT & InvIT): the instruments trading
+    closest to their 52-week low, ranked by (price - 52W low) / 52W low. `k` maps field names to the row keys."""
+    picks = []
+    for d in rows:
+        price, low = d.get(k["price"]), d.get(k["low"])
+        try:
+            price, low = float(price), float(low)
+        except (TypeError, ValueError):
+            continue
+        if not (price > 0 and low > 0):
+            continue
+        low_d = str(d.get(k["low_date"]) or "")[:10]
+        picks.append({
+            "symbol": d.get(k["symbol"]) or "", "company": d.get(k["company"]) or "",
+            "price": price, "prev_close": d.get(k["prev_close"]),
+            "metric": round((price - low) / low * 100, 2),
+            "detail": f"₹{price:,.2f} · 52W Low ₹{low:,.2f}" + (f" ({low_d})" if low_d else "")
+                      + (f" · {str(d.get(k['as_of']))[:10]}" if d.get(k.get("as_of")) else ""),
+        })
+    picks.sort(key=lambda p: p["metric"])
+    return picks[:n]
+
+
+GURU_MAGIC_PICK_KEYS = {"symbol": "symbol", "company": "company_name", "price": "current_price", "prev_close": "prev_close",
+                        "low": "week52_low", "low_date": "week52_low_date", "as_of": "ref_date"}
+REIT_PICK_KEYS = {"symbol": "Symbol", "company": "Company Name", "price": "Current Price", "prev_close": "Previous Close",
+                  "low": "52W Low", "low_date": "52W Low Date", "as_of": "Current Date"}
+
+
 def _render_etf_dma_table(data: list, prefix: str = "etf_dma") -> None:
     """Main 20-DMA table for ETFs + collapsible suggestions panel (top 10 cheapest)."""
     dark    = st.session_state.get("dark_mode", False)
@@ -11793,162 +11942,27 @@ def _render_etf_dma_table(data: list, prefix: str = "etf_dma") -> None:
         except Exception:
             pass
 
-    # ── Suggestions — top 3 table + collapsible best-pick cards ────────────────
-    ranked = sorted(
-        [d for d in valid if d.pct_vs_dma20 is not None],
-        key=lambda x: x.pct_vs_dma20,
+    # ── Top 5 suggestions + pick cards + MUST BUY card (the same block on every current strategy) ──
+    ranked = sorted([d for d in valid if d.pct_vs_dma20 is not None], key=lambda x: x.pct_vs_dma20)
+    picks = []
+    for d in ranked[:5]:
+        ts = d.nse_live_time if d.price_source == "NSE Live" else (d.ref_date or "—")
+        diff = d.price_vs_dma20 or 0
+        picks.append({
+            "symbol": d.symbol, "company": d.company_name or d.symbol, "price": d.current_price,
+            "prev_close": d.prev_close, "metric": d.pct_vs_dma20,
+            "detail": f"₹{d.current_price:,.2f} · 20 DMA ₹{(d.dma20 or 0):,.2f} · Diff {diff:+.2f} · {ts}",
+        })
+    _render_top_picks(
+        picks, key=f"{prefix}_top5", dark=dark,
+        title="Top 5 Suggestions — Best Value ETF Picks (Most Below 20 DMA)",
+        metric_label="% vs 20 DMA",
+        blurb=("ETFs trading furthest <b>below</b> their 20-day moving average — ranked by largest negative % gap, "
+               "indicating the best potential for a mean-reversion bounce."),
+        cards_title="Best Value ETF Pick Cards (Most Below 20 DMA)",
+        must_title="MUST BUY — Best Value ETF Pick (Most Below 20 DMA)",
+        must_buy=bool(picks) and picks[0]["metric"] < 0,          # only when the best pick really is below its DMA
     )
-    top3 = ranked[:3]
-    top2 = ranked[:2]
-
-    if len(ranked) >= 2:
-        st.markdown("**💡 Top 3 Suggestions — Best Value ETF Picks (Most Below 20 DMA)**")
-        sug_rows = [
-            {
-                "Rank":          i + 1,
-                "% vs 20 DMA":   top3[i].pct_vs_dma20,
-                "Symbol":        top3[i].symbol,
-                "Company Name":  top3[i].company_name or top3[i].symbol,
-                "Current Price": top3[i].current_price,
-                "Prev Close":    top3[i].prev_close if top3[i].prev_close is not None else float("nan"),
-                "% Day Change":  (
-                    round((top3[i].current_price - top3[i].prev_close) / top3[i].prev_close * 100, 2)
-                    if (top3[i].current_price and top3[i].prev_close) else float("nan")
-                ),
-            }
-            for i in range(len(top3))
-        ]
-        sdf = pd.DataFrame(sug_rows)
-        for _c in ["Prev Close", "% Day Change", "Current Price"]:
-            if _c in sdf.columns:
-                sdf[_c] = pd.to_numeric(sdf[_c], errors="coerce")
-
-        def _etf_color_pct_day(col):
-            return [
-                f"color: {'#dc2626' if (pd.notna(v) and v < 0) else '#16a34a'}; font-weight: 700"
-                if pd.notna(v) else ""
-                for v in col
-            ]
-
-        styled_sdf = (
-            sdf.style
-            .format({
-                "% vs 20 DMA":   "{:+.2f}%",
-                "Current Price": "₹{:.2f}",
-                "Prev Close":    lambda v: f"₹{v:.2f}" if pd.notna(v) else "—",
-                "% Day Change":  lambda v: f"{v:+.2f}%" if pd.notna(v) else "—",
-            }, na_rep="—")
-            .apply(_etf_color_pct_day, subset=["% Day Change"])
-        )
-        st.dataframe(styled_sdf, hide_index=True, use_container_width=True)
-
-        with st.expander("💡 Best Value ETF Pick Cards (Most Below 20 DMA)", expanded=True):
-            st.markdown(
-                "<p style='color:gray;font-size:0.85rem;margin-bottom:0.8rem;'>"
-                "ETFs trading furthest <b>below</b> their 20-day moving average — "
-                "ranked by largest negative % gap, indicating the best potential for a mean-reversion bounce.</p>",
-                unsafe_allow_html=True,
-            )
-            for rank, d in enumerate(top2, start=1):
-                pct  = d.pct_vs_dma20 or 0
-                diff = d.price_vs_dma20 or 0
-                pct_color  = "#16a34a" if pct >= 0 else "#dc2626"
-                pct_sign   = "+" if pct >= 0 else ""
-                diff_sign  = "+" if diff >= 0 else ""
-                medal      = ["🥇", "🥈"][rank - 1]
-                card_bg    = "#161b22" if dark else "#ffffff"
-                border_c   = "#30363d" if dark else "#dde3ec"
-                val_c      = "#c9d1d9" if dark else "#111827"
-                label_c    = "#8b949e" if dark else "#6b7280"
-                st.markdown(f"""
-                <div style="background:{card_bg};border:1px solid {border_c};border-radius:12px;
-                            padding:0.9rem 1.2rem;margin-bottom:0.5rem;">
-                  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
-                    <div style="display:flex;align-items:center;gap:0.8rem;">
-                      <span style="font-size:1.5rem;">{medal}</span>
-                      <div>
-                        <div style="font-size:1rem;font-weight:700;color:{val_c};">{d.symbol}</div>
-                        <div style="font-size:0.8rem;color:{label_c};">{d.company_name or d.symbol}</div>
-                        <div style="display:flex;gap:0.35rem;margin-top:0.25rem;">
-                          <a href="https://www.tradingview.com/chart/?symbol=NSE:{d.symbol}" target="_blank"
-                             style="font-size:0.72rem;font-weight:600;color:#2563eb;text-decoration:none;
-                                    background:rgba(37,99,235,0.08);border:1px solid #bfdbfe;
-                                    border-radius:4px;padding:0.1rem 0.4rem;">📈 TradingView</a>
-                          <a href="https://www.nseindia.in/get-quotes/equity?symbol={d.symbol}" target="_blank"
-                             style="font-size:0.72rem;font-weight:600;color:#2563eb;text-decoration:none;
-                                    background:rgba(37,99,235,0.08);border:1px solid #bfdbfe;
-                                    border-radius:4px;padding:0.1rem 0.4rem;">🏛️ NSE</a>
-                        </div>
-                      </div>
-                    </div>
-                    <div style="text-align:right;">
-                      <div style="font-size:1.3rem;font-weight:700;color:{pct_color};">
-                        {pct_sign}{pct:.2f}%
-                      </div>
-                      <div style="font-size:0.8rem;color:{label_c};">
-                        ₹{d.current_price:,.2f} &nbsp;·&nbsp; 20 DMA ₹{d.dma20:,.2f}
-                        &nbsp;·&nbsp; Diff {diff_sign}{diff:.2f}
-                        &nbsp;·&nbsp; {d.nse_live_time if d.price_source == "NSE Live" else (d.ref_date or "—")}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-                """, unsafe_allow_html=True)
-
-    # ── 🥇 MUST BUY card ─────────────────────────────────────────────────────
-    ranked_all = sorted(
-        [d for d in valid if d.pct_vs_dma20 is not None],
-        key=lambda x: x.pct_vs_dma20,
-    )
-    if ranked_all:
-        best = ranked_all[0]
-        if best.pct_vs_dma20 < 0:
-            mb_bg     = "#052e16" if dark else "#f0fdf4"
-            mb_border = "#16a34a"
-            mb_text   = "#bbf7d0" if dark else "#14532d"
-            mb_label  = "#86efac" if dark else "#15803d"
-            diff_str  = f"{best.price_vs_dma20:+.2f}" if best.price_vs_dma20 is not None else "—"
-            ts_str    = (best.nse_live_time
-                         if best.price_source == "NSE Live"
-                         else (best.ref_date or "—"))
-            st.markdown(
-                f"""
-<div style="background:{mb_bg};border:2px solid {mb_border};border-radius:12px;
-            padding:1rem 1.4rem;margin-bottom:1rem;">
-  <div style="font-size:1.3rem;font-weight:800;color:{mb_border};margin-bottom:0.5rem;">
-    🥇 MUST BUY — Best Value ETF Pick (Most Below 20 DMA)
-  </div>
-  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.8rem;">
-    <div>
-      <div style="font-size:1.5rem;font-weight:800;color:{mb_border};">{best.symbol}</div>
-      <div style="font-size:0.9rem;color:{mb_text};">{best.company_name or best.symbol}</div>
-    </div>
-    <div style="text-align:right;">
-      <div style="font-size:1.6rem;font-weight:800;color:#dc2626;">{best.pct_vs_dma20:+.2f}%</div>
-      <div style="font-size:0.85rem;color:{mb_label};">
-        Price ₹{best.current_price:,.2f} &nbsp;·&nbsp; 20 DMA ₹{best.dma20:,.2f}
-        &nbsp;·&nbsp; Diff {diff_str} &nbsp;·&nbsp; {ts_str}
-      </div>
-    </div>
-  </div>
-  <div style="display:flex;gap:0.5rem;margin-top:0.75rem;padding-top:0.65rem;border-top:1px solid {mb_border}40;">
-    <a href="https://www.tradingview.com/chart/?symbol=NSE:{best.symbol}" target="_blank"
-       style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;font-weight:600;
-              color:{mb_border};background:rgba(255,255,255,0.4);border:1px solid {mb_border};
-              border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
-      📈 TradingView
-    </a>
-    <a href="https://www.nseindia.in/get-quotes/equity?symbol={best.symbol}" target="_blank"
-       style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;font-weight:600;
-              color:{mb_border};background:rgba(255,255,255,0.4);border:1px solid {mb_border};
-              border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">
-      🏛️ NSE
-    </a>
-  </div>
-</div>
-""",
-                unsafe_allow_html=True,
-            )
 
     # ── Main data table ───────────────────────────────────────────────────────
     rows = []
@@ -12937,6 +12951,18 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 GURU Magic 
                 )
 
         st.markdown("---")
+
+        # ── Top 5 suggestions: the instruments closest to their 52-week low ──
+        _render_top_picks(
+            _near_52w_low_picks(valid, GURU_MAGIC_PICK_KEYS), key=f"{prefix}_top5", dark=dark,
+            title=f"Top 5 Suggestions — Best Value Picks (Closest to 52-Week Low) · {label}",
+            metric_label="% from 52W Low",
+            blurb=(f"{label} instruments trading closest to their <b>52-week low</b> — ranked by the smallest "
+                   "% gap above the low, indicating the best value entry near the bottom of the range."),
+            cards_title="Best Value Pick Cards (Closest to 52-Week Low)",
+            must_title="TOP PICK — Closest to 52-Week Low",
+            metric_fmt="{:.2f}%",
+        )
 
         # Results table (collapsible)
         with st.expander(f"📊 {label} Screener Results ({len(data)} stocks)", expanded=True):
@@ -14324,6 +14350,18 @@ def _render_reit_invit_tracker():
                 )
 
         st.markdown("---")
+
+        # ── Top 5 suggestions: the REITs / InvITs closest to their 52-week low ──
+        _render_top_picks(
+            _near_52w_low_picks(valid, REIT_PICK_KEYS), key="reit_top5", dark=dark,
+            title="Top 5 Suggestions — Best Value Picks (Closest to 52-Week Low) · REIT & InvIT",
+            metric_label="% from 52W Low",
+            blurb=("REITs and InvITs trading closest to their <b>52-week low</b> — ranked by the smallest "
+                   "% gap above the low, indicating the best value entry near the bottom of the range."),
+            cards_title="Best Value Pick Cards (Closest to 52-Week Low)",
+            must_title="TOP PICK — Closest to 52-Week Low",
+            metric_fmt="{:.2f}%",
+        )
 
         # ── Results table ─────────────────────────────────────────────────────
         with st.expander(f"📊 REIT & InvIT Results ({len(data)} instruments)", expanded=True):
