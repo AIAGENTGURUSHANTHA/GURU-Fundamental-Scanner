@@ -19,6 +19,7 @@ import pandas as pd
 import requests
 import streamlit as st
 
+from src.data import last_session as _last_session
 from src.data import weeks as _weeks
 
 BHAVCOPY_URL = (
@@ -527,6 +528,15 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
     rows, failed = [], []
     pw_start, pw_end = _get_prev_week_range(ref_date)   # same week rule as the Guru Magic tabs
 
+    # --- Step 0a: official NSE close of the last session for every symbol (one MCP session) ---
+    # After the close the quote API's "last price" is the last TRADE, not NSE's official close
+    # (CAPINVIT 80.80 vs 80.51); the official bar is what every other tab shows.
+    if not _market_open_now():
+        try:
+            _last_session.prefetch([s.strip().upper() for s in symbols])
+        except Exception:
+            pass
+
     # --- Step 0: Bulk Yahoo Finance pre-fetch (single API call, all symbols) ---
     _yf_cache = _fetch_yfinance_bulk([s.strip().upper() for s in symbols])
 
@@ -632,11 +642,18 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
         if _q52w and _q52w.get("wk_high") and _q52w.get("wk_low") and (_qcur or _qprev):
             cur_price  = _qcur or _qprev
             prev_close = _qprev or cur_price
+            _qtrade    = _q52w.get("trade_date")
+            if source == "NSE GetQuoteApi" and not _market_open_now():
+                _bar = _last_session.get_bar(sym)             # official close instead of the last trade
+                if _bar and _bar.get("close"):
+                    cur_price  = round(float(_bar["close"]), 2)
+                    prev_close = round(float(_bar["prev_close"]), 2) if _bar.get("prev_close") else prev_close
+                    _qtrade    = _d(_bar.get("date")) or _qtrade
             wk_high    = _q52w["wk_high"]
             wk_high_d  = _q52w["wk_high_d"]
             wk_low     = _q52w["wk_low"]
             wk_low_d   = _q52w["wk_low_d"]
-            trade_date = _q52w.get("trade_date") or today
+            trade_date = _qtrade or today
         else:
             # LAST RESORT: equity_history (nsepython)
             eq_df = None

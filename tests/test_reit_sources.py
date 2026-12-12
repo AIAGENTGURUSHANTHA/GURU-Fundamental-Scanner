@@ -87,6 +87,27 @@ def test_a_symbol_the_mcp_does_not_know_still_comes_from_the_quote_api():
     assert r["Source"] == "NSE GetQuoteApi" and r["52W Low"] == 67.0
 
 
+def test_after_the_close_a_quote_api_row_shows_the_official_close_not_the_last_trade():
+    """BAGMANE: the MCP has no history for it (so the quote API supplies the 52-week figures) but it does have
+    the official close; the quote API's lastPrice (107.90) is the last trade, not the close (107.81)."""
+    from src.data import last_session
+    bar = {"symbol": SYM, "date": "2026-12-11", "open": 107.45, "high": 107.9, "low": 106.61, "close": 107.81,
+           "prev_close": 107.19, "volume": 1}
+    quote = dict(QUOTE, cur_price=107.9, prev_close=107.0)
+    with Env(market_open=False, mcp=None, quote=quote):
+        last_session._cache[SYM] = (float("inf"), bar)
+        real, last_session._network = last_session._network, False
+        try:
+            r = rit.fetch_symbols([SYM])[0][0]
+        finally:
+            last_session._network = real
+            last_session._cache.pop(SYM, None)
+    assert r["Source"] == "NSE GetQuoteApi" and r["Current Price"] == 107.81 and r["Previous Close"] == 107.19
+    assert r["52W Low"] == 67.0                                  # the 52-week figures still come from the quote API
+    with Env(market_open=True, mcp=None, quote=quote):            # market open: the live last price is what is wanted
+        assert rit.fetch_symbols([SYM])[0][0]["Current Price"] == 107.9
+
+
 def test_a_failed_mcp_batch_is_asked_again():
     calls = []
     with Env(market_open=False, mcp=None, quote=None):

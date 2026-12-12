@@ -294,6 +294,8 @@ def run_refresh(admin_phone: str = "", screener_user: str = "",
             if _ss:
                 _syms.update(str(r.get("symbol")).upper() for r in json.loads(_ss[0]["results_json"])
                              if isinstance(r, dict) and r.get("symbol"))
+        from src.data.reit_invit_tracker import SYMBOL_REGISTRY as _reit_reg
+        _syms.update(e["symbol"] for e in _reit_reg)          # the REIT tab uses the official close too
         last_session.prefetch(_syms, ttl=7200)
         _got = sum(1 for s in _syms if last_session.get_bar(s))
         log.info(f"Official last-session bars: {_got}/{len(_syms)} symbols"

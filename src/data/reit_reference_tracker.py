@@ -1,15 +1,18 @@
 """
 NSE REIT & InvIT Reference Tracker — exact replica of the reference app logic.
 
-Data source: NSE bhavcopy archives ONLY.
+Data source: NSE bhavcopy archives, topped up with NSE's official last session.
   URL: nsearchives.nseindia.com/products/content/sec_bhavdata_full_DDMMYYYY.csv
 
 Logic:
   1. Download ~260 daily bhavcopy files for the past year (5 threads, no retry)
   2. Filter to Series RR (REIT) and IV (InvIT)
-  3. 52W High/Low from idxmax/idxmin on full year dataset
-  4. Zone: 52W Low date more recent → GREEN; 52W High date more recent → RED
-  5. Prev Week: prior calendar week Mon–Fri (High + Low)
+  3. If the (cached) bhavcopy is a session behind, add NSE's official bar for the latest completed
+     session from the NSE MCP (src/data/last_session.py) -- same source as every other tab
+  4. 52W High/Low: NSE's published figures (quote API); else idxmax/idxmin on the full year dataset
+  5. Zone: 52W Low date more recent → GREEN; 52W High date more recent → RED
+  6. Prev Week: the most recently completed Mon–Fri week (High + Low), the same rule as every
+     Guru Magic tab (src/data/weeks.py): on a weekend that is the week that just ended
 
 Cached 20 hours. Click Refresh to force re-download.
 """
@@ -21,6 +24,9 @@ from datetime import datetime, timedelta, date, timezone
 import pandas as pd
 import requests
 import streamlit as st
+
+from src.data import last_session as _last_session
+from src.data import weeks as _weeks
 
 # ----------------------------------------------------------------- constants
 _BHAVCOPY_URL = (
@@ -87,10 +93,34 @@ def get_zone(low_date, high_date):
 
 
 def _prev_week_range(today):
-    this_monday = today - timedelta(days=today.weekday())
-    prev_monday = this_monday - timedelta(days=7)
-    prev_friday = prev_monday + timedelta(days=4)
-    return prev_monday, prev_friday
+    """(Mon, Fri) of the most recently completed trading week (shared rule: src/data/weeks.py)."""
+    return _weeks.prev_week_bounds(today)
+
+
+def _with_official_bar(sym_all: pd.DataFrame, sym: str) -> tuple:
+    """(rows, topped_up). Append NSE's official bar for the latest completed session when the bhavcopy
+    ends before it -- the bhavcopy download is cached for 20 h and is published late in the evening, so the
+    table could otherwise show the previous session's close with no warning."""
+    if sym_all.empty:
+        return sym_all, False
+    try:
+        bar = _last_session.get_bar(sym)
+        if not bar:
+            return sym_all, False
+        bar_day = date.fromisoformat(str(bar["date"])[:10])
+        if sym_all["_date"].max() >= bar_day:
+            return sym_all, False
+        close = float(bar["close"])
+        def _f(k):
+            v = bar.get(k)
+            return float(v) if v is not None else close
+        row = {"SYMBOL": sym, "SERIES": sym_all["SERIES"].iloc[-1], "OPEN_PRICE": _f("open"),
+               "HIGH_PRICE": _f("high"), "LOW_PRICE": _f("low"), "CLOSE_PRICE": close,
+               "PREV_CLOSE": float(bar["prev_close"]) if bar.get("prev_close") else float(sym_all["CLOSE_PRICE"].iloc[-1]),
+               "_date": bar_day}
+        return pd.concat([sym_all, pd.DataFrame([row])], ignore_index=True), True
+    except Exception:
+        return sym_all, False
 
 
 def make_row(symbol, company_name, kind,
@@ -182,7 +212,7 @@ def _fetch_one_bhavcopy(d: date):
 
 def _get_nse_52w(sym: str, series: str) -> dict | None:
     """
-    Fetch 52W High/Low value AND date from NSE's GetQuoteApi.
+    Fetch 52W High/Low value AND date from NSE's GetQuoteApi (NSE only; no Yahoo fallback).
     Returns {'wk_high', 'wk_high_d', 'wk_low', 'wk_low_d'} or None.
     """
     def _sf(v):
@@ -273,31 +303,7 @@ def _get_nse_52w(sym: str, series: str) -> dict | None:
             except Exception:
                 pass
 
-    # ── Attempt 3: Yahoo Finance (1y daily OHLC → exact 52W High/Low + dates) ─
-    # Reliable cloud fallback when both NSE API endpoints are blocked.
-    try:
-        import yfinance as _yf
-        _t3   = _yf.Ticker(f"{sym}.NS")
-        _h3   = _t3.history(period="1y", auto_adjust=False)
-        if not _h3.empty:
-            _h3 = _h3.dropna(subset=["Close"])
-        if not _h3.empty:
-            _hi_idx = _h3["High"].idxmax()
-            _lo_idx = _h3["Low"].idxmin()
-            wh3   = round(float(_h3.loc[_hi_idx, "High"]), 2)
-            wl3   = round(float(_h3.loc[_lo_idx, "Low"]),  2)
-            wh3_d = _hi_idx.date() if hasattr(_hi_idx, "date") else None
-            wl3_d = _lo_idx.date() if hasattr(_lo_idx, "date") else None
-            cur3  = round(float(_h3.iloc[-1]["Close"]), 2)
-            prev3 = round(float(_h3.iloc[-2]["Close"]), 2) if len(_h3) > 1 else cur3
-            return {
-                "wk_high":    wh3,  "wk_high_d": wh3_d,
-                "wk_low":     wl3,  "wk_low_d":  wl3_d,
-                "cur_price":  cur3, "prev_close": prev3,
-            }
-    except Exception:
-        pass
-
+    # NSE only: a Yahoo/BSE history must never pass as NSE data (it once gave a one-day "52-week" range)
     return None
 
 
@@ -383,6 +389,10 @@ def fetch_all_ref(use_demo: bool, on_progress) -> tuple:
     pw_start, pw_end = _prev_week_range(today)
     rows, failed = [], []
     total = len(SYMBOL_REGISTRY)
+    try:                                           # one MCP session for every symbol (fails soft)
+        _last_session.prefetch([e["symbol"] for e in SYMBOL_REGISTRY])
+    except Exception:
+        pass
 
     for i, entry in enumerate(SYMBOL_REGISTRY, start=1):
         sym, company, kind = entry["symbol"], entry["name"], entry["type"]
@@ -390,6 +400,7 @@ def fetch_all_ref(use_demo: bool, on_progress) -> tuple:
 
         sym_all = all_data[all_data["SYMBOL"] == sym]
         series_order = ["RR", "IV"] if kind == "REIT" else ["IV", "RR"]
+        sym_all, _topped = _with_official_bar(sym_all, sym)
 
         if sym_all.empty:
             # Bhavcopy has no data for this symbol — try GetQuoteApi for all data
@@ -439,11 +450,13 @@ def fetch_all_ref(use_demo: bool, on_progress) -> tuple:
             if _q52w:
                 break
 
+        _source = "NSE Bhavcopy" + (" + MCP close" if _topped else "")
         if _q52w:
             wk_high   = _q52w["wk_high"]
             wk_high_d = _q52w["wk_high_d"]
             wk_low    = _q52w["wk_low"]
             wk_low_d  = _q52w["wk_low_d"]
+            _source  += " + quote API"                 # 52W figures are NSE's published ones
         else:
             # Fallback A: equity_history CH_52WEEK values
             eq_df = None
@@ -539,7 +552,7 @@ def fetch_all_ref(use_demo: bool, on_progress) -> tuple:
             sym, company, kind,
             open_price, prev_close, cur_price,
             wk_low, wk_low_d, wk_high, wk_high_d,
-            "NSE Bhavcopy", trade_date,
+            _source, trade_date,
             pw_high=pw_high, pw_high_date=pw_high_date,
             pw_low=pw_low,   pw_low_date=pw_low_date,
         ))
