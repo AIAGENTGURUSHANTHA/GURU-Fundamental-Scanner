@@ -15,6 +15,7 @@ import requests
 
 _BASES  = ("www.nseindia.in", "www.nseindia.com")
 _SERIES = ("EQ", "BE", "BZ", "SM", "ST")
+_SERIES_REIT = ("RR", "IV", "IL")      # REIT / InvIT series on NSE
 _HDR = {
     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                    "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"),
@@ -60,12 +61,13 @@ def _session(base: str) -> requests.Session:
     return s
 
 
-def fetch_one(symbol: str) -> Optional[dict]:
-    """Official 52-week figures for one equity symbol, or None when unavailable."""
+def fetch_one(symbol: str, series_list=None) -> Optional[dict]:
+    """Official 52-week figures for one symbol, or None when unavailable.
+    `series_list` defaults to the equity series; pass _SERIES_REIT for REITs / InvITs."""
     sym = symbol.strip().upper()
     for base in _BASES:
         s = _session(base)
-        for series in _SERIES:
+        for series in (series_list or _SERIES):
             try:
                 r = s.get(
                     f"https://{base}/api/NextApi/apiClient/GetQuoteApi"
@@ -110,6 +112,26 @@ def preload(symbols: Iterable[str]) -> int:
 
 def clear_preload() -> None:
     _PRELOADED.clear()
+
+
+def fetch_official_52w_reit(symbols: Iterable[str]) -> Dict[str, dict]:
+    """Official figures for REIT / InvIT symbols (never raises). Used by the nightly verification."""
+    syms = list(dict.fromkeys(s.strip().upper() for s in symbols if s))
+    out: Dict[str, dict] = {}
+    for pause in (0, 5, 15, 30):
+        todo = [s for s in syms if s not in out]
+        if not todo:
+            break
+        if pause:
+            time.sleep(pause)
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+                for sym, res in zip(todo, ex.map(lambda x: fetch_one(x, _SERIES_REIT), todo)):
+                    if res:
+                        out[sym] = res
+        except Exception:
+            pass
+    return out
 
 
 def fetch_official_52w(symbols: Iterable[str], workers: int = 6, pauses=(0, 3, 8),

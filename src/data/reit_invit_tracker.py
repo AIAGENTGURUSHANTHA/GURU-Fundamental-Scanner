@@ -82,9 +82,19 @@ def _get_prev_week_range(ref_date: date):
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 
+# A Yahoo history is only trusted as a "52-week" range when it really spans about a year of sessions.
+# (CAPINVIT's thin Yahoo/BSE history produced a 52W low/high that was just ONE day's range.)
+_MIN_YF_ROWS = 200
+
 
 def _now_ist() -> datetime:
     return datetime.now(_IST)
+
+
+def _market_open_now() -> bool:
+    """NSE normal market hours (Mon-Fri 09:15-15:30 IST): live quotes are then worth asking for."""
+    n = _now_ist()
+    return n.weekday() < 5 and (9, 15) <= (n.hour, n.minute) <= (15, 30)
 
 
 def _today_ist() -> date:
@@ -194,7 +204,7 @@ def _get_nse_52w(sym: str, series: str) -> dict | None:
     """
     Fetch 52W High/Low + current price from NSE.
 
-    Two endpoints tried in order per domain:
+    NSE only. Two endpoints tried in order per domain:
       1. GetQuoteApi  — returns yearHigh/yearLow/yearHightDt/yearLowDt
       2. quote-equity — returns weekHighLow.max/min/maxDate/minDate (fallback)
     Both tried on nseindia.in first, then nseindia.com.
@@ -288,30 +298,7 @@ def _get_nse_52w(sym: str, series: str) -> dict | None:
             except Exception:
                 pass
 
-    # ── Attempt 3: Yahoo Finance per-symbol (last resort if bulk pre-fetch missed this sym) ─
-    try:
-        import yfinance as _yf
-        _t3   = _yf.Ticker(f"{sym}.NS")
-        _h3   = _t3.history(period="1y", auto_adjust=False)
-        if not _h3.empty:
-            _h3 = _h3.dropna(subset=["Close"])
-        if not _h3.empty:
-            _hi_idx = _h3["High"].idxmax()
-            _lo_idx = _h3["Low"].idxmin()
-            wh3   = round(float(_h3.loc[_hi_idx, "High"]), 2)
-            wl3   = round(float(_h3.loc[_lo_idx, "Low"]),  2)
-            wh3_d = _hi_idx.date() if hasattr(_hi_idx, "date") else None
-            wl3_d = _lo_idx.date() if hasattr(_lo_idx, "date") else None
-            cur3  = round(float(_h3.iloc[-1]["Close"]), 2)
-            prev3 = round(float(_h3.iloc[-2]["Close"]), 2) if len(_h3) > 1 else cur3
-            return {
-                "wk_high":    wh3,  "wk_high_d": wh3_d,
-                "wk_low":     wl3,  "wk_low_d":  wl3_d,
-                "cur_price":  cur3, "prev_close": prev3,
-            }
-    except Exception:
-        pass
-
+    # NSE only: a Yahoo/BSE result must never pass as NSE data (callers decide on a validated Yahoo fallback)
     return None
 
 
@@ -463,6 +450,8 @@ def _fetch_yfinance_bulk(symbols: list) -> dict:
                 df = df.dropna(subset=["Close"])
                 if df.empty or "High" not in df.columns or "Low" not in df.columns:
                     continue
+                if len(df) < _MIN_YF_ROWS:        # too thin to be a 52-week range
+                    continue
                 hi_idx = df["High"].idxmax()
                 lo_idx = df["Low"].idxmin()
                 result[sym] = {
@@ -479,17 +468,18 @@ def _fetch_yfinance_bulk(symbols: list) -> dict:
     except Exception:
         pass
 
-    # Per-symbol fallback for anything the bulk call missed — try .NS then .BO
+    # Per-symbol fallback for anything the bulk call missed -- NSE ticker (.NS) only: BSE (.BO) prices are not
+    # NSE prices, and its history can be a handful of days
     missing = [s for s in symbols if s.strip().upper() not in result]
     if missing:
         def _single(sym):
             try:
                 import yfinance as _yf2
-                for _sfx in (".NS", ".BO"):
+                for _sfx in (".NS",):
                     h = _yf2.Ticker(f"{sym}{_sfx}").history(period="1y", auto_adjust=False)
                     if not h.empty:
                         h = h.dropna(subset=["Close"])
-                        if h.empty:
+                        if len(h) < _MIN_YF_ROWS:
                             continue
                         hi_idx = h["High"].idxmax()
                         lo_idx = h["Low"].idxmin()
@@ -559,9 +549,17 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
     try:
         from src.data.nse_mcp import fetch_darvas_bundle, mcp_eligible
         if mcp_eligible(ref_date):
-            _mcp = fetch_darvas_bundle([s.strip().upper() for s in symbols], _cal_today)
+            _want = [s.strip().upper() for s in symbols]
+            _mcp = dict(fetch_darvas_bundle(_want, _cal_today))
+            for _pass in range(2):            # the MCP errors in bursts: ask again for the ones it skipped
+                _missing = [x for x in _want if x not in _mcp]
+                if len(_missing) <= max(1, len(_want) // 10):      # a new listing it does not know is fine
+                    break
+                import time as _time
+                _time.sleep(4)
+                _mcp.update(fetch_darvas_bundle(_missing, _cal_today))
     except Exception:
-        _mcp = {}
+        _mcp = _mcp if isinstance(_mcp, dict) else {}
 
     # --- Step 2: Fetch each symbol using GetQuoteApi (primary) in parallel ---
     def _fetch_one(sym: str) -> dict | None:
@@ -570,14 +568,22 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
 
         _m = _mcp.get(sym)
 
-        def _mcp_row():
+        def _mcp_row(official=None):
+            """Row from the MCP (official last-session close, prev-week high). The 52-week figures are NSE's
+            published ones when the quote API answered (they are what nseindia.com shows -- a high rebuilt from
+            daily bars can differ by a few paise); otherwise the MCP's own history figures."""
+            if official:
+                lo, lo_d, hi, hi_d = official["wk_low"], official["wk_low_d"], official["wk_high"], official["wk_high_d"]
+                src = "NSE MCP + quote API"
+            else:
+                lo, lo_d, hi, hi_d = _m["week52_low"], _d(_m["week52_low_date"]), _m["week52_high"], _d(_m["week52_high_date"])
+                src = "NSE MCP"
             return make_row(
                 sym, company, kind,
                 _m["prev_close"] or _m["current_price"], _m["current_price"],
-                _m["week52_low"],  _d(_m["week52_low_date"]),
-                _m["week52_high"], _d(_m["week52_high_date"]),
+                lo, lo_d, hi, hi_d,
                 _m["prev_week_high"], _d(_m["prev_week_high_date"]),
-                "NSE MCP", _d(_m["ref_date"]) or today,
+                src, _d(_m["ref_date"]) or today,
             )
 
         # Use user-provided series from uploaded file when available
@@ -589,7 +595,20 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
         else:
             series_order = ["IV", "RR"]
 
-        # PRIMARY: NSE GetQuoteApi for all symbols (correct 52W High/Low with dates)
+        # PRIMARY (market closed): the official NSE MCP -- the exchange's own last-session close and 52-week
+        # figures, the same source as every Guru Magic tab. While the market is open the live quote API is
+        # asked first (the MCP only has completed sessions) and the MCP backs it up.
+        _m_ok = bool(_m and _m.get("week52_low") and _m.get("week52_high") and _m.get("current_price"))
+        if _m_ok and not _market_open_now():
+            _off = None
+            for _ser in series_order:
+                _off = _get_nse_52w(sym, _ser)
+                if _off and _off.get("wk_high") and _off.get("wk_low") and _off.get("wk_high_d") and _off.get("wk_low_d"):
+                    break
+                _off = None
+            return _mcp_row(_off)
+
+        # NSE GetQuoteApi (live prices during market hours, and symbols the MCP does not know)
         _q52w  = None
         source = "NSE GetQuoteApi"
         for _ser in series_order:
@@ -598,7 +617,7 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
                 break
 
         # FALLBACK 1: official NSE MCP (GetQuoteApi unavailable for this symbol)
-        if not _q52w and _m:
+        if not _q52w and _m_ok:
             return _mcp_row()
 
         # FALLBACK 2: pre-fetched Yahoo Finance cache when NSE is unavailable

@@ -17,22 +17,30 @@ SCAN_TYPES = ("darvas", "darvas_nn50", "khazana", "gold_silver")
 TOLERANCE  = 0.011          # rupees: official figures are 2-decimal
 
 
-def check(rows, official):
-    """Return (n_compared, [problem strings]) for saved rows vs official dict."""
+# the REIT / InvIT scan stores its figures under display names
+REIT_KEYS = {"sym": "Symbol", "week52_high": "52W High", "week52_low": "52W Low",
+             "week52_high_date": "52W High Date", "week52_low_date": "52W Low Date"}
+DARVAS_KEYS = {k: k for k in ("week52_high", "week52_low", "week52_high_date", "week52_low_date")} | {"sym": "symbol"}
+
+
+def check(rows, official, keys=None):
+    """Return (n_compared, [problem strings]) for saved rows vs official dict.
+    `keys` maps the field names used below to the names stored in the rows (default: Guru Magic rows)."""
+    keys = keys or DARVAS_KEYS
     problems, compared = [], 0
     for r in rows:
-        sym = (r.get("symbol") or "").upper()
+        sym = (r.get(keys["sym"]) or "").upper()
         off = official.get(sym)
         if not sym or r.get("error") or not off:
             continue
         compared += 1
         diffs = []
         for k in ("week52_high", "week52_low"):
-            if r.get(k) is None or abs(float(r[k]) - off[k]) > TOLERANCE:
-                diffs.append(f"{k} saved {r.get(k)} vs NSE {off[k]}")
+            if r.get(keys[k]) is None or abs(float(r[keys[k]]) - off[k]) > TOLERANCE:
+                diffs.append(f"{k} saved {r.get(keys[k])} vs NSE {off[k]}")
         for k in ("week52_high_date", "week52_low_date"):
-            if str(r.get(k)) != off[k]:
-                diffs.append(f"{k} saved {r.get(k)} vs NSE {off[k]}")
+            if str(r.get(keys[k]))[:10] != off[k]:
+                diffs.append(f"{k} saved {r.get(keys[k])} vs NSE {off[k]}")
         if diffs:
             problems.append(f"{sym}: " + "; ".join(diffs))
     return compared, problems
@@ -73,6 +81,27 @@ def main() -> int:
         total_problems += len(problems)
         if rows and len(official) < len(rows) * 0.5:
             inconclusive.append(f"{scan_type}: NSE answered only {len(official)}/{len(rows)} symbols")
+
+    # REIT & InvIT scan (this is the check that would have caught a Yahoo/BSE one-day "52-week" range)
+    from src.data.nse_quote import fetch_official_52w_reit
+    for who, phone in (("admin", admin),):
+        sessions = db.get_scan_sessions(phone, limit=1, scan_type="reit")
+        if not sessions:
+            print("[reit] no saved scan - skipped")
+            continue
+        rows = json.loads(sessions[0]["results_json"])
+        syms = [r.get("Symbol") for r in rows if r.get("Symbol")]
+        official = fetch_official_52w_reit(syms)
+        compared, problems = check(rows, official, REIT_KEYS)
+        print(f"[reit] '{sessions[0]['scan_name']}': {len(rows)} rows, {len(official)} answered by NSE, "
+              f"{compared} compared, {len(problems)} mismatched")
+        for p in problems:
+            print("   MISMATCH", p)
+        total_problems += len(problems)
+        srcs = sorted({str(r.get("Source")) for r in rows})
+        print(f"   row sources: {', '.join(srcs)}")
+        if rows and len(official) < len(rows) * 0.5:
+            inconclusive.append(f"reit: NSE answered only {len(official)}/{len(rows)} symbols")
 
     for msg in inconclusive:                      # never claim "all match" when nothing was compared
         print(f"::warning::52-week check INCONCLUSIVE - {msg}")

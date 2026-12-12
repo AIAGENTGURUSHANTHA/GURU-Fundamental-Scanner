@@ -1,0 +1,183 @@
+"""Offline tests for where the REIT & InvIT tab gets its 52-week figures.  Run: python tests/test_reit_sources.py
+
+The incident: CAPINVIT showed 52W low 79.77 / high 80.85, both dated 11-Dec -- ONE day's range from Yahoo's BSE
+ticker -- while NSE and the NSE MCP both said 67.00 (27-Mar) / 81.98 (03-Dec).
+"""
+import os
+import sys
+from datetime import date
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from src.data import nse_mcp
+from src.data import reit_invit_tracker as rit
+import scripts.verify_52w as v52
+
+SYM = "CAPINVIT"
+MCP = {"week52_low": 67.0, "week52_low_date": "2026-03-27", "week52_high": 81.98, "week52_high_date": "2026-12-03",
+       "prev_close": 79.92, "current_price": 80.51, "prev_week_high": 80.94, "prev_week_high_date": "2026-12-07",
+       "ref_date": "2026-12-11"}
+QUOTE = {"wk_high": 81.98, "wk_high_d": date(2026, 12, 3), "wk_low": 67.0, "wk_low_d": date(2026, 3, 27),
+         "cur_price": 80.8, "prev_close": 79.92, "trade_date": date(2026, 12, 11)}
+
+
+class Env:
+    """Patch everything fetch_symbols reaches for, remembering which sources were asked."""
+    def __init__(self, *, market_open, mcp=None, quote=None, yahoo=None):
+        self.asked = []
+        self.keep = {}
+        self.patch = {
+            (rit, "_market_open_now"): lambda: market_open,
+            (rit, "_fetch_yfinance_bulk"): lambda syms: (self.asked.append("yahoo") or (yahoo or {})),
+            (rit, "_get_nse_52w"): lambda sym, ser: (self.asked.append("quote") or quote),
+            (rit, "_fetch_one_bhavcopy"): lambda d: None,
+            (rit, "_fetch_equity_history"): lambda *a, **k: None,
+            (nse_mcp, "fetch_darvas_bundle"): lambda syms, day, **k: (self.asked.append("mcp") or
+                                                                      ({s: dict(mcp) for s in syms} if mcp else {})),
+        }
+
+    def __enter__(self):
+        for (mod, name), fn in self.patch.items():
+            self.keep[(mod, name)] = getattr(mod, name)
+            setattr(mod, name, fn)
+        import time
+        self._sleep, time.sleep = time.sleep, (lambda *_: None)
+        return self
+
+    def __exit__(self, *exc):
+        for (mod, name), fn in self.keep.items():
+            setattr(mod, name, fn)
+        import time
+        time.sleep = self._sleep
+
+    def run(self):
+        rows, failed, _ = rit.fetch_symbols([SYM])
+        return rows, failed
+
+
+def test_market_closed_uses_the_mcp_for_prices_and_nses_published_52_week_figures():
+    off = dict(QUOTE, wk_high=82.00)                              # NSE publishes a slightly different high than daily bars give
+    with Env(market_open=False, mcp=MCP, quote=off) as e:
+        rows, failed = e.run()
+    r = rows[0]
+    assert r["Source"] == "NSE MCP + quote API" and not failed
+    assert (r["52W Low"], r["52W High"]) == (67.0, 82.0)          # NSE's own 52-week figure wins ...
+    assert r["Current Price"] == 80.51 and r["Prev Week High"] == 80.94      # ... prices / prev-week high stay the MCP's
+    assert r["52W Low Date"] == date(2026, 3, 27) and r["52W High Date"] == date(2026, 12, 3)
+
+
+def test_market_closed_with_the_quote_api_blocked_falls_back_to_the_mcps_own_52_week_figures():
+    with Env(market_open=False, mcp=MCP, quote=None) as e:
+        r = e.run()[0][0]
+    assert (r["52W Low"], r["52W High"], r["Source"]) == (67.0, 81.98, "NSE MCP")      # the CAPINVIT numbers, not 79.77/80.85
+
+
+def test_market_open_asks_the_live_quote_api_first_and_the_mcp_backs_it_up():
+    with Env(market_open=True, mcp=MCP, quote=QUOTE) as e:
+        assert e.run()[0][0]["Source"] == "NSE GetQuoteApi"
+    with Env(market_open=True, mcp=MCP, quote=None) as e:
+        assert e.run()[0][0]["Source"] == "NSE MCP"
+
+
+def test_a_symbol_the_mcp_does_not_know_still_comes_from_the_quote_api():
+    with Env(market_open=False, mcp=None, quote=QUOTE) as e:
+        r = e.run()[0][0]
+    assert r["Source"] == "NSE GetQuoteApi" and r["52W Low"] == 67.0
+
+
+def test_a_failed_mcp_batch_is_asked_again():
+    calls = []
+    with Env(market_open=False, mcp=None, quote=None):
+        answers = iter([{}, {SYM: dict(MCP)}, {}])
+        nse_mcp.fetch_darvas_bundle = lambda syms, day, **k: (calls.append(list(syms)) or next(answers))
+        syms = [SYM, "A1", "A2", "A3"]                     # >10% missing -> retry, then only the still-missing ones
+        rows, _, _ = rit.fetch_symbols(syms)
+    assert calls == [syms, syms, ["A1", "A2", "A3"]], calls
+    assert any(r["Symbol"] == SYM and r["Source"] == "NSE MCP" for r in rows)
+
+
+def test_nothing_from_nse_means_the_symbol_is_reported_failed_not_filled_with_thin_yahoo_data():
+    thin = {"wk_high": 80.85, "wk_high_d": date(2026, 12, 11), "wk_low": 79.77, "wk_low_d": date(2026, 12, 11),
+            "cur_price": 80.7, "prev_close": 80.7}
+    with Env(market_open=False, mcp=None, quote=None, yahoo={}) as e:   # the bulk helper itself rejects thin data
+        rows, failed = e.run()
+    assert rows == [] and failed == [SYM]
+    assert thin["wk_high_d"] == thin["wk_low_d"]            # (the shape of the old wrong answer, for the record)
+
+
+def _download_frame(sym, n):
+    idx = pd.bdate_range(end="2026-12-11", periods=n)
+    cols = pd.MultiIndex.from_product([[f"{sym}.NS"], ["Open", "High", "Low", "Close", "Volume"]])
+    base = np.linspace(70, 80, n)
+    return pd.DataFrame(np.column_stack([base, base + 1, base - 1, base, np.full(n, 1000.0)]), index=idx, columns=cols)
+
+
+def test_yahoo_bulk_rejects_a_history_too_short_to_be_a_year_and_accepts_a_real_one():
+    import yfinance
+    real, real_t = yfinance.download, yfinance.Ticker
+
+    class Empty:                                           # keeps the per-symbol pass offline too
+        def __init__(self, *_): pass
+        def history(self, **k): return pd.DataFrame()
+    yfinance.Ticker = Empty
+    try:
+        yfinance.download = lambda *a, **k: _download_frame(SYM, 20)
+        assert rit._fetch_yfinance_bulk([SYM]) == {}
+        yfinance.download = lambda *a, **k: _download_frame(SYM, 1)
+        assert rit._fetch_yfinance_bulk([SYM]) == {}
+        yfinance.download = lambda *a, **k: _download_frame(SYM, 245)
+        got = rit._fetch_yfinance_bulk([SYM])
+        assert SYM in got and got[SYM]["wk_low"] < got[SYM]["wk_high"]
+    finally:
+        yfinance.download, yfinance.Ticker = real, real_t
+
+
+def test_the_bse_ticker_is_never_requested_and_the_nse_lookup_never_falls_back_to_yahoo():
+    import yfinance
+    asked = []
+
+    class T:
+        def __init__(self, name): asked.append(name)
+        def history(self, **k):
+            idx = pd.bdate_range(end="2026-12-11", periods=1)
+            return pd.DataFrame({"Open": [80.2], "High": [80.85], "Low": [79.77], "Close": [80.5]}, index=idx)
+    real_t, real_dl = yfinance.Ticker, yfinance.download
+    yfinance.Ticker, yfinance.download = T, (lambda *a, **k: pd.DataFrame())
+    try:
+        assert rit._fetch_yfinance_bulk([SYM]) == {}                       # per-symbol pass: .NS only, thin -> rejected
+        assert not any(n.endswith(".BO") for n in asked), asked
+        import requests
+        real_sess = requests.Session
+
+        class Dead:
+            def get(self, *a, **k): raise requests.ConnectionError("blocked")
+        requests.Session = Dead
+        asked.clear()
+        try:
+            assert rit._get_nse_52w(SYM, "IV") is None                     # NSE blocked -> None, NOT a Yahoo number
+        finally:
+            requests.Session = real_sess
+        assert asked == [], asked
+    finally:
+        yfinance.Ticker, yfinance.download = real_t, real_dl
+
+
+def test_the_nightly_verifier_flags_a_capinvit_style_row_and_passes_a_correct_one():
+    official = {SYM: {"week52_high": 81.98, "week52_high_date": "2026-12-03", "week52_low": 67.0, "week52_low_date": "2026-03-27"}}
+    wrong = {"Symbol": SYM, "52W Low": 79.77, "52W Low Date": "2026-12-11", "52W High": 80.85, "52W High Date": "2026-12-11"}
+    right = {"Symbol": SYM, "52W Low": 67.0, "52W Low Date": "2026-03-27", "52W High": 81.98, "52W High Date": "2026-12-03"}
+    n, bad = v52.check([wrong], official, v52.REIT_KEYS)
+    assert n == 1 and len(bad) == 1 and "week52_low saved 79.77 vs NSE 67.0" in bad[0]
+    assert v52.check([right], official, v52.REIT_KEYS) == (1, [])
+    darvas = {"symbol": "RELIANCE", "week52_high": 1611.8, "week52_low": 1.0, "week52_high_date": "2026-01-01", "week52_low_date": "2026-02-02"}
+    assert v52.check([darvas], {"RELIANCE": {"week52_high": 1611.8, "week52_low": 1.0, "week52_high_date": "2026-01-01",
+                                              "week52_low_date": "2026-02-02"}}) == (1, [])        # Guru Magic rows unchanged
+
+
+if __name__ == "__main__":
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for t in tests:
+        t(); print("PASS", t.__name__)
+    print(f"{len(tests)} tests passed")

@@ -14358,6 +14358,7 @@ def _render_reit_invit_tracker():
                         "Prev Wk High ₹↑":   pwh_r,
                         "GTT Amt (₹)":        round(gtt_amt, 2) if gtt_amt else None,
                         "Units":               units,
+                        "Source":              d.get("Source") or "—",   # where this row's numbers came from
                     })
                 return result
 
