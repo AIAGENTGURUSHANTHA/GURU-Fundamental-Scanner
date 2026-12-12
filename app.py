@@ -401,7 +401,7 @@ def _init():
         "tt_do_refresh": False,
         "tt_active_scan_name": None,
         "tt_ref_date": None,
-        # Guru Magic
+        # GURU Magic BOX
         "darvas_data": [],
         "darvas_last_fetched_at": None,
         "darvas_last_scan_symbols": [],
@@ -3074,18 +3074,18 @@ section[data-testid="stSidebar"] .stButton > button p {
         _nav_expanded  = active not in _portfolio_sections
         _port_expanded = active in _portfolio_sections
 
-        # Current Strategies — collapsed by default; the Guru Magic page is the post-login landing page
+        # Current Strategies — collapsed by default; the GURU Magic BOX page is the post-login landing page
         with st.expander("⭐ Current Strategies", expanded=False):
-            if st.button("📦 Guru Magic Strategy", use_container_width=True, type=nd_type,       key="nav_nd"):
+            if st.button("📦 GURU Magic BOX Strategy", use_container_width=True, type=nd_type,       key="nav_nd"):
                 st.session_state.section = "nicolas_darvas"
                 st.rerun()
-            if st.button("📦 Guru Tension Free Strategy", use_container_width=True, type=kh_type,        key="nav_kh"):
+            if st.button("📦 GURU Peace Of Mind Strategy", use_container_width=True, type=kh_type,        key="nav_kh"):
                 st.session_state.section = "khazana"
                 st.rerun()
-            if st.button("📊 ALL ETF STRATEGY",          use_container_width=True, type=etf_strat_type, key="nav_etf_strat"):
+            if st.button("📊 GURU ETF Strategy",          use_container_width=True, type=etf_strat_type, key="nav_etf_strat"):
                 st.session_state.section = "etf_strategy"
                 st.rerun()
-            if st.button("🔁 Guru Smart Strategy",       use_container_width=True, type=rdb_type,       key="nav_rdb"):
+            if st.button("🔁 GURU Reverse BOX Strategy",       use_container_width=True, type=rdb_type,       key="nav_rdb"):
                 st.session_state.section = "reverse_db"
                 st.rerun()
 
@@ -3494,7 +3494,7 @@ section[data-testid="stSidebar"] .stButton > button p {
 
         elif st.session_state.section == "reverse_db":
             user_phone = user["phone_number"]
-            with st.expander("📂 My Guru Smart Scans", expanded=True):
+            with st.expander("📂 My GURU Reverse BOX Scans", expanded=True):
                 rdb_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="reverse_db")
                 if rdb_sessions:
                     for s in rdb_sessions:
@@ -3513,7 +3513,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                 _delete_saved_scan(s, user_phone, "reverse_db")
                                 st.rerun()
                 else:
-                    st.caption("No Guru Smart scans saved yet.")
+                    st.caption("No GURU Reverse BOX scans saved yet.")
             st.markdown("---")
 
         elif st.session_state.section == "rsi_screener":
@@ -3573,7 +3573,7 @@ section[data-testid="stSidebar"] .stButton > button p {
         elif st.session_state.section == "nicolas_darvas":
             user_phone = user["phone_number"]
             with st.expander("📂 My Saved Scans", expanded=True):
-                with st.expander("📦 NIFTY50 Guru Magic Scans", expanded=False):
+                with st.expander("📦 NIFTY50 GURU Magic BOX Scans", expanded=False):
                     darvas_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="darvas")
                     if darvas_sessions:
                         for s in darvas_sessions:
@@ -3596,9 +3596,9 @@ section[data-testid="stSidebar"] .stButton > button p {
                         if _sh:
                             st.caption("📌 Admin default data loaded automatically.")
                         else:
-                            st.caption("No Guru Magic scans saved yet.")
+                            st.caption("No GURU Magic BOX scans saved yet.")
 
-                with st.expander("📦 NIFTYNEXT50 Guru Magic Scans", expanded=False):
+                with st.expander("📦 NIFTYNEXT50 GURU Magic BOX Scans", expanded=False):
                     nn50_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="darvas_nn50")
                     if nn50_sessions:
                         for s in nn50_sessions:
@@ -3617,7 +3617,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                     _delete_saved_scan(s, user_phone, "darvas_nn50")
                                     st.rerun()
                     else:
-                        st.caption("No NIFTYNEXT50 Guru Magic scans saved yet.")
+                        st.caption("No NIFTYNEXT50 GURU Magic BOX scans saved yet.")
 
                 with st.expander("🏢 REIT & InvIT Scans", expanded=False):
                     reit_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="reit")
@@ -3644,7 +3644,7 @@ section[data-testid="stSidebar"] .stButton > button p {
         elif st.session_state.section == "khazana":
             user_phone = user["phone_number"]
             with st.expander("📂 My Saved Scans", expanded=True):
-                with st.expander("📦 Guru Tension Free Scans", expanded=False):
+                with st.expander("📦 GURU Peace Of Mind Scans", expanded=False):
                     kh_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="khazana")
                     if kh_sessions:
                         for s in kh_sessions:
@@ -3663,7 +3663,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                                     _delete_saved_scan(s, user_phone, "khazana")
                                     st.rerun()
                     else:
-                        st.caption("No Guru Tension Free scans saved yet.")
+                        st.caption("No GURU Peace Of Mind scans saved yet.")
 
                 with st.expander("📦 Gold and Silver Scans", expanded=False):
                     gs_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="gold_silver")
@@ -11003,7 +11003,7 @@ def render_admin():
                 st.success(f"Cleared {cleared} cached entries from database.")
 
 
-# ── ALL ETF STRATEGY ──────────────────────────────────────────────────────────
+# ── GURU ETF Strategy ──────────────────────────────────────────────────────────
 
 def render_etf_strategy():
     tab_etf_dma, tab_etf_dma_h, tab_etf_magic_sip, tab_etf_magic_h = st.tabs(
@@ -11032,15 +11032,15 @@ def render_etf_strategy():
 
 
 def render_reverse_db():
-    """Guru Smart Strategy: a duplicate of the first two ALL ETF Strategy tabs (the 20DMA ETF scan and
+    """GURU Reverse BOX Strategy: a duplicate of the first two GURU ETF Strategy tabs (the 20DMA ETF scan and
     its holdings) with its own scans, holdings and state."""
-    tab_scan, tab_hold = st.tabs(["📊 Guru Smart Scan", "📂 Guru Smart Holdings"])
+    tab_scan, tab_hold = st.tabs(["📊 GURU Reverse BOX Scan", "📂 GURU Reverse BOX Holdings"])
     with tab_scan:
-        _render_etf_dma_tab(prefix="reverse_db", scan_type="reverse_db", label="Guru Smart")
+        _render_etf_dma_tab(prefix="reverse_db", scan_type="reverse_db", label="GURU Reverse BOX")
     with tab_hold:
         st.markdown(
             "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
-            "Track your Guru Smart positions — add BUY entries and record SELL "
+            "Track your GURU Reverse BOX positions — add BUY entries and record SELL "
             "transactions. Live NSE prices are fetched automatically for open positions.</p>",
             unsafe_allow_html=True,
         )
@@ -11992,8 +11992,8 @@ def _render_etf_dma_table(data: list, prefix: str = "etf_dma") -> None:
 
 
 def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None, prefix: str = "darvas",
-                     brand: str = "Guru Magic") -> None:
-    """Fetch Guru Magic data via yfinance (thread-safe, no NSE session needed)."""
+                     brand: str = "GURU Magic BOX") -> None:
+    """Fetch GURU Magic BOX data via yfinance (thread-safe, no NSE session needed)."""
     import threading, math
 
     slot = st.empty()
@@ -12258,14 +12258,14 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None, prefix: str =
     st.session_state.pop(f"{prefix}_holdings_live_prices", None)
 
 
-def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas", brand: str = "Guru Magic",
+def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas", brand: str = "GURU Magic BOX",
                                   holdings_key: str | None = None) -> None:
     """
-    'Advanced Guru Magic Range' section — shown between Open Positions and
-    All Transactions in the Guru Magic holdings tab.
+    'Advanced GURU Magic BOX Range' section — shown between Open Positions and
+    All Transactions in the GURU Magic BOX holdings tab.
 
     For each symbol with an open BUY position, finds the most-recent BUY price,
-    computes a ±2.75% range (the Guru Magic), and cross-checks the Prev Wk High
+    computes a ±2.75% range (the GURU Magic BOX), and cross-checks the Prev Wk High
     from the screener results to determine whether to Accumulate.
     """
     dark = st.session_state.get("dark_mode", False)
@@ -12572,8 +12572,8 @@ _PLAN_INT_FIELDS = ("n", "sips")
 
 
 def _plan_defaults(prefix: str) -> dict:
-    """Starting values of a tab's Investment Calculator. Guru Tension Free has the full four-field plan;
-    every other tab (Guru Magic NIFTY50 / NIFTYNEXT50, Gold and Silver, REIT & InvIT) has the amount only."""
+    """Starting values of a tab's Investment Calculator. GURU Peace Of Mind has the full four-field plan;
+    every other tab (GURU Magic BOX NIFTY50 / NIFTYNEXT50, Gold and Silver, REIT & InvIT) has the amount only."""
     if prefix == "khazana":
         return dict(_TF_DEFAULTS)
     return {"amount": 50000.0 if prefix == "reit" else 30000.0}
@@ -12665,10 +12665,10 @@ def _tf_controls(prefix: str) -> None:
                    else f"✏️ Unsaved changes — your saved plan is from {stamp}")
 
 
-def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Guru Magic",
+def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 GURU Magic BOX",
                        scan_type: str = "darvas", holdings_key: str = "darvas_equity",
-                       brand: str = "Guru Magic", icon: str = "📦") -> None:
-    """Guru Magic methodology screener tab."""
+                       brand: str = "GURU Magic BOX", icon: str = "📦") -> None:
+    """GURU Magic BOX methodology screener tab."""
     import math
 
     dark     = st.session_state.get("dark_mode", False)
@@ -12714,7 +12714,7 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Guru Magic"
     # ── Investment Calculator (always visible: independent of scan results) ────────
     # Investment calculator cards
     st.markdown("### 💰 Investment Calculator")
-    _tf = prefix == "khazana"            # the full four-field plan applies to Guru Tension Free only
+    _tf = prefix == "khazana"            # the full four-field plan applies to GURU Peace Of Mind only
     _tf_seed_state(prefix)               # every tab: restore this session's / the user's saved amount
     inv_col, _c2, _c3, _c4 = st.columns(4)
     if _tf:
@@ -12885,7 +12885,7 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 Guru Magic"
     errors     = [d for d in data if d.get("error")]
     _dsn       = st.session_state.get(f"{prefix}_active_scan_name", "")
 
-    # ── Collapsible "Guru Magic Strategy" section ─────────────────────────────
+    # ── Collapsible "GURU Magic BOX Strategy" section ─────────────────────────────
     with st.expander(f"{icon} {label} Strategy", expanded=True):
 
         _dsn_display = _dsn.rsplit(".", 1)[0] if _dsn and "." in _dsn else _dsn
@@ -14076,7 +14076,7 @@ def render_valuation_stocks() -> None:
 
 
 
-# ── Guru Magic Strategy (NSE REIT & InvIT Tracker) ───────────────────
+# ── GURU Magic BOX Strategy (NSE REIT & InvIT Tracker) ───────────────────
 
 def _render_reit_invit_tracker():
     """REIT & InvIT Tracker — bhavcopy-powered scanner with Guru-Magic-style UI."""
@@ -14337,7 +14337,7 @@ def _render_reit_invit_tracker():
                     _pct_pwh_r = (round((_cp_r - pwh) / pwh * 100, 2)
                                   if _cp_r and pwh and pwh > 0 else None)
                     _lw_r = d.get("52W Low")
-                    _pct_low_r = (round((_cp_r - _lw_r) / _lw_r * 100, 2)      # same formula as the Guru Magic tabs
+                    _pct_low_r = (round((_cp_r - _lw_r) / _lw_r * 100, 2)      # same formula as the GURU Magic BOX tabs
                                   if _cp_r and _lw_r and _lw_r > 0 else None)
                     units = None
                     if pwh_r and pwh_r > 0 and gtt_amt > 0:
@@ -14392,7 +14392,7 @@ def _render_reit_invit_tracker():
                         return "color:#0a8a3a" if v > 0 else ("color:#c62828" if v < 0 else "")
                     except Exception:
                         return ""
-                def _pct_low_color(_):                       # the Guru Magic tables' yellow "% from 52W Low" cell
+                def _pct_low_color(_):                       # the GURU Magic BOX tables' yellow "% from 52W Low" cell
                     return ("background-color:#78350f;color:#fef08a;"
                             if dark else "background-color:#fef9c3;color:#713f12;")
                 _fmt = {
@@ -14542,8 +14542,8 @@ All prices fetched from **NSE India** via equity_history API (series RR for REIT
 
 
 def render_nicolas_darvas():
-    """Guru Magic Strategy: full Darvas scanner + REIT & InvIT tracker."""
-    st.markdown("## 📦 Guru Magic Strategy")
+    """GURU Magic BOX Strategy: full Darvas scanner + REIT & InvIT tracker."""
+    st.markdown("## 📦 GURU Magic BOX Strategy")
     _tab_darvas, _tab_darvas_h, _tab_reit, _tab_reit_h, _tab_nn50, _tab_nn50_h, _tab_reit_ref = st.tabs([
         "📦 NIFTY50 Strategy",
         "📂 NIFTY50 Holdings",
@@ -14554,12 +14554,12 @@ def render_nicolas_darvas():
         "🏠 REIT & InvIT Reference",
     ])
     with _tab_darvas:
-        _render_darvas_box(prefix="darvas", label="NIFTY50 Guru Magic",
+        _render_darvas_box(prefix="darvas", label="NIFTY50 GURU Magic BOX",
                            scan_type="darvas", holdings_key="darvas_equity")
     with _tab_darvas_h:
         st.markdown(
             "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
-            "Track your NIFTY50 Guru Magic positions — add BUY entries and record SELL "
+            "Track your NIFTY50 GURU Magic BOX positions — add BUY entries and record SELL "
             "transactions based on the screener recommendations above.</p>",
             unsafe_allow_html=True,
         )
@@ -14579,12 +14579,12 @@ def render_nicolas_darvas():
         )
         _render_holdings_tab("reits_invits")
     with _tab_nn50:
-        _render_darvas_box(prefix="darvas_nn50", label="NIFTYNEXT50 Guru Magic",
+        _render_darvas_box(prefix="darvas_nn50", label="NIFTYNEXT50 GURU Magic BOX",
                            scan_type="darvas_nn50", holdings_key="darvas_equity_nn50")
     with _tab_nn50_h:
         st.markdown(
             "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
-            "Track your NIFTYNEXT50 Guru Magic positions — add BUY entries and record SELL "
+            "Track your NIFTYNEXT50 GURU Magic BOX positions — add BUY entries and record SELL "
             "transactions based on the screener recommendations above.</p>",
             unsafe_allow_html=True,
         )
@@ -14598,34 +14598,34 @@ def render_nicolas_darvas():
 
 
 def render_khazana():
-    """Guru Tension Free Strategy: Guru Tension Free and Gold and Silver screeners (each a copy of the Guru Magic NIFTY50
+    """GURU Peace Of Mind Strategy: GURU Peace Of Mind and Gold and Silver screeners (each a copy of the GURU Magic BOX NIFTY50
     screener) with their own holdings books; every tab has its own scans, holdings and state."""
-    st.markdown("## 📦 Guru Tension Free Strategy")
+    st.markdown("## 📦 GURU Peace Of Mind Strategy")
     _tab_kh, _tab_kh_h, _tab_gs, _tab_gs_h = st.tabs([
-        "📦 Guru Tension Free Strategy",
-        "📂 Guru Tension Free Holdings",
+        "📦 GURU Peace Of Mind Strategy",
+        "📂 GURU Peace Of Mind Holdings",
         "📦 Gold and Silver Strategy",
         "📂 Gold and Silver Holdings",
     ])
     with _tab_kh:
-        _render_darvas_box(prefix="khazana", label="Guru Tension Free",
+        _render_darvas_box(prefix="khazana", label="GURU Peace Of Mind",
                            scan_type="khazana", holdings_key="khazana_equity",
-                           brand="Guru Tension Free", icon="📦")
+                           brand="GURU Peace Of Mind", icon="📦")
     with _tab_kh_h:
         st.markdown(
             "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
-            "Track your Guru Tension Free positions — add BUY entries and record SELL "
+            "Track your GURU Peace Of Mind positions — add BUY entries and record SELL "
             "transactions based on the screener recommendations above.</p>",
             unsafe_allow_html=True,
         )
         _render_holdings_tab(
             "khazana_equity",
             after_open_positions_fn=lambda rows: _render_advanced_darvas_range(
-                rows, prefix="khazana", brand="Guru Tension Free", holdings_key="khazana_equity"),
+                rows, prefix="khazana", brand="GURU Peace Of Mind", holdings_key="khazana_equity"),
             wrap_transactions=True,
         )
     with _tab_gs:
-        # Independent duplicate of the Guru Tension Free screener: own scans, scan type and state
+        # Independent duplicate of the GURU Peace Of Mind screener: own scans, scan type and state
         _render_darvas_box(prefix="gold_silver", label="Gold and Silver",
                            scan_type="gold_silver", holdings_key="gold_silver_equity",
                            brand="Gold and Silver", icon="📦")
@@ -14634,7 +14634,7 @@ def render_khazana():
             "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
             "Track your Gold and Silver positions — add BUY entries and record SELL "
             "transactions based on the Gold and Silver screener recommendations. "
-            "This is a separate book from Guru Tension Free Holdings.</p>",
+            "This is a separate book from GURU Peace Of Mind Holdings.</p>",
             unsafe_allow_html=True,
         )
         # Own holdings book (asset type gold_silver_equity); the range analysis reads the Gold and Silver screener results
@@ -14876,7 +14876,7 @@ _SECTION_INFO = {
     "valuation_stocks":    ("📊 Valuation Stocks Analysis",   "Valuation-based stock analysis via Screener.in",            ["Screener.in", "Valuation"]),
     "technicals":          ("📈 Technical Analysis",          "DMA · EMA · GURU BUY · SMC Premium/Discount · ETF",        ["DMA", "EMA", "SMC", "ETF"]),
     "guru_smart_business": ("🏪 GURU Smart Business",         "Smart money concepts and business screening",               ["SMC", "Live NSE"]),
-    "etf_strategy":        ("📊 ALL ETF Strategy",            "NSE listed ETF live data and analysis",                     ["NSE Live", "ETF"]),
+    "etf_strategy":        ("📊 GURU ETF Strategy",            "NSE listed ETF live data and analysis",                     ["NSE Live", "ETF"]),
     "rsi_screener":        ("📉 RSI Screener",                "Relative Strength Index based stock screening",             ["RSI", "Momentum"]),
     "base_price_screener": ("📐 Post RD Screener",            "Base price screener for stocks post RD events",             ["Base Price"]),
     "turtle_trading":      ("🐢 Turtle Trading",              "Turtle trading strategy breakout screening",                ["Breakout", "Turtle"]),
@@ -14888,9 +14888,9 @@ _SECTION_INFO = {
     "zerodha_holdings":    ("🟡 Zerodha Holdings",            "Zerodha brokerage portfolio and P&L",                       ["Zerodha", "Portfolio"]),
     "paiso_ka_jungle":     ("🌳 Firstock Paiso Ka Jungle",    "Firstock brokerage portfolio overview",                     ["Firstock", "Portfolio"]),
     "admin":               ("⚙️ Admin Panel",                 "User management and system administration",                 ["Admin"]),
-    "nicolas_darvas":      ("📦 Guru Magic Strategy", "Guru Magic screener + NSE REIT & InvIT tracker", ["Guru Magic", "REIT", "InvIT"]),
-    "khazana":             ("📦 Guru Tension Free Strategy", "Guru Tension Free and Gold and Silver screeners with their own holdings books", ["Guru Tension Free", "NIFTY50"]),
-    "reverse_db":          ("🔁 Guru Smart Strategy", "20-Day Moving Average ETF scan and holdings (Guru Smart)", ["Guru Smart", "ETF"]),
+    "nicolas_darvas":      ("📦 GURU Magic BOX Strategy", "GURU Magic BOX screener + NSE REIT & InvIT tracker", ["GURU Magic BOX", "REIT", "InvIT"]),
+    "khazana":             ("📦 GURU Peace Of Mind Strategy", "GURU Peace Of Mind and Gold and Silver screeners with their own holdings books", ["GURU Peace Of Mind", "NIFTY50"]),
+    "reverse_db":          ("🔁 GURU Reverse BOX Strategy", "20-Day Moving Average ETF scan and holdings (GURU Reverse BOX)", ["GURU Reverse BOX", "ETF"]),
     "reit_reference":      ("🏠 REIT & InvIT Reference",      "Pure NSE bhavcopy REIT/InvIT tracker — reference implementation", ["Bhavcopy", "REIT", "InvIT"]),
 }
 
