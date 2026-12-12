@@ -49,6 +49,8 @@ if hasattr(_time, "tzset"):
 
 import pytz
 
+from src.data.weeks import scan_week_bounds
+
 REFRESH_HOUR    = 5     # daily refresh time, IST
 REFRESH_MINUTE  = 30
 
@@ -1054,14 +1056,7 @@ def _refresh_darvas(db, user_phone: str, log, scan_type: str = "darvas") -> None
                         if hd and ld:
                             rec["zone"] = "🟢 Green" if ld > hd else "🔴 Red"
 
-                        dow      = ref_date.weekday()
-                        this_mon = ref_date - timedelta(days=dow)
-                        if dow >= 5:
-                            prev_mon = this_mon
-                            prev_fri = this_mon + timedelta(days=4)
-                        else:
-                            prev_mon = this_mon - timedelta(weeks=1)
-                            prev_fri = this_mon - timedelta(days=3)
+                        prev_mon, prev_fri = scan_week_bounds(ref_date)   # one shared week rule
                         pw = df[(df["_dt"].dt.date >= prev_mon) &
                                 (df["_dt"].dt.date <= prev_fri)]
                         if not pw.empty:
@@ -1105,14 +1100,7 @@ def _refresh_darvas(db, user_phone: str, log, scan_type: str = "darvas") -> None
                         ld = rec["week52_low_date"]  or ""
                         if hd and ld:
                             rec["zone"] = "🟢 Green" if ld > hd else "🔴 Red"
-                        dow      = ref_date.weekday()
-                        this_mon = ref_date - timedelta(days=dow)
-                        if dow >= 5:
-                            prev_mon = this_mon
-                            prev_fri = this_mon + timedelta(days=4)
-                        else:
-                            prev_mon = this_mon - timedelta(weeks=1)
-                            prev_fri = this_mon - timedelta(days=3)
+                        prev_mon, prev_fri = scan_week_bounds(ref_date)   # one shared week rule
                         pw = hist[(hist.index.date >= prev_mon) &
                                   (hist.index.date <= prev_fri)]
                         if not pw.empty:

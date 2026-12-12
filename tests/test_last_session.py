@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.data.last_session import patch_history
 from src.scrapers.daily_dukaan_fetcher import DailyDukaanFetcher
-from scripts.verify_freshness import is_stale, majority_date, rows_behind
+from scripts.verify_freshness import is_stale, majority_date, outside_week, rows_behind
 
 BAR = {"symbol": "X", "date": "2026-12-10", "open": 293.74, "high": 296.75, "low": 293.55,
        "close": 294.05, "prev_close": 296.03, "volume": 4729517}
@@ -116,6 +116,16 @@ def test_a_single_stale_row_is_caught_even_when_the_majority_is_current():
             "THIN": {"date": "2026-12-04"}}                       # THIN genuinely did not trade since 12-04
     assert majority_date(rows) in {"2026-12-10", "2026-12-09", "2026-12-04"}
     assert rows_behind(rows, bars.get) == ["SILVER1 (2026-12-09 < 2026-12-10)"]
+
+
+def test_previous_week_high_dates_outside_the_expected_week_are_flagged():
+    mon, fri = date(2026, 12, 7), date(2026, 12, 11)
+    guru = [{"symbol": "A", "prev_week_high_date": "2026-12-09"}, {"symbol": "B", "prev_week_high_date": "2026-12-02"},
+            {"symbol": "C", "prev_week_high_date": None}, {"symbol": "D", "prev_week_high_date": "2026-12-11"},
+            {"symbol": "E", "prev_week_high_date": "2026-12-01", "error": "x"}]
+    assert outside_week(guru, "prev_week_high_date", mon, fri) == ["B (2026-12-02)"]
+    reit = [{"Symbol": "EMBASSY", "Prev Wk High Date": "2026-11-30"}, {"Symbol": "NXST", "Prev Wk High Date": "2026-12-08"}]
+    assert outside_week(reit, "Prev Wk High Date", mon, fri) == ["EMBASSY (2026-11-30)"]      # the screenshot bug
 
 
 if __name__ == "__main__":

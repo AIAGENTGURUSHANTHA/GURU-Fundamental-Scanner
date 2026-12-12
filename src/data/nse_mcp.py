@@ -15,6 +15,7 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
+from src.data import weeks as _weeks
 from src.data.price_adjust import (
     adjust_factor, adjusted_extremes, adjusted_period_high, parse_actions, window_start,
 )
@@ -77,11 +78,8 @@ def mcp_eligible(ref_date) -> bool:
 
 
 def prev_week_bounds(ref_d: date):
-    """Same rule as the legacy path: weekend -> this Mon-Fri, weekday -> last Mon-Fri."""
-    this_mon = ref_d - timedelta(days=ref_d.weekday())
-    if ref_d.weekday() >= 5:
-        return this_mon, this_mon + timedelta(days=4)
-    return this_mon - timedelta(weeks=1), this_mon - timedelta(days=3)
+    """Weekend -> this Mon-Fri, weekday -> last Mon-Fri (the single shared rule, see src/data/weeks.py)."""
+    return _weeks.prev_week_bounds(ref_d)
 
 
 @asynccontextmanager

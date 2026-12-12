@@ -19,6 +19,8 @@ import pandas as pd
 import requests
 import streamlit as st
 
+from src.data import weeks as _weeks
+
 BHAVCOPY_URL = (
     "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{date}.csv"
 )
@@ -73,15 +75,9 @@ def get_zone(low_date, high_date):
 
 
 def _get_prev_week_range(ref_date: date):
-    """Return (Mon, Fri) of the calendar week before ref_date's week.
-
-    Matches the reference implementation: always returns last FULL calendar
-    week (Mon–Fri), regardless of whether ref_date is a weekday or weekend.
-    """
-    this_monday = ref_date - timedelta(days=ref_date.weekday())
-    prev_monday = this_monday - timedelta(days=7)
-    prev_friday = prev_monday + timedelta(days=4)
-    return prev_monday, prev_friday
+    """(Mon, Fri) of the most recently completed trading week: the same rule as every Guru Magic tab
+    (src/data/weeks.py). On a weekend that is the week that just ended, not the one before it."""
+    return _weeks.scan_week_bounds(ref_date)
 
 
 _IST = timezone(timedelta(hours=5, minutes=30))
@@ -539,7 +535,7 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
     _cal_today   = _today_ist()
     name_map     = {e["symbol"]: (e["name"], e["type"]) for e in SYMBOL_REGISTRY}
     rows, failed = [], []
-    pw_start, pw_end = _get_prev_week_range(_cal_today)
+    pw_start, pw_end = _get_prev_week_range(ref_date)   # same week rule as the Guru Magic tabs
 
     # --- Step 0: Bulk Yahoo Finance pre-fetch (single API call, all symbols) ---
     _yf_cache = _fetch_yfinance_bulk([s.strip().upper() for s in symbols])
@@ -633,9 +629,12 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
                 return _process_equity_df(sym, company, kind, eq_df, today)
             return None  # completely no data
 
-        # --- Prev week High: from targeted prev-week bhavcopy ---
+        # --- Prev week High: official NSE MCP first (same source as Guru Magic), bhavcopy as fallback ---
         prev_week_high, prev_wk_high_date = None, None
-        if not _pw_bhavcopy.empty:
+        if _m and _m.get("prev_week_high") and _m.get("prev_week_high_date"):
+            prev_week_high    = _m["prev_week_high"]
+            prev_wk_high_date = _d(_m["prev_week_high_date"])
+        if prev_week_high is None and not _pw_bhavcopy.empty:
             sym_pw = _pw_bhavcopy[_pw_bhavcopy["SYMBOL"] == sym]
             if not sym_pw.empty:
                 pw_idx            = sym_pw["HIGH_PRICE"].idxmax()

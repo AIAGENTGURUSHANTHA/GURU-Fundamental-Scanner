@@ -50,6 +50,27 @@ def rows_behind(rows, bar_for) -> list:
     return behind
 
 
+# scans that show a "previous week high": which saved field holds its date
+PREV_WEEK_FIELDS = {
+    "darvas": "prev_week_high_date", "darvas_nn50": "prev_week_high_date",
+    "khazana": "prev_week_high_date", "gold_silver": "prev_week_high_date",
+    "reit": "Prev Wk High Date",
+}
+
+
+def outside_week(rows, field, mon: date, fri: date) -> list:
+    """Symbols whose saved previous-week-high date is not inside the expected Mon-Fri week
+    (rows with no date at all are not flagged: a symbol may simply not have traded)."""
+    bad = []
+    for r in rows:
+        if not isinstance(r, dict) or r.get("error") or not r.get(field):
+            continue
+        d = str(r[field])[:10]
+        if not (mon.isoformat() <= d <= fri.isoformat()):
+            bad.append(f'{r.get("symbol") or r.get("Symbol")} ({d})')
+    return bad
+
+
 def main() -> int:
     from config import config
     config.bootstrap()
@@ -67,7 +88,7 @@ def main() -> int:
     owners = [("admin", admin), ("shared", SHARED_PHONE)] if admin else [("shared", SHARED_PHONE)]
 
     scans = []                                   # (scan_type, who, name, rows)
-    for scan_type in SCAN_TYPES:
+    for scan_type in tuple(SCAN_TYPES) + ("reit",):
         for who, phone in owners:
             sessions = db.get_scan_sessions(phone, limit=1, scan_type=scan_type)
             if sessions:
@@ -77,8 +98,20 @@ def main() -> int:
     last_session.prefetch({str(r.get("symbol")).upper() for *_, rows in scans for r in rows
                            if isinstance(r, dict) and r.get("symbol")})
 
+    from src.data.weeks import scan_week_bounds
+    mon, fri = scan_week_bounds(None)
+    print(f"Expected previous week: {mon} .. {fri}")
+
     stale = []
     for scan_type, who, name, rows in scans:
+        if scan_type in PREV_WEEK_FIELDS:                      # previous-week-high must be from the right week
+            off = outside_week(rows, PREV_WEEK_FIELDS[scan_type], mon, fri)
+            print(f"[{scan_type:14}] {who:6} previous-week high dates: "
+                  + (f"{len(off)} OUTSIDE {mon}..{fri}  STALE" if off else "all inside the expected week  ok"))
+            if off:
+                stale.append(f"{scan_type} ({who}): previous-week high outside {mon}..{fri} - {', '.join(off[:8])}")
+        if scan_type == "reit":
+            continue                                           # no ref_date / price rows to compare
         day = majority_date(rows)
         behind = rows_behind(rows, last_session.get_bar)
         flag = "STALE" if (is_stale(day, latest) or behind) else "ok"
