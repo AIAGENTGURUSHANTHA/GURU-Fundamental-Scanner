@@ -45,6 +45,9 @@ def test_the_real_app_shows_the_new_names_in_the_sidebar_page_header_and_banner(
     ls.set_network(False)
     from streamlit.testing.v1 import AppTest
     from src.database.db_manager import db
+    from datetime import datetime, timedelta, timezone      # close the app's own "10 PM nightly refresh" gate so these
+    db.set_system_setting("last_scheduled_refresh_date",    # tests behave the same at any hour of the day
+                          datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d"))
     db.add_user("9000000055", is_active=True, is_admin=False, added_by="test")
     user = db.get_user("9000000055")
     for section, name in NEW.items():

@@ -11749,7 +11749,9 @@ def _day_change_pct(price, prev):
 def _render_top_picks(picks: list, *, key: str, title: str, metric_label: str, blurb: str, cards_title: str,
                       must_title: str, dark: bool, n: int = 5, must_buy: bool = True,
                       metric_fmt: str = "{:+.2f}%") -> None:
-    """The "Top 5 suggestions" block used by every current strategy (table, pick cards, MUST BUY card).
+    """The "Top 5 suggestions" section used by every current strategy: ONE collapsed section holding the ranked
+    table, the pick cards and the top-pick card (Streamlit does not allow an expander inside an expander, so the
+    cards sit directly in it).
 
     `picks` is best-first: dicts with symbol, company, price, prev_close, metric (float) and detail (the grey line
     on the card). The table is row-selectable and gets the NSE Chart / TradingView / Screener.in buttons from
@@ -11758,7 +11760,6 @@ def _render_top_picks(picks: list, *, key: str, title: str, metric_label: str, b
     picks = [p for p in picks if p.get("metric") is not None and p["metric"] == p["metric"]][:n]
     if not picks:
         return
-    st.markdown(f"**💡 {title}**")
     sdf = pd.DataFrame([{
         "Rank": i + 1,
         metric_label: p["metric"],
@@ -11779,76 +11780,77 @@ def _render_top_picks(picks: list, *, key: str, title: str, metric_label: str, b
                        "Prev Close": lambda v: f"₹{v:.2f}" if pd.notna(v) else "—",
                        "% Day Change": lambda v: f"{v:+.2f}%" if pd.notna(v) else "—"}, na_rep="—")
               .apply(_day_color, subset=["% Day Change"]))
-    st.dataframe(styled, hide_index=True, use_container_width=True, key=f"{key}_tbl")
 
     card_bg, border_c = ("#161b22", "#30363d") if dark else ("#ffffff", "#dde3ec")
     val_c, label_c = ("#c9d1d9", "#8b949e") if dark else ("#111827", "#6b7280")
-    with st.expander(f"💡 {cards_title}", expanded=True):
-        st.markdown(f"<p style='color:gray;font-size:0.85rem;margin-bottom:0.8rem;'>{blurb}</p>", unsafe_allow_html=True)
+    with st.expander(f"💡 {title}", expanded=False):                    # collapsed by default, on every page
+        st.dataframe(styled, hide_index=True, use_container_width=True, key=f"{key}_tbl")
+        st.markdown(f"**{cards_title}**")
+        st.markdown(f"<p style='color:gray;font-size:0.82rem;margin:0 0 0.4rem 0;'>{blurb}</p>", unsafe_allow_html=True)
         for rank, p in enumerate(picks, start=1):
             sym = _html.escape(str(p["symbol"]))
             comp = _html.escape(str(p.get("company") or p["symbol"]))
             pct_color = "#16a34a" if p["metric"] >= 0 else "#dc2626"
             st.markdown(f"""
-            <div style="background:{card_bg};border:1px solid {border_c};border-radius:12px;
-                        padding:0.9rem 1.2rem;margin-bottom:0.5rem;">
-              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
-                <div style="display:flex;align-items:center;gap:0.8rem;">
-                  <span style="font-size:1.5rem;">{_PICK_MEDALS[rank - 1]}</span>
+            <div style="background:{card_bg};border:1px solid {border_c};border-radius:10px;
+                        padding:0.6rem 1rem;margin-bottom:0.25rem;">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.4rem;">
+                <div style="display:flex;align-items:center;gap:0.7rem;">
+                  <span style="font-size:1.4rem;">{_PICK_MEDALS[rank - 1]}</span>
                   <div>
-                    <div style="font-size:1rem;font-weight:700;color:{val_c};">{sym}</div>
-                    <div style="font-size:0.8rem;color:{label_c};">{comp}</div>
-                    <div style="display:flex;gap:0.35rem;margin-top:0.25rem;">
+                    <div style="font-size:0.95rem;font-weight:700;color:{val_c};">{sym}</div>
+                    <div style="font-size:0.78rem;color:{label_c};">{comp}</div>
+                    <div style="display:flex;gap:0.35rem;margin-top:0.2rem;">
                       <a href="https://www.tradingview.com/chart/?symbol=NSE:{sym}" target="_blank"
-                         style="font-size:0.72rem;font-weight:600;color:#2563eb;text-decoration:none;
+                         style="font-size:0.7rem;font-weight:600;color:#2563eb;text-decoration:none;
                                 background:rgba(37,99,235,0.08);border:1px solid #bfdbfe;
-                                border-radius:4px;padding:0.1rem 0.4rem;">📈 TradingView</a>
+                                border-radius:4px;padding:0.05rem 0.4rem;">📈 TradingView</a>
                       <a href="https://www.nseindia.in/get-quotes/equity?symbol={sym}" target="_blank"
-                         style="font-size:0.72rem;font-weight:600;color:#2563eb;text-decoration:none;
+                         style="font-size:0.7rem;font-weight:600;color:#2563eb;text-decoration:none;
                                 background:rgba(37,99,235,0.08);border:1px solid #bfdbfe;
-                                border-radius:4px;padding:0.1rem 0.4rem;">🏛️ NSE</a>
+                                border-radius:4px;padding:0.05rem 0.4rem;">🏛️ NSE</a>
                     </div>
                   </div>
                 </div>
                 <div style="text-align:right;">
-                  <div style="font-size:1.3rem;font-weight:700;color:{pct_color};">{metric_fmt.format(p["metric"])}</div>
-                  <div style="font-size:0.8rem;color:{label_c};">{_html.escape(str(p.get("detail") or ""))}</div>
+                  <div style="font-size:1.2rem;font-weight:700;color:{pct_color};">{metric_fmt.format(p["metric"])}</div>
+                  <div style="font-size:0.78rem;color:{label_c};">{_html.escape(str(p.get("detail") or ""))}</div>
                 </div>
               </div>
             </div>
             """, unsafe_allow_html=True)
 
-    if must_buy:
-        best = picks[0]
-        sym = _html.escape(str(best["symbol"]))
-        mb_bg = "#052e16" if dark else "#f0fdf4"
-        mb_border = "#16a34a"
-        mb_text = "#bbf7d0" if dark else "#14532d"
-        mb_label = "#86efac" if dark else "#15803d"
-        m_color = "#16a34a" if best["metric"] >= 0 else "#dc2626"
-        st.markdown(f"""
-<div style="background:{mb_bg};border:2px solid {mb_border};border-radius:12px;
-            padding:1rem 1.4rem;margin-bottom:1rem;">
-  <div style="font-size:1.3rem;font-weight:800;color:{mb_border};margin-bottom:0.5rem;">🥇 {_html.escape(must_title)}</div>
-  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.8rem;">
+        if must_buy:
+            best = picks[0]
+            sym = _html.escape(str(best["symbol"]))
+            mb_bg = "#052e16" if dark else "#f0fdf4"
+            mb_border = "#16a34a"
+            mb_text = "#bbf7d0" if dark else "#14532d"
+            mb_label = "#86efac" if dark else "#15803d"
+            m_color = "#16a34a" if best["metric"] >= 0 else "#dc2626"
+            st.markdown(f"""
+<div style="background:{mb_bg};border:2px solid {mb_border};border-radius:10px;
+            padding:0.7rem 1.1rem;margin:0.2rem 0 0.2rem 0;">
+  <div style="font-size:1.1rem;font-weight:800;color:{mb_border};margin-bottom:0.35rem;">🥇 {_html.escape(must_title)}</div>
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.6rem;">
     <div>
-      <div style="font-size:1.5rem;font-weight:800;color:{mb_border};">{sym}</div>
-      <div style="font-size:0.9rem;color:{mb_text};">{_html.escape(str(best.get("company") or best["symbol"]))}</div>
+      <div style="font-size:1.35rem;font-weight:800;color:{mb_border};">{sym}</div>
+      <div style="font-size:0.85rem;color:{mb_text};">{_html.escape(str(best.get("company") or best["symbol"]))}</div>
     </div>
     <div style="text-align:right;">
-      <div style="font-size:1.6rem;font-weight:800;color:{m_color};">{metric_fmt.format(best["metric"])}</div>
-      <div style="font-size:0.85rem;color:{mb_label};">{_html.escape(str(best.get("detail") or ""))}</div>
+      <div style="font-size:1.45rem;font-weight:800;color:{m_color};">{metric_fmt.format(best["metric"])}</div>
+      <div style="font-size:0.82rem;color:{mb_label};">{_html.escape(str(best.get("detail") or ""))}</div>
     </div>
   </div>
-  <div style="display:flex;gap:0.5rem;margin-top:0.75rem;padding-top:0.65rem;border-top:1px solid {mb_border}40;">
+  <div style="display:flex;gap:0.5rem;margin-top:0.55rem;padding-top:0.5rem;border-top:1px solid {mb_border}40;">
     <a href="https://www.tradingview.com/chart/?symbol=NSE:{sym}" target="_blank"
-       style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;font-weight:600;
+       style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.76rem;font-weight:600;
               color:{mb_border};background:rgba(255,255,255,0.4);border:1px solid {mb_border};
-              border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">📈 TradingView</a>
+              border-radius:6px;padding:0.2rem 0.65rem;text-decoration:none;">📈 TradingView</a>
     <a href="https://www.nseindia.in/get-quotes/equity?symbol={sym}" target="_blank"
-       style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;font-weight:600;
+       style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.76rem;font-weight:600;
               color:{mb_border};background:rgba(255,255,255,0.4);border:1px solid {mb_border};
-              border-radius:6px;padding:0.25rem 0.7rem;text-decoration:none;">🏛️ NSE</a>
+              border-radius:6px;padding:0.2rem 0.65rem;text-decoration:none;">🏛️ NSE</a>
   </div>
 </div>
 """, unsafe_allow_html=True)
@@ -12768,20 +12770,20 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 GURU Magic 
     with crd1:
         st.markdown(
             f"""<div style="background:{card_bg};border:1px solid {card_bdr};border-radius:10px;
-                padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
+                padding:0.5rem 1rem;text-align:center;margin-bottom:0.1rem;">
               <div style="font-size:0.75rem;color:{lbl_c};font-weight:600;text-transform:uppercase;
-                letter-spacing:0.05em;margin-bottom:0.3rem;">💰 Amount to Invest</div>
-              <div style="font-size:1.5rem;font-weight:800;color:{val_c};">₹{invest_amt:,.2f}</div>
+                letter-spacing:0.05em;margin-bottom:0.1rem;">💰 Amount to Invest</div>
+              <div style="font-size:1.3rem;font-weight:800;color:{val_c};">₹{invest_amt:,.2f}</div>
             </div>""",
             unsafe_allow_html=True,
         )
     with crd2:
         st.markdown(
             f"""<div style="background:#1d4ed8;border:1px solid #3b82f6;border-radius:10px;
-                padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
+                padding:0.5rem 1rem;text-align:center;margin-bottom:0.1rem;">
               <div style="font-size:0.75rem;color:#bfdbfe;font-weight:600;text-transform:uppercase;
-                letter-spacing:0.05em;margin-bottom:0.3rem;">🎯 GTT Amount (÷10)</div>
-              <div style="font-size:1.5rem;font-weight:800;color:#ffffff;">₹{gtt_amt:,.2f}</div>
+                letter-spacing:0.05em;margin-bottom:0.1rem;">🎯 GTT Amount (÷10)</div>
+              <div style="font-size:1.3rem;font-weight:800;color:#ffffff;">₹{gtt_amt:,.2f}</div>
             </div>""",
             unsafe_allow_html=True,
         )
@@ -12796,11 +12798,11 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 GURU Magic 
             shown = "—" if value is None else f"₹{value:,.2f}"
             return (
                 f'<div style="background:{bg};border:1px solid {bd};border-radius:10px;'
-                f'padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">'
+                f'padding:0.5rem 1rem;text-align:center;margin-bottom:0.1rem;">'
                 f'<div style="font-size:0.75rem;color:{tc};font-weight:600;text-transform:uppercase;'
-                f'letter-spacing:0.05em;margin-bottom:0.3rem;">{title}</div>'
-                f'<div style="font-size:1.5rem;font-weight:800;color:{vc};">{shown}</div>'
-                f'<div style="font-size:0.72rem;color:{sc};margin-top:0.25rem;">{sub}</div></div>'
+                f'letter-spacing:0.05em;margin-bottom:0.1rem;">{title}</div>'
+                f'<div style="font-size:1.3rem;font-weight:800;color:{vc};">{shown}</div>'
+                f'<div style="font-size:0.72rem;color:{sc};margin-top:0.1rem;">{sub}</div></div>'
             )
 
         _hint = "Enter all four details"
@@ -12822,7 +12824,8 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 GURU Magic 
                                    _pl and _pl["sip"],
                                    (f"₹{_pl['remaining']:,.2f} ÷ {_pl['sip_count']} · ₹{_pl['sip_total']:,.2f} across {_pl['instruments']}"
                                     if _pl else _hint), accent=True), unsafe_allow_html=True)
-    st.markdown("<br>", unsafe_allow_html=True)
+    # Top 5 suggestions are drawn here, right under the calculator, once the scan data is known (below)
+    _top5_slot = st.container()
 
     st.markdown("---")
 
@@ -12899,6 +12902,19 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 GURU Magic 
     errors     = [d for d in data if d.get("error")]
     _dsn       = st.session_state.get(f"{prefix}_active_scan_name", "")
 
+    # ── Top 5 suggestions: the instruments closest to their 52-week low (collapsed, under the calculator) ──
+    with _top5_slot:
+        _render_top_picks(
+            _near_52w_low_picks(valid, GURU_MAGIC_PICK_KEYS), key=f"{prefix}_top5", dark=dark,
+            title=f"Top 5 Suggestions — Best Value Picks (Closest to 52-Week Low) · {label}",
+            metric_label="% from 52W Low",
+            blurb=(f"{label} instruments trading closest to their <b>52-week low</b> — ranked by the smallest "
+                   "% gap above the low, indicating the best value entry near the bottom of the range."),
+            cards_title="Best Value Pick Cards (Closest to 52-Week Low)",
+            must_title="TOP PICK — Closest to 52-Week Low",
+            metric_fmt="{:.2f}%",
+        )
+
     # ── Collapsible "GURU Magic BOX Strategy" section ─────────────────────────────
     with st.expander(f"{icon} {label} Strategy", expanded=True):
 
@@ -12951,18 +12967,6 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 GURU Magic 
                 )
 
         st.markdown("---")
-
-        # ── Top 5 suggestions: the instruments closest to their 52-week low ──
-        _render_top_picks(
-            _near_52w_low_picks(valid, GURU_MAGIC_PICK_KEYS), key=f"{prefix}_top5", dark=dark,
-            title=f"Top 5 Suggestions — Best Value Picks (Closest to 52-Week Low) · {label}",
-            metric_label="% from 52W Low",
-            blurb=(f"{label} instruments trading closest to their <b>52-week low</b> — ranked by the smallest "
-                   "% gap above the low, indicating the best value entry near the bottom of the range."),
-            cards_title="Best Value Pick Cards (Closest to 52-Week Low)",
-            must_title="TOP PICK — Closest to 52-Week Low",
-            metric_fmt="{:.2f}%",
-        )
 
         # Results table (collapsible)
         with st.expander(f"📊 {label} Screener Results ({len(data)} stocks)", expanded=True):
@@ -14173,24 +14177,24 @@ def _render_reit_invit_tracker():
     with crd1:
         st.markdown(
             f"""<div style="background:{card_bg};border:1px solid {card_bdr};border-radius:10px;
-                padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
+                padding:0.5rem 1rem;text-align:center;margin-bottom:0.1rem;">
               <div style="font-size:0.75rem;color:{lbl_c};font-weight:600;text-transform:uppercase;
-                letter-spacing:0.05em;margin-bottom:0.3rem;">💰 Amount to Invest</div>
-              <div style="font-size:1.5rem;font-weight:800;color:{val_c};">₹{invest_amt:,.2f}</div>
+                letter-spacing:0.05em;margin-bottom:0.1rem;">💰 Amount to Invest</div>
+              <div style="font-size:1.3rem;font-weight:800;color:{val_c};">₹{invest_amt:,.2f}</div>
             </div>""",
             unsafe_allow_html=True,
         )
     with crd2:
         st.markdown(
             f"""<div style="background:#1d4ed8;border:1px solid #3b82f6;border-radius:10px;
-                padding:0.9rem 1.2rem;text-align:center;margin-bottom:0.5rem;">
+                padding:0.5rem 1rem;text-align:center;margin-bottom:0.1rem;">
               <div style="font-size:0.75rem;color:#bfdbfe;font-weight:600;text-transform:uppercase;
-                letter-spacing:0.05em;margin-bottom:0.3rem;">🎯 GTT Amount (÷10)</div>
-              <div style="font-size:1.5rem;font-weight:800;color:#ffffff;">₹{gtt_amt:,.2f}</div>
+                letter-spacing:0.05em;margin-bottom:0.1rem;">🎯 GTT Amount (÷10)</div>
+              <div style="font-size:1.3rem;font-weight:800;color:#ffffff;">₹{gtt_amt:,.2f}</div>
             </div>""",
             unsafe_allow_html=True,
         )
-    st.markdown("<br>", unsafe_allow_html=True)
+    _top5_slot = st.container()          # Top 5 suggestions are drawn here, right under the calculator
 
     st.markdown("---")
 
@@ -14295,6 +14299,18 @@ def _render_reit_invit_tracker():
     errors = [d for d in data if d.get("error")]
     _rsn   = st.session_state.get("reit_active_scan_name", "")
 
+    with _top5_slot:                      # collapsed, under the calculator
+        _render_top_picks(
+            _near_52w_low_picks(valid, REIT_PICK_KEYS), key="reit_top5", dark=dark,
+            title="Top 5 Suggestions — Best Value Picks (Closest to 52-Week Low) · REIT & InvIT",
+            metric_label="% from 52W Low",
+            blurb=("REITs and InvITs trading closest to their <b>52-week low</b> — ranked by the smallest "
+                   "% gap above the low, indicating the best value entry near the bottom of the range."),
+            cards_title="Best Value Pick Cards (Closest to 52-Week Low)",
+            must_title="TOP PICK — Closest to 52-Week Low",
+            metric_fmt="{:.2f}%",
+        )
+
     with st.expander("🏢 REIT & InvIT Tracker Results", expanded=True):
 
         _rsn_display = _rsn.rsplit(".", 1)[0] if _rsn and "." in _rsn else _rsn
@@ -14350,18 +14366,6 @@ def _render_reit_invit_tracker():
                 )
 
         st.markdown("---")
-
-        # ── Top 5 suggestions: the REITs / InvITs closest to their 52-week low ──
-        _render_top_picks(
-            _near_52w_low_picks(valid, REIT_PICK_KEYS), key="reit_top5", dark=dark,
-            title="Top 5 Suggestions — Best Value Picks (Closest to 52-Week Low) · REIT & InvIT",
-            metric_label="% from 52W Low",
-            blurb=("REITs and InvITs trading closest to their <b>52-week low</b> — ranked by the smallest "
-                   "% gap above the low, indicating the best value entry near the bottom of the range."),
-            cards_title="Best Value Pick Cards (Closest to 52-Week Low)",
-            must_title="TOP PICK — Closest to 52-Week Low",
-            metric_fmt="{:.2f}%",
-        )
 
         # ── Results table ─────────────────────────────────────────────────────
         with st.expander(f"📊 REIT & InvIT Results ({len(data)} instruments)", expanded=True):

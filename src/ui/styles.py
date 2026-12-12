@@ -814,5 +814,37 @@ DARK_CSS = """
 """
 
 
+# Compact, tidy spacing for every page (both themes). Streamlit's defaults leave ~1rem between every element and big
+# padding around headings and dividers, which spreads a page like the strategy pages over several screens. Colours stay
+# with the theme; only spacing and sizes change. Scoped to the main area so the sidebar keeps its own tuned layout.
+COMPACT_CSS = """
+<style>
+    [data-testid="stMainBlockContainer"] { padding-top: 1rem !important; padding-bottom: 2rem !important; }
+    [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"]   { gap: 0.5rem !important; }
+    [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"] { gap: 0.6rem !important; }
+
+    /* headings: the default top/bottom padding is what pushes sections far apart */
+    [data-testid="stMainBlockContainer"] h1 { font-size: 1.75rem !important; line-height: 1.2  !important; padding: 0.1rem 0 0.3rem  !important; }
+    [data-testid="stMainBlockContainer"] h2 { font-size: 1.4rem  !important; line-height: 1.25 !important; padding: 0.1rem 0 0.3rem  !important; }
+    [data-testid="stMainBlockContainer"] h3 { font-size: 1.12rem !important; line-height: 1.3  !important; padding: 0.1rem 0 0.25rem !important; }
+    [data-testid="stMainBlockContainer"] h4 { font-size: 1rem    !important; line-height: 1.3  !important; padding: 0.1rem 0 0.2rem  !important; }
+    [data-testid="stMainBlockContainer"] [data-testid="stMarkdownContainer"] p { margin-bottom: 0.3rem !important; }
+    [data-testid="stMainBlockContainer"] hr { margin: 0.4rem 0 !important; }
+
+    /* inputs, tabs, metrics, expanders, buttons, alerts */
+    [data-testid="stMainBlockContainer"] [data-testid="stWidgetLabel"] { margin-bottom: 0.1rem !important; }
+    [data-testid="stMainBlockContainer"] [data-baseweb="tab-panel"]   { padding-top: 0.5rem !important; }
+    [data-testid="stMainBlockContainer"] div[data-testid="stMetric"]  { padding: 0.55rem 0.9rem !important; }
+    [data-testid="stMainBlockContainer"] div[data-testid="stMetricValue"] { font-size: 1.55rem !important; }
+    [data-testid="stMainBlockContainer"] [data-testid="stExpander"] summary { padding: 0.4rem 0.8rem !important; }
+    [data-testid="stMainBlockContainer"] [data-testid="stExpanderDetails"]  { padding: 0.4rem 0.8rem 0.6rem !important; }
+    [data-testid="stMainBlockContainer"] .stButton > button,
+    [data-testid="stMainBlockContainer"] .stDownloadButton > button,
+    [data-testid="stMainBlockContainer"] .stLinkButton a { min-height: 2.2rem !important; padding: 0.25rem 0.8rem !important; }
+    [data-testid="stMainBlockContainer"] [data-testid="stAlert"] { padding: 0.5rem 0.8rem !important; }
+</style>
+"""
+
+
 def get_theme_css(dark_mode: bool) -> str:
-    return DARK_CSS if dark_mode else LIGHT_CSS
+    return (DARK_CSS if dark_mode else LIGHT_CSS) + COMPACT_CSS

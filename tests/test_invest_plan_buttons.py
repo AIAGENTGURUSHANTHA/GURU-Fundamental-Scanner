@@ -136,6 +136,9 @@ def test_real_app_buttons_save_restore_and_delete_on_every_calculator():
     ls.set_network(False)
     from streamlit.testing.v1 import AppTest
     from src.database.db_manager import db
+    from datetime import datetime, timedelta, timezone      # close the app's own "10 PM nightly refresh" gate so these
+    db.set_system_setting("last_scheduled_refresh_date",    # tests behave the same at any hour of the day
+                          datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d"))
     phone = "9000000099"
     db.add_user(phone, is_active=True, is_admin=False, added_by="test")
     user = db.get_user(phone)

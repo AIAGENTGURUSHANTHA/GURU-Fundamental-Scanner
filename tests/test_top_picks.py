@@ -56,6 +56,9 @@ def _app_env():
     import src.data.last_session as ls
     ls.set_network(False)
     from src.database.db_manager import db
+    from datetime import datetime, timedelta, timezone      # close the app's own "10 PM nightly refresh" gate so these
+    db.set_system_setting("last_scheduled_refresh_date",    # tests behave the same at any hour of the day
+                          datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d"))
     if not db.get_user("9000000044"):                       # the database object is shared by every test in this run
         db.add_user("9000000044", is_active=True, is_admin=False, added_by="test")
     return db, db.get_user("9000000044")
@@ -133,6 +136,71 @@ def test_etf_strategy_and_reverse_box_pages_show_top_5_most_below_the_20_dma():
         page = " ".join(m.value for m in at.markdown)
         assert "MUST BUY — Best Value ETF Pick (Most Below 20 DMA)" in page and "5️⃣" in page      # 5 cards + the big card
         assert "Top 3" not in page
+
+
+def _flatten(block):
+    """Every element of the page in document order (tabs and expanders included)."""
+    for i in sorted(block.children):
+        node = block.children[i]
+        yield node
+        if hasattr(node, "children"):
+            yield from _flatten(node)
+
+
+def _top5_expanders(at):
+    return [e for e in at.expander if "Top 5 Suggestions" in e.label]
+
+
+def test_top_5_is_collapsed_by_default_on_every_page():
+    db, user = _app_env()
+    phone = user["phone_number"]
+    for st_, rows in (("darvas", _darvas_rows()), ("darvas_nn50", _darvas_rows(6)), ("reit", _reit_rows()),
+                      ("khazana", _darvas_rows(7)), ("gold_silver", _darvas_rows(3)),
+                      ("etf_dma", _etf_rows()), ("reverse_db", _etf_rows())):
+        db.save_scan_session(phone, "Seed", rows, scan_type=st_)
+    # Magic BOX: NIFTY50 + NIFTYNEXT50 + REIT & InvIT; Peace Of Mind: its screener + Gold and Silver; one each for the ETF pages
+    expected = {"nicolas_darvas": 3, "khazana": 2, "etf_strategy": 1, "reverse_db": 1}
+    for section, count in expected.items():
+        at = _run(user, section)
+        exps = _top5_expanders(at)
+        assert len(exps) == count, (section, [e.label for e in exps])
+        assert all(e.proto.expanded is False for e in exps), section                  # collapsed
+        for e in exps:                                                                # table + cards + top-pick card inside
+            assert any(d.value is not None for d in e.dataframe) and "🥇" in " ".join(m.value for m in e.markdown)
+
+
+def test_top_5_sits_between_the_investment_calculator_and_the_strategy_section():
+    db, user = _app_env()
+    phone = user["phone_number"]
+    for st_, rows in (("darvas", _darvas_rows()), ("darvas_nn50", _darvas_rows(6)), ("reit", _reit_rows()),
+                      ("khazana", _darvas_rows(7))):
+        db.save_scan_session(phone, "Seed", rows, scan_type=st_)
+    for section, strategies in (("nicolas_darvas", ("NIFTY50 GURU Magic BOX Strategy", "REIT & InvIT Tracker Results",
+                                                     "NIFTYNEXT50 GURU Magic BOX Strategy")),
+                                ("khazana", ("GURU Peace Of Mind Strategy",))):
+        at = _run(user, section)
+        seq = []
+        for n in _flatten(at.main):
+            kind = getattr(n, "type", "")
+            if kind == "expander":
+                seq.append(("top5" if "Top 5 Suggestions" in n.label else "exp", n.label))
+            elif kind == "markdown" and "Investment Calculator" in str(n.value):
+                seq.append(("calc", ""))
+        labels = [k for k, _ in seq]
+        # each Guru Magic box: calculator -> Top 5 -> strategy section, never the other way round
+        for strat in strategies:
+            i_strat = next(i for i, (k, l) in enumerate(seq) if k == "exp" and l.endswith(strat))
+            assert labels[i_strat - 1] == "top5" and labels[i_strat - 2] == "calc", (section, strat, seq)
+
+
+def test_compact_spacing_css_is_applied_in_both_themes():
+    from src.ui.styles import get_theme_css
+    for dark in (False, True):
+        css = get_theme_css(dark)
+        assert 'stMainBlockContainer"] [data-testid="stVerticalBlock"]' in css and "gap: 0.5rem" in css
+        assert "hr { margin: 0.4rem 0" in css and "h2 { font-size: 1.4rem" in css
+        assert css.count("<style>") == css.count("</style>")                         # well-formed
+    assert get_theme_css(True) != get_theme_css(False)                               # the theme itself still differs
 
 
 def test_etf_magic_sip_shows_five_cards_not_three():
