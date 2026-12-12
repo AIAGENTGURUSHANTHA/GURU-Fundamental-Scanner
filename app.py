@@ -14336,6 +14336,9 @@ def _render_reit_invit_tracker():
                     _cp_r = d.get("Current Price")
                     _pct_pwh_r = (round((_cp_r - pwh) / pwh * 100, 2)
                                   if _cp_r and pwh and pwh > 0 else None)
+                    _lw_r = d.get("52W Low")
+                    _pct_low_r = (round((_cp_r - _lw_r) / _lw_r * 100, 2)      # same formula as the Guru Magic tabs
+                                  if _cp_r and _lw_r and _lw_r > 0 else None)
                     units = None
                     if pwh_r and pwh_r > 0 and gtt_amt > 0:
                         units = _math.ceil(gtt_amt / pwh_r)
@@ -14349,6 +14352,7 @@ def _render_reit_invit_tracker():
                         "% Chg":               d.get("% Change"),
                         "52W Low (₹)":        d.get("52W Low"),
                         "52W Low Date":       d.get("52W Low Date") or "—",
+                        "% from 52W Low":      _pct_low_r,
                         "52W High (₹)":       d.get("52W High"),
                         "52W High Date":      d.get("52W High Date") or "—",
                         "Zone":                d.get("Zone", "—"),
@@ -14388,11 +14392,15 @@ def _render_reit_invit_tracker():
                         return "color:#0a8a3a" if v > 0 else ("color:#c62828" if v < 0 else "")
                     except Exception:
                         return ""
+                def _pct_low_color(_):                       # the Guru Magic tables' yellow "% from 52W Low" cell
+                    return ("background-color:#78350f;color:#fef08a;"
+                            if dark else "background-color:#fef9c3;color:#713f12;")
                 _fmt = {
                     "Current Price (₹)": "{:.2f}",
                     "Prev Close (₹)":    "{:.2f}",
                     "% Chg":             "{:+.2f}%",
                     "52W Low (₹)":       "{:.2f}",
+                    "% from 52W Low":    "{:.2f}%",
                     "52W High (₹)":      "{:.2f}",
                     "Prev Wk High (₹)":  "{:.2f}",
                     "% from Prev Wk High": "{:+.2f}%",
@@ -14404,9 +14412,11 @@ def _render_reit_invit_tracker():
                         _fmt[_dc] = "{:%d-%b-%Y}"
                 try:
                     styled = df_s.style.map(_reit_zone_color, subset=["Zone"])
+                    styled = styled.map(_pct_low_color, subset=["% from 52W Low"])
                     styled = styled.map(_pct_color, subset=["% Chg", "% from Prev Wk High"])
                 except AttributeError:
                     styled = df_s.style.applymap(_reit_zone_color, subset=["Zone"])
+                    styled = styled.applymap(_pct_low_color, subset=["% from 52W Low"])
                     styled = styled.applymap(_pct_color, subset=["% Chg", "% from Prev Wk High"])
                 styled = styled.format(_fmt, na_rep="—")
                 _evt_reit = st.dataframe(
@@ -14489,7 +14499,8 @@ def _render_reit_invit_tracker():
 - **% Chg** — Day-over-day percentage change
 - **52W Low / High** — Official NSE 52-week low and high prices (from NSE's own CH_52WEEK data)
 - **52W Low / High Date** — The last trading date where the daily price touched the 52W extreme
-- **Prev Wk High** — Highest price traded during the previous full calendar week (Mon–Fri)
+- **% from 52W Low** — (Current Price − 52W Low) ÷ 52W Low × 100; how far the price has risen above its 52-week low (0% = at the low)
+- **Prev Wk High** — Highest price traded during the most recently completed Mon–Fri week (on a weekend: the week that just ended)
 - **% from Prev Wk High** — (Current Price − Prev Wk High) ÷ Prev Wk High × 100; positive = trading above last week's high
 - **Prev Wk High ₹↑** — Prev Wk High rounded up to nearest ₹1 (used for GTT order price)
 - **GTT Amt (₹)** — Amount allocated per instrument (Investment Amount ÷ 10)
