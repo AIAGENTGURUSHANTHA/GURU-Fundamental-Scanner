@@ -13,6 +13,7 @@ import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src.data import nse_mcp
 from src.data import reit_invit_tracker as rit
+import scripts.midnight_refresh as mr
 import scripts.verify_52w as v52
 
 SYM = "CAPINVIT"
@@ -195,6 +196,18 @@ def test_the_nightly_verifier_flags_a_capinvit_style_row_and_passes_a_correct_on
     darvas = {"symbol": "RELIANCE", "week52_high": 1611.8, "week52_low": 1.0, "week52_high_date": "2026-01-01", "week52_low_date": "2026-02-02"}
     assert v52.check([darvas], {"RELIANCE": {"week52_high": 1611.8, "week52_low": 1.0, "week52_high_date": "2026-01-01",
                                               "week52_low_date": "2026-02-02"}}) == (1, [])        # Guru Magic rows unchanged
+
+
+def test_a_fresh_yahoo_row_never_replaces_an_earlier_nse_row_of_the_same_session():
+    nse = {"Symbol": "A", "Source": "NSE MCP + quote API", "Current Date": "2026-12-11", "52W Low": 67.0}
+    yahoo = {"Symbol": "A", "Source": "Yahoo Finance", "Current Date": date(2026, 12, 11), "52W Low": 66.5}
+    assert mr._prefer_nse_row(yahoo, nse) is nse                                  # the night NSE was throttled
+    newer = dict(yahoo, **{"Current Date": date(2026, 12, 12)})
+    assert mr._prefer_nse_row(newer, nse) is newer                                # a NEWER session's Yahoo row is still better
+    fresh_nse = {"Symbol": "A", "Source": "NSE MCP", "Current Date": date(2026, 12, 11)}
+    assert mr._prefer_nse_row(fresh_nse, nse) is fresh_nse                        # a fresh NSE row always wins
+    assert mr._prefer_nse_row(yahoo, None) is yahoo and mr._prefer_nse_row(None, nse) is nse and mr._prefer_nse_row(None, None) is None
+    assert mr._prefer_nse_row(yahoo, {"Source": "Yahoo Finance", "Current Date": "2026-12-11"}) is yahoo
 
 
 if __name__ == "__main__":

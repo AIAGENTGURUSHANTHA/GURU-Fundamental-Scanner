@@ -1177,6 +1177,20 @@ def _refresh_darvas(db, user_phone: str, log, scan_type: str = "darvas") -> None
     log.info(f"[Darvas] Saved {ok}/{len(final)} symbols OK")
 
 
+def _prefer_nse_row(fresh, old):
+    """Which REIT row to save for one symbol.
+
+    A fresh row normally wins. But when NSE is unreachable the scan falls back to Yahoo Finance; such a row
+    must not replace an earlier NSE-sourced row of the same (or a later) session -- that would silently
+    downgrade good data (a throttled night turned 7 NSE rows into Yahoo rows)."""
+    if not fresh:
+        return old
+    if (old and str(fresh.get("Source", "")).startswith("Yahoo") and str(old.get("Source", "")).startswith("NSE")
+            and str(old.get("Current Date"))[:10] >= str(fresh.get("Current Date"))[:10]):
+        return old
+    return fresh
+
+
 def _refresh_reit(db, user_phone: str, log) -> None:
     """Refresh REIT & InvIT scan using bhavcopy (52W/prev-week) + equity_history (current price)."""
     from src.data import reit_invit_tracker as rit
@@ -1205,9 +1219,13 @@ def _refresh_reit(db, user_phone: str, log) -> None:
     # saving only the survivors used to shrink the scan permanently.
     old_by_sym = {r.get("Symbol"): r for r in old_results if r.get("Symbol")}
     got        = {r.get("Symbol"): r for r in rows}
-    final      = [got.get(s) or old_by_sym.get(s) for s in symbols]
-    final      = [r for r in final if r]
-    kept       = len(final) - len(rows)
+    final, kept = [], 0
+    for s in symbols:
+        row = _prefer_nse_row(got.get(s), old_by_sym.get(s))
+        if row is None:
+            continue
+        final.append(row)
+        kept += row is not got.get(s)             # an earlier row was kept instead of tonight's
     db.save_scan_session(user_phone, scan_name, final, scan_type="reit")
     log.info(f"[REIT] Saved {len(final)}/{len(symbols)} symbols "
              f"({len(rows)} fresh, {kept} kept from previous run) — {info}")
