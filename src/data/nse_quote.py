@@ -91,11 +91,33 @@ def fetch_one(symbol: str) -> Optional[dict]:
     return None
 
 
-def fetch_official_52w(symbols: Iterable[str], workers: int = 6) -> Dict[str, dict]:
+_PRELOADED: Dict[str, dict] = {}     # filled by preload() for the duration of the nightly run only
+
+
+def preload(symbols: Iterable[str]) -> int:
+    """Fetch the official figures of many symbols once, slowly and with patient retries, and keep them for
+    fetch_official_52w() until clear_preload().
+
+    Why: the nightly refresh runs four Darvas scans (and the REIT scan) in parallel, each hammering this same
+    NSE endpoint. NSE throttles such bursts; a scan then got 0 of 50 official answers, fell back to a
+    self-computed 52-week window and failed the 52-week verification. One calm pass up front removes the burst.
+    Returns how many symbols were answered.
+    """
+    got = fetch_official_52w(symbols, workers=3, pauses=(0, 5, 15, 30, 60), use_preloaded=False)
+    _PRELOADED.update(got)
+    return len(got)
+
+
+def clear_preload() -> None:
+    _PRELOADED.clear()
+
+
+def fetch_official_52w(symbols: Iterable[str], workers: int = 6, pauses=(0, 3, 8),
+                       use_preloaded: bool = True) -> Dict[str, dict]:
     """{symbol: official 52-week dict} for every symbol NSE could answer. Never raises."""
     syms = list(dict.fromkeys(s.strip().upper() for s in symbols if s))
-    out: Dict[str, dict] = {}
-    for pause in (0, 3, 8):                       # NSE throttles bursts: retry the ones it skipped
+    out: Dict[str, dict] = {s: _PRELOADED[s] for s in syms if use_preloaded and s in _PRELOADED}
+    for pause in pauses:                          # NSE throttles bursts: retry the ones it skipped
         todo = [s for s in syms if s not in out]
         if not todo:
             break

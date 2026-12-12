@@ -41,7 +41,7 @@ def test_every_tab_uses_this_one_rule():
     sat = D(2026, 12, 12)
     assert nse_mcp.prev_week_bounds(sat) == prev_week_bounds(sat)
     assert rit._get_prev_week_range(D(2026, 12, 11)) == scan_week_bounds(D(2026, 12, 11))
-    import inspect, pathlib
+    import pathlib
     root = pathlib.Path(__file__).resolve().parent.parent
     for f in ("app.py", "scripts/midnight_refresh.py"):               # no private copies of the rule left
         src = (root / f).read_text(encoding="utf-8")

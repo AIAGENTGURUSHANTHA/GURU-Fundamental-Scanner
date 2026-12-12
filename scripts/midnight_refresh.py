@@ -302,6 +302,22 @@ def run_refresh(admin_phone: str = "", screener_user: str = "",
         log.warning(f"Official last-session prefetch failed ({exc})")
     last_session.set_network(False)
 
+    # ── Official 52-week figures for every Darvas scan, fetched ONCE and calmly ──
+    # (four Darvas scans in parallel used to hammer NSE's quote API; throttled, a scan got 0/50 answers
+    # and fell back to self-computed 52-week values that fail the verification)
+    from src.data import nse_quote
+    try:
+        _dsyms = []
+        for _st in ("darvas", "darvas_nn50", "khazana", "gold_silver"):
+            _ss = db.get_scan_sessions(phone, limit=1, scan_type=_st)
+            if _ss:
+                _dsyms += [r.get("symbol") for r in json.loads(_ss[0]["results_json"]) if isinstance(r, dict)]
+        _dsyms = [s for s in dict.fromkeys(_dsyms) if s]
+        _n = nse_quote.preload(_dsyms)
+        log.info(f"Official NSE 52-week figures preloaded: {_n}/{len(_dsyms)} symbols")
+    except Exception as exc:
+        log.warning(f"Official 52-week preload failed ({exc})")
+
     # ── Phase 3: All NSE / yfinance sections in parallel (max 5 at a time) ──
     _d, _p, _lg = db, phone, log
     nse_tasks = [
@@ -329,6 +345,7 @@ def run_refresh(admin_phone: str = "", screener_user: str = "",
         _run_group(nse_tasks, workers=5)
     finally:
         last_session.set_network(True)   # the in-app scheduler runs this inside the web server process
+        nse_quote.clear_preload()
 
     # Persist "data refreshed today" in the DB (survives redeploys / app sleep) so a
     # missed night can be caught up; the file stamp is only for the sidebar label.
