@@ -820,7 +820,8 @@ DARK_CSS = """
 COMPACT_CSS = """
 <style>
     /* Page rhythm: ONE vertical gap between elements; headings/paragraphs/cards add no hidden extra spacing. */
-    [data-testid="stMainBlockContainer"] { padding-top: 1rem !important; padding-bottom: 2rem !important; }
+    /* Streamlit's fixed header bar is 3.75rem tall: the page must start below it or the banner is cut off. */
+    [data-testid="stMainBlockContainer"] { padding-top: 3.1rem !important; padding-bottom: 2rem !important; }
     [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"]   { gap: 0.7rem !important; }
     [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"] { gap: 0.75rem !important; }
 

@@ -245,6 +245,17 @@ def test_spacing_css_cancels_streamlits_negative_markdown_margin():
         assert gap >= 0.6                                    # a real gap between elements, never touching
 
 
+def test_page_content_starts_below_streamlits_fixed_header():
+    """Streamlit's header bar is 60px (3.75rem). The page banner started at 38px once the padding was cut to 1rem, so
+    22px of it sat behind the header. Measured in headless Chrome: padding 3.1rem puts the banner 12px below the
+    header on desktop, tablet and phone widths. Anything under 3rem would clip it again."""
+    import re
+    from src.ui.styles import get_theme_css
+    for dark in (False, True):
+        m = re.search(r'stMainBlockContainer"\] \{ padding-top: ([0-9.]+)rem', get_theme_css(dark))
+        assert m and 3.0 <= float(m.group(1)) <= 6.0, (dark, m and m.group(1))
+
+
 def test_compact_spacing_css_is_applied_in_both_themes():
     from src.ui.styles import get_theme_css
     for dark in (False, True):
