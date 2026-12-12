@@ -258,7 +258,10 @@ class DatabaseManager:
                 UserSession.token == token,
                 UserSession.expires_at > now,
             ).first()
-        return row.phone_number if row else None
+            # read the value while the session is still open: after it closes the row is detached and
+            # touching it raises DetachedInstanceError (which made every stored token look invalid, so a
+            # restart or redeploy always logged everyone out)
+            return row.phone_number if row else None
 
     def delete_session_token(self, token: str) -> None:
         with self.get_session() as session:

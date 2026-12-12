@@ -1,5 +1,8 @@
 """Top 5 suggestions on every current strategy.  Run: python tests/test_top_picks.py
 
+Guru Magic BOX / Peace Of Mind / REIT & InvIT: the Top 5 are the first 5 rows of the Screener Results table right
+below (most recent 52-week low first) - never a separate ranking. ETF pages: the 5 furthest below their 20 DMA.
+
 GURU ETF Strategy + GURU Reverse BOX : the 5 ETFs furthest below their 20 DMA          (was 3)
 GURU Magic BOX (NIFTY50, NIFTYNEXT50, REIT & InvIT) and GURU Peace Of Mind (+ Gold and Silver):
                                         the 5 instruments closest to their 52-week low  (new)
@@ -24,27 +27,38 @@ def _lift(*names):
     return ns
 
 
-def test_closest_to_the_52_week_low_ranks_ascending_and_skips_unusable_rows():
-    ns = _lift("_near_52w_low_picks", "GURU_MAGIC_PICK_KEYS")
-    K = ns["GURU_MAGIC_PICK_KEYS"]
-    rows = [{"symbol": s, "company_name": s + " Ltd", "current_price": p, "prev_close": p, "week52_low": lo,
-             "week52_low_date": "2026-03-27", "ref_date": "2026-12-11"}
-            for s, p, lo in (("A", 110.0, 100.0), ("B", 101.0, 100.0), ("C", 150.0, 100.0), ("D", 100.5, 100.0),
-                             ("E", 103.0, 100.0), ("F", 120.0, 100.0), ("G", 130.0, 100.0))]
-    rows += [{"symbol": "NOLOW", "current_price": 50.0, "week52_low": None},
-             {"symbol": "ZERO", "current_price": 50.0, "week52_low": 0},
-             {"symbol": "NOPRICE", "current_price": None, "week52_low": 10.0}]
-    picks = ns["_near_52w_low_picks"](rows, K)
-    assert [p["symbol"] for p in picks] == ["D", "B", "E", "A", "F"]                  # smallest gap first, 5 only
-    assert [p["metric"] for p in picks] == [0.5, 1.0, 3.0, 10.0, 20.0]
-    assert "52W Low ₹100.00 (2026-03-27)" in picks[0]["detail"] and "2026-12-11" in picks[0]["detail"]
+def test_top_picks_are_the_first_rows_of_the_results_table_in_the_tables_own_order():
+    import pandas as pd
+    ns = _lift("_picks_from_results_table", "_fmt_pick_date")
+    ns["pd"] = pd
+    from datetime import datetime
+    ns["datetime"] = datetime
+    df = pd.DataFrame({
+        "Symbol": ["A", "B", "NOLOW", "C", "D", "E", "F", "G"],
+        "Company": ["a", "b", "x", "c", "d", "e", "f", "g"],
+        "Current Price (₹)": [110.0, 101.0, 50.0, 150.0, 100.5, 103.0, 120.0, 130.0],
+        "Prev Close (₹)": [109.0, 100.0, None, 149.0, 100.0, 102.0, 119.0, 129.0],
+        "52W Low (₹)": [100.0, 100.0, None, 100.0, 100.0, 100.0, 100.0, 100.0],
+        "52W Low Date": pd.to_datetime(["2026-12-11", "2026-12-09", None, "2026-12-08", "2026-11-30", "2026-11-20",
+                                        "2026-11-10", "2026-10-01"]),
+        "% from 52W Low": [10.0, 1.0, None, 50.0, 0.5, 3.0, 20.0, 30.0],
+    })
+    picks = ns["_picks_from_results_table"](df)
+    # exactly the table's order (the row without a low is skipped) - NOT re-ranked by the % column
+    assert [p["symbol"] for p in picks] == ["A", "B", "C", "D", "E"]
+    assert [p["metric"] for p in picks] == [10.0, 1.0, 50.0, 0.5, 3.0]
+    assert picks[0]["extra"]["52W Low Date"] == "11-Dec-2026" and "52W Low ₹100.00 on 11-Dec-2026" in picks[0]["detail"]
+    assert len(ns["_picks_from_results_table"](df, n=2)) == 2 and ns["_picks_from_results_table"](df.iloc[0:0]) == []
 
 
-def test_fewer_than_five_valid_rows_gives_fewer_picks_and_none_gives_none():
-    ns = _lift("_near_52w_low_picks", "GURU_MAGIC_PICK_KEYS")
-    K = ns["GURU_MAGIC_PICK_KEYS"]
-    assert ns["_near_52w_low_picks"]([{"symbol": "A", "current_price": 11, "week52_low": 10}], K)[0]["metric"] == 10.0
-    assert ns["_near_52w_low_picks"]([], K) == [] and ns["_near_52w_low_picks"]([{"symbol": "A"}], K) == []
+def test_pick_dates_are_formatted_and_blanks_stay_blank():
+    import pandas as pd
+    from datetime import datetime
+    ns = _lift("_fmt_pick_date")
+    ns["pd"], ns["datetime"] = pd, datetime
+    f = ns["_fmt_pick_date"]
+    assert f("2026-12-11") == "11-Dec-2026" and f(pd.Timestamp("2026-03-27")) == "27-Mar-2026"
+    assert f(None) == "" and f("—") == "" and f(pd.NaT) == "" and f("") == ""
 
 
 def _app_env():
@@ -79,9 +93,15 @@ def _top5_tables(at, metric_col):
     return [d.value for d in at.dataframe if "Rank" in d.value.columns and metric_col in d.value.columns]
 
 
+def _low_date(i):
+    """Distinct low dates in a shuffled order, so the table order (most recent low first) differs from the data order."""
+    from datetime import date, timedelta
+    return (date(2026, 12, 10) - timedelta(days=(i * 37) % 90)).isoformat()
+
+
 def _darvas_rows(n=8):
     return [{"number": i + 1, "symbol": f"S{i}", "company_name": f"Stock {i}", "current_price": 100.0 + i * 7,
-             "prev_close": 99.0 + i * 7, "pct_change": 1.0, "week52_low": 100.0 - i, "week52_low_date": "2026-03-27",
+             "prev_close": 99.0 + i * 7, "pct_change": 1.0, "week52_low": 100.0 - i, "week52_low_date": _low_date(i),
              "week52_high": 300.0, "week52_high_date": "2026-01-05", "zone": "🟢 Green", "ref_date": "2026-12-11",
              "prev_week_high": 120.0, "prev_week_high_date": "2026-12-07", "prev_week_high_rounded": 120, "error": None}
             for i in range(n)]
@@ -89,7 +109,7 @@ def _darvas_rows(n=8):
 
 def _reit_rows(n=7):
     return [{"Symbol": f"R{i}", "Company Name": f"Trust {i}", "Type": "REIT", "Current Price": 100.0 + i * 3,
-             "Previous Close": 100.0 + i * 3, "% Change": 0.0, "52W Low": 90.0, "52W Low Date": "2026-03-27",
+             "Previous Close": 100.0 + i * 3, "% Change": 0.0, "52W Low": 90.0 - i, "52W Low Date": _low_date(i),
              "52W High": 130.0, "52W High Date": "2026-12-03", "Current Date": "2026-12-11", "Zone": "RED",
              "Prev Week High": 110.0, "Prev Wk High Date": "2026-12-07", "Source": "NSE MCP"} for i in range(n)]
 
@@ -101,24 +121,44 @@ def _etf_rows(n=9):
                             pct_vs_dma20=-9.0 + i * 0.5).model_dump() for i in range(n)]
 
 
-def test_guru_magic_box_and_peace_of_mind_pages_show_top_5_closest_to_the_52_week_low():
+def _results_tables(at):
+    """The Screener Results tables (not the Top 5 ones): they have a 'Zone' column and the '#' column."""
+    return [d.value for d in at.dataframe if "Zone" in d.value.columns and "52W Low Date" in d.value.columns]
+
+
+def test_guru_magic_box_and_peace_of_mind_top_5_equal_the_first_five_rows_of_the_table_below():
     db, user = _app_env()
     phone = user["phone_number"]
     for st_, rows in (("darvas", _darvas_rows()), ("darvas_nn50", _darvas_rows(6)), ("reit", _reit_rows()),
                       ("khazana", _darvas_rows(7)), ("gold_silver", _darvas_rows(3))):
         db.save_scan_session(phone, "Seed", rows, scan_type=st_)
-    at = _run(user, "nicolas_darvas")
-    tables = _top5_tables(at, "% from 52W Low")
-    assert len(tables) == 3, [list(t.columns) for t in tables]                         # NIFTY50, NIFTYNEXT50, REIT & InvIT
-    for t in tables:
-        assert len(t) == 5 and list(t["Rank"]) == [1, 2, 3, 4, 5]
-        assert list(t["% from 52W Low"]) == sorted(t["% from 52W Low"])                # closest to the low first
-        assert {"Symbol", "Company Name", "Current Price", "Prev Close", "% Day Change"} <= set(t.columns)
+    for section, n_tops in (("nicolas_darvas", 3), ("khazana", 2)):                 # (NIFTY50, REIT, NIFTYNEXT50) / (Peace, Gold+Silver)
+        at = _run(user, section)
+        tops = _top5_tables(at, "% from 52W Low")
+        results = _results_tables(at)
+        stock_tables = [t for t in results if "Type" not in t.columns]               # Guru Magic style tables, in page order
+        reit_all = next((t for t in results if "Type" in t.columns), None)           # the REIT table's "All" tab comes first
+        if section == "nicolas_darvas":
+            assert reit_all is not None
+            expected = [stock_tables[0], reit_all, stock_tables[1]]                  # tab order: NIFTY50, REIT & InvIT, NIFTYNEXT50
+        else:
+            expected = stock_tables[:2]
+        assert len(tops) == n_tops == len(expected), (section, len(tops), len(expected))
+        for top, res in zip(tops, expected):
+            want = list(res["Symbol"].head(len(top)))                                # the table's own first rows ...
+            assert list(top["Symbol"]) == want, (section, list(top["Symbol"]), want)  # ... in the table's own order
+            assert len(top) == min(5, len(res)) and list(top["Rank"]) == list(range(1, len(top) + 1))
+            dates = list(pd_to_dt(res["52W Low Date"].head(len(top))))
+            assert dates == sorted(dates, reverse=True)                              # most recent 52-week low first
+            assert {"52W Low Date", "52W Low (₹)", "Symbol", "Company Name", "Current Price", "Prev Close",
+                    "% Day Change"} <= set(top.columns)
     page = " ".join(m.value for m in at.markdown)
-    assert page.count("TOP PICK — Closest to 52-Week Low") == 3 and "🥇" in page and "5️⃣" in page
-    at = _run(user, "khazana")
-    tables = _top5_tables(at, "% from 52W Low")
-    assert sorted(len(t) for t in tables) == [3, 5]                                    # Peace Of Mind: 5; Gold and Silver: only 3 rows
+    assert "TOP PICK — Most Recent 52-Week Low" in page and "5️⃣" in page
+
+
+def pd_to_dt(series):
+    import pandas as pd
+    return pd.to_datetime(series, errors="coerce")
 
 
 def test_etf_strategy_and_reverse_box_pages_show_top_5_most_below_the_20_dma():
@@ -193,12 +233,24 @@ def test_top_5_sits_between_the_investment_calculator_and_the_strategy_section()
             assert labels[i_strat - 1] == "top5" and labels[i_strat - 2] == "calc", (section, strat, seq)
 
 
+def test_spacing_css_cancels_streamlits_negative_markdown_margin():
+    """Streamlit gives markdown blocks margin-bottom:-1rem. With the gap/paragraph margins shrunk, HTML cards then
+    spilled 1rem past their box and the next element overlapped them (measured: -6.4px between two card rows)."""
+    from src.ui.styles import get_theme_css
+    for dark in (False, True):
+        css = get_theme_css(dark)
+        assert '[data-testid="stMarkdownContainer"] { margin-bottom: 0 !important; }' in css
+        assert '> *:last-child { margin-bottom: 0 !important; }' in css
+        gap = float(css.split('[data-testid="stVerticalBlock"]   { gap:')[1].split("rem")[0])
+        assert gap >= 0.6                                    # a real gap between elements, never touching
+
+
 def test_compact_spacing_css_is_applied_in_both_themes():
     from src.ui.styles import get_theme_css
     for dark in (False, True):
         css = get_theme_css(dark)
-        assert 'stMainBlockContainer"] [data-testid="stVerticalBlock"]' in css and "gap: 0.5rem" in css
-        assert "hr { margin: 0.4rem 0" in css and "h2 { font-size: 1.4rem" in css
+        assert 'stMainBlockContainer"] [data-testid="stVerticalBlock"]' in css and "gap: 0.7rem" in css
+        assert "hr { margin: 0.5rem 0" in css and "h2 { font-size: 1.4rem" in css
         assert css.count("<style>") == css.count("</style>")                         # well-formed
     assert get_theme_css(True) != get_theme_css(False)                               # the theme itself still differs
 

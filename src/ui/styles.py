@@ -819,29 +819,36 @@ DARK_CSS = """
 # with the theme; only spacing and sizes change. Scoped to the main area so the sidebar keeps its own tuned layout.
 COMPACT_CSS = """
 <style>
+    /* Page rhythm: ONE vertical gap between elements; headings/paragraphs/cards add no hidden extra spacing. */
     [data-testid="stMainBlockContainer"] { padding-top: 1rem !important; padding-bottom: 2rem !important; }
-    [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"]   { gap: 0.5rem !important; }
-    [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"] { gap: 0.6rem !important; }
+    [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"]   { gap: 0.7rem !important; }
+    [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"] { gap: 0.75rem !important; }
 
-    /* headings: the default top/bottom padding is what pushes sections far apart */
+    /* Streamlit gives every markdown block margin-bottom:-1rem to cancel the last paragraph's 1rem margin. That only
+       works for plain paragraphs: HTML cards (<div>) then spill 1rem past their box and the next element overlaps
+       them. Cancel the trick and zero the last child's margin instead - same result for text, correct for cards. */
+    [data-testid="stMainBlockContainer"] [data-testid="stMarkdownContainer"] { margin-bottom: 0 !important; }
+    [data-testid="stMainBlockContainer"] [data-testid="stMarkdownContainer"] > *:last-child { margin-bottom: 0 !important; }
+    [data-testid="stMainBlockContainer"] [data-testid="stMarkdownContainer"] p { margin: 0 0 0.5rem 0 !important; }
+
+    /* headings */
     [data-testid="stMainBlockContainer"] h1 { font-size: 1.75rem !important; line-height: 1.2  !important; padding: 0.1rem 0 0.3rem  !important; }
-    [data-testid="stMainBlockContainer"] h2 { font-size: 1.4rem  !important; line-height: 1.25 !important; padding: 0.1rem 0 0.3rem  !important; }
-    [data-testid="stMainBlockContainer"] h3 { font-size: 1.12rem !important; line-height: 1.3  !important; padding: 0.1rem 0 0.25rem !important; }
-    [data-testid="stMainBlockContainer"] h4 { font-size: 1rem    !important; line-height: 1.3  !important; padding: 0.1rem 0 0.2rem  !important; }
-    [data-testid="stMainBlockContainer"] [data-testid="stMarkdownContainer"] p { margin-bottom: 0.3rem !important; }
-    [data-testid="stMainBlockContainer"] hr { margin: 0.4rem 0 !important; }
+    [data-testid="stMainBlockContainer"] h2 { font-size: 1.4rem  !important; line-height: 1.25 !important; padding: 0.1rem 0 0.25rem !important; }
+    [data-testid="stMainBlockContainer"] h3 { font-size: 1.12rem !important; line-height: 1.3  !important; padding: 0.1rem 0 0.2rem  !important; }
+    [data-testid="stMainBlockContainer"] h4 { font-size: 1rem    !important; line-height: 1.3  !important; padding: 0.1rem 0 0.15rem !important; }
+    [data-testid="stMainBlockContainer"] hr { margin: 0.5rem 0 !important; }
 
     /* inputs, tabs, metrics, expanders, buttons, alerts */
-    [data-testid="stMainBlockContainer"] [data-testid="stWidgetLabel"] { margin-bottom: 0.1rem !important; }
-    [data-testid="stMainBlockContainer"] [data-baseweb="tab-panel"]   { padding-top: 0.5rem !important; }
-    [data-testid="stMainBlockContainer"] div[data-testid="stMetric"]  { padding: 0.55rem 0.9rem !important; }
+    [data-testid="stMainBlockContainer"] [data-testid="stWidgetLabel"] { margin-bottom: 0.15rem !important; }
+    [data-testid="stMainBlockContainer"] [data-baseweb="tab-panel"]   { padding-top: 0.6rem !important; }
+    [data-testid="stMainBlockContainer"] div[data-testid="stMetric"]  { padding: 0.6rem 0.95rem !important; }
     [data-testid="stMainBlockContainer"] div[data-testid="stMetricValue"] { font-size: 1.55rem !important; }
-    [data-testid="stMainBlockContainer"] [data-testid="stExpander"] summary { padding: 0.4rem 0.8rem !important; }
-    [data-testid="stMainBlockContainer"] [data-testid="stExpanderDetails"]  { padding: 0.4rem 0.8rem 0.6rem !important; }
+    [data-testid="stMainBlockContainer"] [data-testid="stExpander"] summary { padding: 0.45rem 0.85rem !important; }
+    [data-testid="stMainBlockContainer"] [data-testid="stExpanderDetails"]  { padding: 0.55rem 0.85rem 0.75rem !important; }
     [data-testid="stMainBlockContainer"] .stButton > button,
     [data-testid="stMainBlockContainer"] .stDownloadButton > button,
     [data-testid="stMainBlockContainer"] .stLinkButton a { min-height: 2.2rem !important; padding: 0.25rem 0.8rem !important; }
-    [data-testid="stMainBlockContainer"] [data-testid="stAlert"] { padding: 0.5rem 0.8rem !important; }
+    [data-testid="stMainBlockContainer"] [data-testid="stAlert"] { padding: 0.55rem 0.85rem !important; }
 </style>
 """
 
