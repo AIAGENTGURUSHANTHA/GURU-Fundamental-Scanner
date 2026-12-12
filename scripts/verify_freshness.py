@@ -9,6 +9,7 @@ Run:  python scripts/verify_freshness.py
 import json
 import os
 import sys
+import time
 from collections import Counter
 from datetime import date
 
@@ -71,6 +72,22 @@ def outside_week(rows, field, mon: date, fri: date) -> list:
     return bad
 
 
+def official_latest_session(get, tries: int = 4, wait: float = 20.0):
+    """The latest completed NSE session date, asking again when the MCP errors (it does so in bursts).
+    `get` is last_session.latest_session_date; a failed lookup is remembered briefly, so each retry
+    first forgets it."""
+    from src.data import last_session
+    for n in range(tries):
+        if n:
+            time.sleep(wait)
+            last_session._cache.clear()
+        day = get()
+        if day is not None:
+            return day
+        print(f"   official session date unavailable (try {n + 1}/{tries})")
+    return None
+
+
 def main() -> int:
     from config import config
     config.bootstrap()
@@ -78,7 +95,7 @@ def main() -> int:
     from src.data import last_session
     from src.data.last_session import latest_session_date
 
-    latest = latest_session_date()
+    latest = official_latest_session(latest_session_date)
     if latest is None:
         print("::warning::Freshness check INCONCLUSIVE - NSE MCP did not return the latest session date")
         return 0

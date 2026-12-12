@@ -971,6 +971,27 @@ def _refresh_turtle_trading(db, user_phone: str, log) -> None:
 
 # ── Darvas (inline yfinance) ──────────────────────────────────────────────────
 
+def _bundle_with_retry(fetch_bundle, symbols: list, day, official: dict, log, label: str,
+                       passes: int = 3, pause: float = 25.0) -> dict:
+    """NSE MCP bundle for `symbols`, re-asking for the unresolved ones when a whole batch fails.
+
+    The MCP answers "Server returned an error response" in bursts (one run resolved 0 of 50 on every Darvas
+    scan, an hour after another resolved 50 of 50), which silently pushed every symbol onto the weaker
+    fallback. A few symbols may legitimately be unknown to it (a new listing), so up to a tenth missing is
+    accepted without waiting.
+    """
+    out = dict(fetch_bundle(symbols, day, official=official))
+    for n in range(1, passes):
+        missing = [s for s in symbols if s not in out]
+        if len(missing) <= max(1, len(symbols) // 10):
+            break
+        log.info(f"[Darvas:{label}] NSE MCP resolved {len(out)}/{len(symbols)} - retrying {len(missing)} "
+                 f"in {pause:.0f}s (pass {n + 1}/{passes})")
+        _time.sleep(pause)
+        out.update(fetch_bundle(missing, day, official=official))
+    return out
+
+
 def _refresh_darvas(db, user_phone: str, log, scan_type: str = "darvas") -> None:
     """Refresh Guru Magic scan.  Primary: NSE equity_history.  Fallback: yfinance."""
     import math
@@ -1005,7 +1026,7 @@ def _refresh_darvas(db, user_phone: str, log, scan_type: str = "darvas") -> None
         from src.data.nse_quote import fetch_official_52w
         if mcp_eligible(ref_date):
             _official = fetch_official_52w(symbols)          # NSE's own (adjusted) 52W figures
-            _mcp_data = fetch_darvas_bundle(symbols, today_ist(), official=_official)
+            _mcp_data = _bundle_with_retry(fetch_darvas_bundle, symbols, today_ist(), _official, log, scan_type)
         log.info(f"[Darvas:{scan_type}] official NSE 52W figures for {len(_official)}/{len(symbols)} symbols")
         from src.data import nse_mcp as _nm
         log.info(f"[Darvas:{scan_type}] NSE MCP resolved {len(_mcp_data)}/{len(symbols)} symbols"
