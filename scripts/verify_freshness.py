@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCAN_TYPES = (
     "etf_dma", "reverse_db", "daily_dukaan", "ll_etf", "eff", "etf_magic_sip",
     "dma", "ema", "guru_buy", "smc", "rsi_stock", "rsi_etf",
-    "darvas", "darvas_nn50", "khazana", "gold_silver",
+    "darvas", "darvas_nn50", "khazana", "gold_silver", "bullish_candle",
 )
 
 

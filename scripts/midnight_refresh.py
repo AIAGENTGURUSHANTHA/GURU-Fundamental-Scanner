@@ -340,6 +340,7 @@ def run_refresh(admin_phone: str = "", screener_user: str = "",
         lambda: _refresh_darvas(_d, _p, _lg, "darvas_nn50"),
         lambda: _refresh_darvas(_d, _p, _lg, "khazana"),
         lambda: _refresh_darvas(_d, _p, _lg, "gold_silver"),
+        lambda: _refresh_bullish_candle(_d, _p, _lg),
         lambda: _refresh_reit(_d, _p, _lg),
     ]
     log.info(f"Phase 3: running {len(nse_tasks)} NSE/yfinance sections in parallel...")
@@ -859,6 +860,29 @@ def _refresh_smc(db, user_phone: str, log) -> None:
     from src.scrapers.smc_fetcher import SMCFetcher
     _refresh_simple_fetcher(db, user_phone, "smc",
                              SMCFetcher().fetch, log, "SMC", workers=5)
+
+
+def _refresh_bullish_candle(db, user_phone: str, log) -> None:
+    """Re-scan the saved GURU Bullish Candle Scanner symbols for the latest completed session (the Apps Script's
+    nightly run). NSE MCP candles first, Yahoo only for what the MCP lacks."""
+    from src.scrapers.candle_fetcher import BullishCandleFetcher
+
+    sessions = db.get_scan_sessions(user_phone, limit=1, scan_type="bullish_candle")
+    if not sessions:
+        log.info("[BullishCandle] No saved scan — skipping")
+        return
+    scan_name = sessions[0]["scan_name"]
+    symbols   = [r.get("symbol") for r in json.loads(sessions[0]["results_json"]) if r.get("symbol")]
+    if not symbols:
+        log.info("[BullishCandle] No valid symbols — skipping")
+        return
+    log.info(f"[BullishCandle] Scanning {len(symbols)} symbols...")
+    rows = BullishCandleFetcher().fetch_many(symbols, ref_date=_get_ref_date())
+    db.save_scan_session(user_phone, scan_name, rows, scan_type="bullish_candle")
+    ok = sum(1 for r in rows if not r.get("error"))
+    found = sum(1 for r in rows if r.get("harami") or r.get("engulfing") or r.get("piercing"))
+    log.info(f"[BullishCandle] Saved {ok}/{len(rows)} symbols OK — {found} with a bullish pattern")
+    _log_freshness(log, "BullishCandle", rows)
 
 
 # ── Turtle Trading (inline yfinance) ─────────────────────────────────────────

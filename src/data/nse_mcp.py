@@ -278,6 +278,68 @@ def fetch_last_session_quotes(symbols: List[str], timeout: float = 60.0) -> Dict
     return dict(box)
 
 
+async def _recent_run(symbols: List[str], end: date, months: int, concurrency: int) -> Dict[str, List[dict]]:
+    async with _open_session(BHAV_URL) as session:
+        sem = asyncio.Semaphore(concurrency)
+
+        async def one(sym: str):
+            async with sem:
+                try:
+                    h = await _call(session, "get_stock_history",
+                                    {"symbol": sym, "months": months, "endDate": end.isoformat()})
+                    return sym, (h.get("data") or [])
+                except Exception as exc:
+                    _note(exc)
+                    return sym, None
+
+        pairs = await asyncio.gather(*[one(s) for s in symbols])
+    return {s: rows for s, rows in pairs if rows}
+
+
+def rows_to_ohlc(rows: List[dict]) -> "pd.DataFrame":
+    """MCP history rows -> DataFrame(Open, High, Low, Close, Volume) indexed by session date, oldest first."""
+    recs = []
+    for r in rows or []:
+        d = _iso(r.get("date"))
+        o, h, lo, c = (_f(r.get(k)) for k in ("open", "high", "low", "close"))
+        if d and None not in (o, h, lo, c):
+            recs.append({"Date": pd.Timestamp(d), "Open": o, "High": h, "Low": lo, "Close": c,
+                         "Volume": _f(r.get("volume")) or 0.0})
+    if not recs:
+        return pd.DataFrame(columns=["Open", "High", "Low", "Close", "Volume"])
+    df = pd.DataFrame(recs).drop_duplicates("Date", keep="last").set_index("Date").sort_index()
+    return df
+
+
+def fetch_recent_ohlc(symbols: List[str], end: Optional[date] = None, months: int = 1,
+                      concurrency: int = 6, timeout: float = 240.0) -> Dict[str, "pd.DataFrame"]:
+    """{SYMBOL: DataFrame(Open, High, Low, Close, Volume)} of NSE's official, unadjusted daily candles up to `end`
+    (about 22 sessions for months=1). One MCP session serves every symbol (~20-35 symbols/second). Never raises;
+    symbols the MCP does not know are simply absent."""
+    syms = list(dict.fromkeys(str(x).strip().upper() for x in symbols if x))
+    end = end or today_ist()
+    box: Dict[str, List[dict]] = {}
+    if not syms:
+        return {}
+
+    def _worker():
+        try:
+            box.update(asyncio.run(asyncio.wait_for(_recent_run(syms, end, months, concurrency), timeout)))
+        except BaseException as exc:
+            _note(exc)
+
+    with _MCP_LOCK:
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+        t.join(timeout + 10)
+    out = {}
+    for sym, rows in dict(box).items():
+        df = rows_to_ohlc(rows)
+        if not df.empty:
+            out[sym] = df
+    return out
+
+
 async def _actions_run(symbols: List[str], ref_d: date) -> Dict[str, list]:
     out: Dict[str, list] = {}
     async with _open_session(BHAV_URL) as session:

@@ -280,7 +280,7 @@ def _init():
     _valid_sections = {
         "fundamentals", "technicals", "guru_smart_business",
         "base_price_screener", "rsi_screener", "turtle_trading",
-        "etf_strategy", "nicolas_darvas", "khazana", "reverse_db", "reit_reference",
+        "etf_strategy", "nicolas_darvas", "khazana", "reverse_db", "bullish_candle", "reit_reference",
         "my_holdings", "paiso_ka_jungle", "admin",
     }
     _qsec = st.query_params.get("_p", "")
@@ -458,7 +458,7 @@ def _init():
                 "ll_etf_do_refresh", "eff_do_refresh",
                 "rsi_stock_do_refresh", "rsi_etf_do_refresh",
                 "bps_stock_do_refresh", "bps_etf_do_refresh", "tt_do_refresh",
-                "darvas_do_refresh",
+                "darvas_do_refresh", "bullish_candle_do_refresh",
             ]:
                 st.session_state[_rk] = True
 
@@ -3060,6 +3060,7 @@ section[data-testid="stSidebar"] .stButton > button p {
         nd_type        = "primary" if active == "nicolas_darvas"         else "secondary"
         kh_type        = "primary" if active == "khazana"                else "secondary"
         rdb_type       = "primary" if active == "reverse_db"             else "secondary"
+        bc_type        = "primary" if active == "bullish_candle"         else "secondary"
         holdings_type  = "primary" if active == "my_holdings"           else "secondary"
         gss_type       = "primary" if active == "general_strategy"      else "secondary"
         firstok_type   = "primary" if active == "firstok_holdings"      else "secondary"
@@ -3087,6 +3088,9 @@ section[data-testid="stSidebar"] .stButton > button p {
                 st.rerun()
             if st.button("🔁 GURU Reverse BOX Strategy",       use_container_width=True, type=rdb_type,       key="nav_rdb"):
                 st.session_state.section = "reverse_db"
+                st.rerun()
+            if st.button("🕯️ GURU Bullish Candle Scanner",    use_container_width=True, type=bc_type,        key="nav_bc"):
+                st.session_state.section = "bullish_candle"
                 st.rerun()
 
         # Navigation buttons — sorted alphabetically, inside collapsible section (collapsed by default)
@@ -3516,6 +3520,29 @@ section[data-testid="stSidebar"] .stButton > button p {
                     st.caption("No GURU Reverse BOX scans saved yet.")
             st.markdown("---")
 
+        elif st.session_state.section == "bullish_candle":
+            user_phone = user["phone_number"]
+            with st.expander("📂 My GURU Bullish Candle Scans", expanded=True):
+                bc_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="bullish_candle")
+                if bc_sessions:
+                    for s in bc_sessions:
+                        icon  = "📁" if "." in s["scan_name"] else "📝"
+                        label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                        ts    = _scan_ts(s)
+                        c_load, c_del = st.columns([5, 1])
+                        with c_load:
+                            if st.button(label, key=f"bullish_candle_load_{s['id']}",
+                                         help=f"{s['scan_name']} — {ts}", use_container_width=True):
+                                _load_darvas_session(s, "bullish_candle")
+                                st.rerun()
+                        with c_del:
+                            if st.button("🗑", key=f"bullish_candle_del_{s['id']}", help="Delete"):
+                                _delete_saved_scan(s, user_phone, "bullish_candle")
+                                st.rerun()
+                else:
+                    st.caption("No GURU Bullish Candle scans saved yet.")
+            st.markdown("---")
+
         elif st.session_state.section == "rsi_screener":
             user_phone = user["phone_number"]
             with st.expander("📂 My Saved Scans", expanded=True):
@@ -3752,6 +3779,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                 "dma_data", "ema_data", "guru_data", "smc_data",
                 "stock_data", "valuation_data",
                 "tt_data", "darvas_data", "darvas_nn50_data", "khazana_data", "gold_silver_data", "reverse_db_data", "reit_data",
+                "bullish_candle_data",
             ):
                 st.session_state.pop(_k, None)
             st.rerun()
@@ -14699,6 +14727,290 @@ def render_khazana():
         )
 
 
+# ── GURU Bullish Candle Scanner ───────────────────────────────────────────────
+# Bullish Harami / Bullish Engulfing / Piercing Line, evaluated on today's candle vs yesterday's (the Google Apps Script
+# scanner, ported). Data: NSE MCP daily candles first, Yahoo only as a fallback (src/scrapers/candle_fetcher.py).
+
+_BC = "bullish_candle"
+_BC_PATTERNS = (("harami", "Bullish Harami"), ("engulfing", "Bullish Engulfing"), ("piercing", "Piercing Line"))
+_BC_HOLDINGS = (("harami", "bullish_harami_equity"), ("engulfing", "bullish_engulfing_equity"),
+                ("piercing", "piercing_line_equity"))
+
+
+def _do_bullish_candle_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
+    """Scan `symbols` for the three bullish candle patterns and store the results in session state."""
+    from src.scrapers.candle_fetcher import BullishCandleFetcher
+    slot = st.empty()
+    slot.markdown(_spinner_html(f"⏳ Scanning {len(symbols)} symbol(s) for bullish candle patterns…"),
+                  unsafe_allow_html=True)
+    try:
+        rows = BullishCandleFetcher().fetch_many(symbols, ref_date=ref_date)
+    except Exception as exc:
+        slot.empty()
+        st.error(f"Scan failed: {exc}")
+        return
+    slot.empty()
+    st.session_state[f"{_BC}_data"]              = rows
+    st.session_state[f"{_BC}_last_fetched_at"]   = _now_ist()
+    st.session_state[f"{_BC}_last_scan_symbols"] = [r["symbol"] for r in rows]
+    st.session_state[f"{_BC}_active_scan_name"]  = scan_name
+
+
+def _bc_patterns_text(r: dict) -> str:
+    if r.get("error"):
+        return "NO DATA"
+    found = [name for key, name in _BC_PATTERNS if r.get(key)]
+    return " + ".join(found) if found else "—"
+
+
+def _bc_table(rows: list, gtt_amt: float, with_flags: bool = False) -> "pd.DataFrame":
+    """The scanner's table. 'Buy Above' is today's high rounded up to the next rupee (a buy-stop above the signal
+    candle); Units = GTT amount / Buy Above, rounded up - the same idea as 'Prev Wk High ₹↑' on the NIFTY50 table."""
+    import math
+    out = []
+    for i, r in enumerate(rows, start=1):
+        hi = r.get("today_high")
+        buy_above = math.ceil(hi) if hi else None
+        units = math.ceil(gtt_amt / buy_above) if (buy_above and gtt_amt and gtt_amt > 0) else None
+        row = {
+            "#": i, "Symbol": r.get("symbol", ""),
+            "Current Price (₹)": r.get("today_close"), "% Chg": r.get("pct_change"),
+            "Open (₹)": r.get("today_open"), "High (₹)": r.get("today_high"), "Low (₹)": r.get("today_low"),
+            "Prev Open (₹)": r.get("prev_open"), "Prev Close (₹)": r.get("prev_close"),
+            "Body ×": r.get("body_ratio"),
+            "Buy Above ₹↑": buy_above, "GTT Amt (₹)": round(gtt_amt, 2) if gtt_amt else None, "Units": units,
+            "Trading Day": r.get("ref_date") or "—", "Source": r.get("data_source") or "—",
+        }
+        if with_flags:
+            row = {"#": row["#"], "Symbol": row["Symbol"], "Patterns": _bc_patterns_text(r),
+                   **{k: v for k, v in row.items() if k not in ("#", "Symbol")}}
+            for key, name in _BC_PATTERNS:
+                row[name] = "✅" if r.get(key) else "—"
+        out.append(row)
+    return pd.DataFrame(out)
+
+
+def _bc_show(df: "pd.DataFrame", key: str, csv_name: str) -> None:
+    """One results table: formatted numbers, coloured % Chg, CSV download. Rows are selectable (chart links)."""
+    def _clr(v):
+        try:
+            v = float(v)
+            return "color:#0a8a3a" if v > 0 else ("color:#c62828" if v < 0 else "")
+        except (TypeError, ValueError):
+            return ""
+    fmt = {c: "{:.2f}" for c in ("Current Price (₹)", "Open (₹)", "High (₹)", "Low (₹)", "Prev Open (₹)",
+                                 "Prev Close (₹)", "GTT Amt (₹)") if c in df.columns}
+    fmt.update({"% Chg": "{:+.2f}%", "Body ×": "{:.2f}×", "Buy Above ₹↑": "₹{:.0f}"})
+    styled = df.style.format({k: v for k, v in fmt.items() if k in df.columns}, na_rep="—")
+    try:
+        styled = styled.map(_clr, subset=["% Chg"])
+    except AttributeError:
+        styled = styled.applymap(_clr, subset=["% Chg"])
+    st.dataframe(styled, hide_index=True, use_container_width=True, key=key)
+    st.download_button("📥 CSV", df.to_csv(index=False).encode(), csv_name, "text/csv", key=f"{key}_csv")
+
+
+def _render_bullish_candle_scanner() -> None:
+    """Scanner tab: Reference Date, Investment Calculator, symbol entry / upload, and the three pattern lists."""
+    prefix, label = _BC, "GURU Bullish Candle Scanner"
+    dark     = st.session_state.get("dark_mode", False)
+    card_bg  = "#1e293b" if dark else "#f8fafc"
+    card_bdr = "#334155" if dark else "#e2e8f0"
+    lbl_c    = "#94a3b8" if dark else "#64748b"
+    val_c    = "#f1f5f9" if dark else "#0f172a"
+
+    for k, v in (("data", []), ("last_fetched_at", None), ("last_scan_symbols", []), ("do_refresh", False),
+                 ("active_scan_name", None), ("ref_date", None)):
+        st.session_state.setdefault(f"{prefix}_{k}", v)
+    _auto_restore_scan(f"{prefix}_data", lambda s: _load_darvas_session(s, prefix), prefix)
+
+    st.markdown(
+        f"<p style='color:{lbl_c};font-size:0.9rem;margin-bottom:0.5rem;'>Finds NSE stocks showing a "
+        "<b>Bullish Harami</b>, <b>Bullish Engulfing</b> or <b>Piercing Line</b> on the latest completed session "
+        "(today's candle against yesterday's). Enter symbols or upload your watchlist to scan.</p>",
+        unsafe_allow_html=True,
+    )
+
+    # ── Reference date ────────────────────────────────────────────────────────
+    today = _today_ist()
+    if st.session_state.pop(f"_live_pending_{prefix}", False):
+        st.session_state[f"{prefix}_date_picker"] = today
+    dcol1, dcol2 = st.columns([2, 5])
+    with dcol1:
+        saved_date   = _ref_date_default(f"{prefix}_ref_date", f"{prefix}_date_picker", today)
+        ref_date_val = st.date_input(
+            "Reference Date", value=saved_date, max_value=today, key=f"{prefix}_date_picker",
+            help="The scan uses the latest completed session on or before this date as 'today' and the session before it "
+                 "as 'yesterday'. Weekends / market holidays automatically fall back to the previous trading day.")
+        st.session_state[f"{prefix}_ref_date"] = ref_date_val
+    with dcol2:
+        st.markdown(
+            "<p style='color:gray;font-size:0.85rem;margin-top:1.9rem;'>"
+            "If the selected date falls on a weekend or NSE holiday, the previous available trading day is used automatically.</p>",
+            unsafe_allow_html=True,
+        )
+
+    st.markdown("---")
+
+    # ── Investment Calculator (same as NIFTY50 Strategy: Save / Delete plan, per user) ──
+    st.markdown("### 💰 Investment Calculator")
+    _tf_seed_state(prefix)
+    inv_col, _c2, _c3, _c4 = st.columns(4)
+    with inv_col:
+        _amt = st.number_input("💰 Amount to Invest (₹)", min_value=0.0, value=None, step=1000.0, format="%.2f",
+                               key=_tf_keys(prefix)["amount"])
+    invest_amt = float(_amt or 0.0)
+    st.session_state[f"{prefix}_plan_vals"] = {"amount": _amt}
+    _tf_controls(prefix)
+    gtt_amt = invest_amt / 10 if invest_amt else 0.0
+    crd1, crd2 = st.columns(2)
+    with crd1:
+        st.markdown(
+            f"""<div style="background:{card_bg};border:1px solid {card_bdr};border-radius:10px;
+                padding:0.65rem 1rem;text-align:center;">
+              <div style="font-size:0.75rem;color:{lbl_c};font-weight:600;text-transform:uppercase;
+                letter-spacing:0.05em;margin-bottom:0.1rem;">💰 Amount to Invest</div>
+              <div style="font-size:1.3rem;font-weight:800;color:{val_c};">₹{invest_amt:,.2f}</div>
+            </div>""", unsafe_allow_html=True)
+    with crd2:
+        st.markdown(
+            f"""<div style="background:#1d4ed8;border:1px solid #3b82f6;border-radius:10px;
+                padding:0.65rem 1rem;text-align:center;">
+              <div style="font-size:0.75rem;color:#bfdbfe;font-weight:600;text-transform:uppercase;
+                letter-spacing:0.05em;margin-bottom:0.1rem;">🎯 GTT Amount (÷10)</div>
+              <div style="font-size:1.3rem;font-weight:800;color:#ffffff;">₹{gtt_amt:,.2f}</div>
+            </div>""", unsafe_allow_html=True)
+
+    st.markdown("---")
+
+    # ── Input tabs ────────────────────────────────────────────────────────────
+    tab_manual, tab_file = st.tabs(["📝 Enter Symbols", "📁 Upload File"])
+    symbols: list = []
+    with tab_manual:
+        txt = st.text_area("Stock symbols", placeholder="Single stock:  RELIANCE\nMultiple:  RELIANCE, INFY, TCS\nOne per line also works",
+                           height=100, label_visibility="collapsed", key=f"{prefix}_manual_input")
+        c1, c2 = st.columns([1, 5])
+        with c1:
+            scan_btn = st.button("🔍 Scan", type="primary", use_container_width=True, key=f"{prefix}_scan_m")
+        with c2:
+            st.caption("Use NSE symbols (stocks or ETFs). Candles come from the official NSE data feed.")
+        if scan_btn and txt.strip():
+            st.session_state[f"_{prefix}_pending_scan_name"] = f"Candle Scan — {_now_ist().strftime('%d %b %H:%M')}"
+            symbols = _parser.parse_text_input(txt)
+    with tab_file:
+        up = st.file_uploader("Upload CSV / Excel / TXT", type=["csv", "xlsx", "xls", "txt"],
+                              label_visibility="collapsed", key=f"{prefix}_file_uploader")
+        c1, c2, c3 = st.columns([1, 1, 4])
+        with c1:
+            scan_f = st.button("🔍 Scan File", type="primary", use_container_width=True, key=f"{prefix}_scan_f")
+        with c2:
+            _samp = pd.DataFrame({"symbol": ["RELIANCE", "INFY", "TCS", "HDFCBANK", "WIPRO"]})
+            st.download_button("📥 Sample", _samp.to_csv(index=False).encode(), "sample_candle_scan.csv", "text/csv",
+                               key=f"{prefix}_sample_dl")
+        with c3:
+            st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
+        if scan_f and up:
+            st.session_state[f"_{prefix}_pending_scan_name"] = up.name
+            symbols = _parser.parse_file(up)
+            if not symbols:
+                st.warning("⚠️ No valid symbols found in file.")
+
+    if symbols:
+        scan_name = st.session_state.pop(f"_{prefix}_pending_scan_name", label)
+        st.markdown(f"**Scanning {len(symbols)} symbol(s):** {', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}")
+        _do_bullish_candle_fetch(symbols, scan_name, ref_date=ref_date_val)
+
+    if st.session_state.get(f"{prefix}_do_refresh"):
+        st.session_state[f"{prefix}_do_refresh"] = False
+        syms = st.session_state.get(f"{prefix}_last_scan_symbols") or [d["symbol"] for d in st.session_state.get(f"{prefix}_data", [])]
+        if syms:
+            _do_bullish_candle_fetch(syms, st.session_state.get(f"{prefix}_active_scan_name") or label, ref_date=ref_date_val)
+
+    # ── Results ───────────────────────────────────────────────────────────────
+    data = st.session_state.get(f"{prefix}_data", [])
+    if not data:
+        return
+    fetched_at = st.session_state.get(f"{prefix}_last_fetched_at")
+    valid      = [d for d in data if not d.get("error")]
+    errors     = [d for d in data if d.get("error")]
+    hits       = {key: [d for d in valid if d.get(key)] for key, _ in _BC_PATTERNS}
+    n_found    = len({d["symbol"] for rows in hits.values() for d in rows})
+    _dsn       = st.session_state.get(f"{prefix}_active_scan_name", "") or ""
+
+    with st.expander(f"🕯️ {label}", expanded=True):
+        _dsn_display = _dsn.rsplit(".", 1)[0] if "." in _dsn else _dsn
+        if _dsn_display:
+            _dsc1, _ = st.columns([1, 2])
+            _dsc1.metric("📁 Data Source", _dsn_display)
+        _d_dates = [d.get("ref_date") for d in valid if d.get("ref_date")]
+        if _d_dates:
+            from collections import Counter as _Ctr
+            _trading_day = _Ctr(_d_dates).most_common(1)[0][0]
+        else:
+            _trading_day = "—"
+        mc1, mc2, mc3, mc4, mc5 = st.columns(5)
+        mc1.metric("Symbols Scanned", len(data))
+        mc2.metric("Trading Day", _trading_day, help=f"Latest completed session used as 'today': {_trading_day}")
+        mc3.metric("Loaded OK", len(valid))
+        mc4.metric("Patterns Found", n_found, help="Distinct symbols with at least one bullish pattern")
+        if fetched_at:
+            mc5.metric("Last Fetched", _fmt_ts(fetched_at))
+
+        rb1, rb2, rb3, rb4, rb5 = st.columns([1, 1, 1, 1, 3])
+        with rb1:
+            if st.button("💾 Save", use_container_width=True, key=f"{prefix}_save_btn", help="Save current results to your account"):
+                if data and st.session_state.get("user"):
+                    _save_scan(st.session_state.user["phone_number"], _dsn or label, data, scan_type=prefix)
+                    st.toast("✅ Saved! Data will auto-load on your next login.", icon="💾")
+        with rb2:
+            if st.button("🔄 Refresh", use_container_width=True, key=f"{prefix}_refresh_btn"):
+                st.session_state[f"{prefix}_do_refresh"] = True
+                st.rerun()
+        with rb3:
+            _live_btn(prefix, f"{prefix}_do_refresh", f"{prefix}_live_btn")
+        with rb4:
+            if st.button("🗑️ Clear", use_container_width=True, key=f"{prefix}_clear_btn"):
+                _clear_results(f"{prefix}_data")
+                st.rerun()
+        with rb5:
+            if _is_market_open():
+                st.warning("🟡 **MARKET OPEN** — today's candle is still forming. Scan after the 3:30 PM close for final patterns.")
+            else:
+                st.info(f"⏸ Market closed ({datetime.now(IST).strftime('%d %b %Y, %I:%M %p IST')}). "
+                        "Candles are the official NSE end-of-day data.")
+
+        tabs = st.tabs([f"🟢 {name} ({len(hits[key])})" for key, name in _BC_PATTERNS] + [f"📋 All Scanned ({len(data)})"])
+        for (key, name), tab in zip(_BC_PATTERNS, tabs[:3]):
+            with tab:
+                if hits[key]:
+                    _bc_show(_bc_table(hits[key], gtt_amt), f"{prefix}_tbl_{key}", f"{key}_final_list.csv")
+                else:
+                    st.info(f"No {name} patterns on {_trading_day}.")
+        with tabs[3]:
+            _bc_show(_bc_table(data, gtt_amt, with_flags=True), f"{prefix}_tbl_all", "candle_scan_all.csv")
+        if errors:
+            with st.expander(f"⚠️ {len(errors)} symbol(s) could not be scanned"):
+                for d in errors:
+                    st.markdown(f"- **{d['symbol']}**: {d['error']}")
+
+
+def render_bullish_candle() -> None:
+    """GURU Bullish Candle Scanner page: the scanner, and one holdings book per candlestick pattern."""
+    st.markdown("## 🕯️ GURU Bullish Candle Scanner")
+    tab_scan, tab_hold = st.tabs(["🕯️ GURU Bullish Candle Scanner", "📂 GURU Bullish Candle Holdings"])
+    with tab_scan:
+        _render_bullish_candle_scanner()
+    with tab_hold:
+        st.markdown(
+            "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>Track your bullish-candle positions — one "
+            "holdings book per pattern. Add BUY entries and record SELL transactions based on the scanner's lists.</p>",
+            unsafe_allow_html=True)
+        t_h, t_e, t_p = st.tabs(["🟢 Bullish Harami Holdings", "🟢 Bullish Engulfing Holdings", "🟢 Piercing Line Holdings"])
+        for (key, asset), tab in zip(_BC_HOLDINGS, (t_h, t_e, t_p)):
+            with tab:
+                _render_holdings_tab(asset, wrap_transactions=True)
+
+
 # ── REIT & InvIT Reference Tracker (pure bhavcopy, exact reference logic) ────
 
 def render_reit_reference(auto_fetch: bool = True):
@@ -14943,6 +15255,7 @@ _SECTION_INFO = {
     "admin":               ("⚙️ Admin Panel",                 "User management and system administration",                 ["Admin"]),
     "nicolas_darvas":      ("📦 GURU Magic BOX Strategy", "GURU Magic BOX screener + NSE REIT & InvIT tracker", ["GURU Magic BOX", "REIT", "InvIT"]),
     "khazana":             ("📦 GURU Peace Of Mind Strategy", "GURU Peace Of Mind and Gold and Silver screeners with their own holdings books", ["GURU Peace Of Mind", "NIFTY50"]),
+    "bullish_candle":      ("🕯️ GURU Bullish Candle Scanner", "Bullish Harami · Bullish Engulfing · Piercing Line scanner with investment calculator and holdings", ["Harami", "Engulfing", "Piercing"]),
     "reverse_db":          ("🔁 GURU Reverse BOX Strategy", "20-Day Moving Average ETF scan and holdings (GURU Reverse BOX)", ["GURU Reverse BOX", "ETF"]),
     "reit_reference":      ("🏠 REIT & InvIT Reference",      "Pure NSE bhavcopy REIT/InvIT tracker — reference implementation", ["Bhavcopy", "REIT", "InvIT"]),
 }
@@ -15007,6 +15320,8 @@ else:
         render_khazana()
     elif section == "reverse_db":
         render_reverse_db()
+    elif section == "bullish_candle":
+        render_bullish_candle()
     elif section == "reit_reference":
         render_reit_reference()
     elif section == "admin" and st.session_state.user and st.session_state.user.get("is_admin"):

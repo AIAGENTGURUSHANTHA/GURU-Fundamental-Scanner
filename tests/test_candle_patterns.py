@@ -1,0 +1,172 @@
+"""Bullish Harami / Bullish Engulfing / Piercing Line + the scanner's data layer.  Run: python tests/test_candle_patterns.py
+
+The detectors are a port of the Google Apps Script scanner; the cases below are worked by hand from its rules.
+"""
+import os
+import sys
+from datetime import date
+
+import pandas as pd
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from src.data import candle_patterns as cp
+from src.data import nse_mcp
+from src.scrapers import candle_fetcher as cf
+from src.scrapers.candle_fetcher import BullishCandleFetcher, clean_symbol
+
+# (prev_open, prev_close, curr_open, curr_close): yesterday is a RED candle 100 -> 90 unless stated
+RED = (100.0, 90.0)
+
+
+def test_bullish_harami_needs_a_green_body_inside_yesterdays_red_body():
+    assert cp.is_bullish_harami(*RED, 93.0, 97.0)                       # inside 90..100
+    assert not cp.is_bullish_harami(*RED, 89.0, 97.0)                   # opens below yesterday's close
+    assert not cp.is_bullish_harami(*RED, 93.0, 101.0)                  # closes above yesterday's open
+    assert not cp.is_bullish_harami(*RED, 97.0, 93.0)                   # today is red
+    assert not cp.is_bullish_harami(90.0, 100.0, 93.0, 97.0)            # yesterday was green
+
+
+def test_bullish_engulfing_covers_yesterdays_body_and_is_clearly_bigger_in_strict_mode():
+    assert cp.is_bullish_engulfing(100.0, 95.0, 94.0, 102.0)           # body 8 >= 1.1 x 5
+    assert not cp.is_bullish_engulfing(100.0, 95.0, 95.0, 100.0)       # engulfs, but body 5 < 5.5 (strict)
+    assert cp.is_bullish_engulfing(100.0, 95.0, 95.0, 100.0, strict=False)   # ... allowed when not strict
+    assert not cp.is_bullish_engulfing(*RED, 91.0, 105.0)               # opens above yesterday's close: no engulf
+    assert not cp.is_bullish_engulfing(*RED, 88.0, 99.0)                # closes below yesterday's open
+    assert not cp.is_bullish_engulfing(90.0, 100.0, 85.0, 105.0)        # yesterday was green
+
+
+def test_piercing_line_gaps_down_and_closes_past_the_midpoint_without_engulfing():
+    assert cp.is_piercing_line(*RED, 88.0, 96.0)                        # gap down, close 96 >= midpoint 95, < 100
+    assert cp.is_piercing_line(*RED, 88.0, 95.0)                        # exactly at the midpoint counts
+    assert not cp.is_piercing_line(*RED, 88.0, 94.0)                    # not far enough
+    assert not cp.is_piercing_line(*RED, 91.0, 97.0)                    # no gap down (opens above yesterday's close)
+    assert not cp.is_piercing_line(*RED, 88.0, 101.0)                   # closes above yesterday's open: that is Engulfing
+    assert cp.is_piercing_line(*RED, 88.0, 94.0, min_penetration=0.4)   # setting is honoured
+
+
+def test_the_patterns_are_mutually_consistent():
+    both = cp.evaluate(*RED, 88.0, 101.0)
+    assert both == {"harami": False, "engulfing": True, "piercing": False}
+    assert cp.evaluate(*RED, 88.0, 96.0) == {"harami": False, "engulfing": False, "piercing": True}
+    assert cp.evaluate(*RED, 93.0, 97.0) == {"harami": True, "engulfing": False, "piercing": False}
+    assert cp.evaluate(*RED, 80.0, 70.0) == {"harami": False, "engulfing": False, "piercing": False}
+    assert cp.body_ratio(*RED, 88.0, 101.0) == 1.3 and cp.body_ratio(100.0, 100.0, 90.0, 95.0) is None
+
+
+# ── data layer ────────────────────────────────────────────────────────────────────────────────
+
+def _ohlc(rows):
+    """rows: [(date, open, high, low, close)] -> the DataFrame shape the MCP layer produces."""
+    return pd.DataFrame([{"Date": pd.Timestamp(d), "Open": o, "High": h, "Low": lo, "Close": c, "Volume": 1.0}
+                         for d, o, h, lo, c in rows]).set_index("Date")
+
+
+def _engulfing_frame():
+    return _ohlc([("2026-12-08", 100, 101, 99, 100.5), ("2026-12-09", 100, 100.5, 94.5, 95),
+                  ("2026-12-10", 94, 103, 93, 102)])
+
+
+def test_mcp_history_rows_become_a_sorted_clean_ohlc_frame():
+    rows = [{"date": "2026-12-10", "open": 94, "high": 103, "low": 93, "close": 102, "volume": 5},
+            {"date": "2026-12-09", "open": 100, "high": 100.5, "low": 94.5, "close": 95, "volume": 7},
+            {"date": "2026-12-09", "open": 100, "high": 100.5, "low": 94.5, "close": 95, "volume": 7},      # duplicate day
+            {"date": "2026-12-08", "open": None, "high": 1, "low": 1, "close": 1},                          # unusable row
+            {"date": "bad", "open": 1, "high": 1, "low": 1, "close": 1}]
+    df = nse_mcp.rows_to_ohlc(rows)
+    assert list(df.index.date) == [date(2026, 12, 9), date(2026, 12, 10)]
+    assert list(df["Close"]) == [95.0, 102.0] and list(df.columns) == ["Open", "High", "Low", "Close", "Volume"]
+    assert nse_mcp.rows_to_ohlc([]).empty
+
+
+def test_a_record_uses_the_last_two_sessions_on_or_before_the_reference_date():
+    df = _engulfing_frame()
+    r = BullishCandleFetcher.build_record(1, "ABC", df, date(2026, 12, 11), "NSE MCP")
+    assert (r["ref_date"], r["prev_date"]) == ("2026-12-10", "2026-12-09")
+    assert (r["today_open"], r["today_close"], r["prev_open"], r["prev_close"]) == (94.0, 102.0, 100.0, 95.0)
+    assert r["engulfing"] is True and r["harami"] is False and r["piercing"] is False
+    assert r["pct_change"] == round((102 - 95) / 95 * 100, 2) and r["body_ratio"] == 1.6 and r["error"] is None
+    older = BullishCandleFetcher.build_record(1, "ABC", df, date(2026, 12, 9), "NSE MCP")      # a chosen earlier date
+    assert (older["ref_date"], older["prev_date"]) == ("2026-12-09", "2026-12-08") and older["engulfing"] is False
+
+
+def test_too_little_or_no_data_gives_an_error_row_not_a_crash():
+    one = _ohlc([("2026-12-10", 94, 103, 93, 102)])
+    assert "Fewer than 2" in BullishCandleFetcher.build_record(1, "A", one, date(2026, 12, 11), "x")["error"]
+    assert BullishCandleFetcher.build_record(1, "A", None, date(2026, 12, 11), "")["error"]
+    assert BullishCandleFetcher.build_record(1, "A", pd.DataFrame(), date(2026, 12, 11), "")["error"]
+
+
+def test_symbols_are_cleaned_like_the_apps_script_did():
+    assert clean_symbol("NSE:RELIANCE") == "RELIANCE" and clean_symbol(" infy.ns ") == "INFY" and clean_symbol(None) == ""
+
+
+def test_source_order_nse_mcp_first_yahoo_only_for_what_it_lacks():
+    real = (nse_mcp.fetch_recent_ohlc, BullishCandleFetcher._yahoo_frames)
+    asked = {}
+    nse_mcp.fetch_recent_ohlc = lambda syms, end=None, **k: {"AAA": _engulfing_frame()}
+    BullishCandleFetcher._yahoo_frames = staticmethod(lambda syms, ref: asked.setdefault("yahoo", list(syms)) and {"BBB": _engulfing_frame()})
+    try:
+        rows = BullishCandleFetcher().fetch_many(["NSE:AAA", "bbb", "AAA", "CCC", ""], date(2026, 12, 11))
+    finally:
+        nse_mcp.fetch_recent_ohlc, BullishCandleFetcher._yahoo_frames = real
+    assert [r["symbol"] for r in rows] == ["AAA", "BBB", "CCC"] and [r["number"] for r in rows] == [1, 2, 3]   # order kept, deduped
+    assert asked["yahoo"] == ["BBB", "CCC"]                                  # AAA never went to Yahoo
+    assert [r["data_source"] for r in rows] == ["NSE MCP", "Yahoo Finance", ""]
+    assert rows[0]["engulfing"] and rows[1]["engulfing"] and rows[2]["error"]
+
+
+def test_an_mcp_outage_falls_back_to_yahoo_and_an_empty_list_is_fine():
+    real = (nse_mcp.fetch_recent_ohlc, BullishCandleFetcher._yahoo_frames)
+
+    def boom(*a, **k):
+        raise RuntimeError("MCP down")
+    nse_mcp.fetch_recent_ohlc = boom
+    BullishCandleFetcher._yahoo_frames = staticmethod(lambda syms, ref: {s: _engulfing_frame() for s in syms})
+    try:
+        rows = BullishCandleFetcher().fetch_many(["AAA"], date(2026, 12, 11))
+        assert rows[0]["data_source"] == "Yahoo Finance" and rows[0]["engulfing"]
+        assert BullishCandleFetcher().fetch_many([], date(2026, 12, 11)) == []
+        assert BullishCandleFetcher().fetch_many(["AAA"], date(2026, 12, 11), use_yahoo=False)[0]["error"]
+    finally:
+        nse_mcp.fetch_recent_ohlc, BullishCandleFetcher._yahoo_frames = real
+    assert cf  # module imported
+
+
+def test_the_nightly_job_rescans_the_saved_symbols_and_saves_under_the_same_name():
+    import json
+    import scripts.midnight_refresh as mr
+
+    class Log:
+        def __init__(self): self.lines = []
+        def info(self, m): self.lines.append(m)
+        warning = info
+
+    class FakeDB:
+        def __init__(self, sessions): self.sessions, self.saved = sessions, []
+        def get_scan_sessions(self, phone, limit=1, scan_type=""): return self.sessions
+        def save_scan_session(self, phone, name, rows, scan_type=""): self.saved.append((phone, name, rows, scan_type))
+
+    old = [{"symbol": "AAA"}, {"symbol": "BBB"}]
+    real = BullishCandleFetcher.fetch_many
+    BullishCandleFetcher.fetch_many = lambda self, syms, ref_date=None, use_yahoo=True: [
+        BullishCandleFetcher.build_record(i, s, _engulfing_frame() if s == "AAA" else None, date(2026, 12, 11), "NSE MCP")
+        for i, s in enumerate(syms, start=1)]
+    try:
+        db, log = FakeDB([{"scan_name": "My list.csv", "results_json": json.dumps(old)}]), Log()
+        mr._refresh_bullish_candle(db, "9000000001", log)
+        phone, name, rows, scan_type = db.saved[0]
+        assert (phone, name, scan_type) == ("9000000001", "My list.csv", "bullish_candle")
+        assert [r["symbol"] for r in rows] == ["AAA", "BBB"] and rows[0]["engulfing"] and rows[1]["error"]
+        assert any("1 with a bullish pattern" in l for l in log.lines)
+        empty = FakeDB([])                                           # no saved scan: skipped quietly, nothing written
+        mr._refresh_bullish_candle(empty, "9000000001", Log())
+        assert empty.saved == []
+    finally:
+        BullishCandleFetcher.fetch_many = real
+
+
+if __name__ == "__main__":
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for t in tests:
+        t(); print("PASS", t.__name__)
+    print(f"{len(tests)} tests passed")
