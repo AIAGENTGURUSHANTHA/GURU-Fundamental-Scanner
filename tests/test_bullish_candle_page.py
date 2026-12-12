@@ -27,17 +27,42 @@ CANDLES = {
     "ENGULFCO": _frame(100, 95, 94, 103, 93, 102),        # engulfs, body 8 >= 5.5
     "PIERCECO": _frame(100, 90, 88, 97, 87, 96),          # gap down, closes at 96 >= midpoint 95, < 100
     "PLAINCO": _frame(90, 100, 101, 105, 100, 104),       # green then green: nothing
+    "YAHOOCO": _frame(100, 95, 94, 103, 93, 102),         # an engulfing whose candles came from Yahoo
+}
+
+
+# NIFTY50-table data the real fetcher adds (52-week figures, previous-week high, company name) - distinct low dates
+ENRICH = {
+    "HARAMICO": dict(company_name="Harami Co Ltd", week52_low=80.0, week52_low_date="2026-11-20", week52_high=140.0,
+                     week52_high_date="2026-03-02", prev_week_high=99.0, prev_week_high_date="2026-12-03", prev_week_high_rounded=99),
+    "ENGULFCO": dict(company_name="Engulf Co Ltd", week52_low=80.0, week52_low_date="2026-12-02", week52_high=120.0,
+                     week52_high_date="2026-06-01", prev_week_high=101.5, prev_week_high_date="2026-12-04", prev_week_high_rounded=102),
+    "PIERCECO": dict(company_name="Pierce Co Ltd", week52_low=70.0, week52_low_date="2026-10-01", week52_high=130.0,
+                     week52_high_date="2026-02-02", prev_week_high=98.5, prev_week_high_date="2026-12-02", prev_week_high_rounded=99),
+    "PLAINCO": dict(company_name="", week52_low=60.0, week52_low_date="2026-12-08", week52_high=110.0,
+                    week52_high_date="2026-05-01", prev_week_high=103.0, prev_week_high_date="2026-12-01", prev_week_high_rounded=103),
 }
 
 
 def _stub_fetcher():
     from src.scrapers.candle_fetcher import BullishCandleFetcher as F
 
-    def fetch_many(self, symbols, ref_date=None, use_yahoo=True):
+    def fetch_many(self, symbols, ref_date=None, use_yahoo=True, enrich=True):
         syms = list(dict.fromkeys(str(s).strip().upper() for s in symbols if s))
-        return [F.build_record(i, s, CANDLES.get(s), ref_date or date(2026, 12, 11), "NSE MCP" if s in CANDLES else "")
-                for i, s in enumerate(syms, start=1)]
+        F.scans.append(syms)
+        rows = []
+        for i, sym in enumerate(syms, start=1):
+            r = F.build_record(i, sym, CANDLES.get(sym), ref_date or date(2026, 12, 11), "NSE MCP" if sym in CANDLES else "")
+            if sym in ENRICH:
+                r.update(ENRICH[sym])
+                hd, ld = r["week52_high_date"], r["week52_low_date"]
+                r["zone"] = "🟢 Green" if ld > hd else "🔴 Red"
+            if sym == "YAHOOCO":                                         # one symbol the MCP did not answer for
+                r["data_source"], r["note"] = "Yahoo Finance", "NSE MCP did not answer (MCPError: boom)"
+            rows.append(r)
+        return rows
     real = F.fetch_many
+    F.scans = []
     F.fetch_many = fetch_many
     return F, real
 
@@ -79,7 +104,7 @@ def _scan(at, text):
 
 def _tables(at):
     """The scanner's tables: [Harami, Engulfing, Piercing, All] (those that exist), keyed by their widget order."""
-    return [d.value for d in at.dataframe if "Buy Above ₹↑" in d.value.columns]
+    return [d.value for d in at.dataframe if {"Prev Wk High ₹↑", "Body ×"} <= set(d.value.columns)]
 
 
 def test_the_page_is_in_the_sidebar_under_current_strategies_with_banner_and_both_tabs():
@@ -107,7 +132,21 @@ def test_the_calculator_is_like_nifty50_with_amount_gtt_and_a_saved_plan():
     assert any("₹4,500.00" in m.value for m in at.markdown)                               # GTT = amount / 10
 
 
-def test_scan_lists_each_pattern_and_the_calculator_sizes_the_positions():
+NIFTY50_COLUMNS = ["#", "Symbol", "Company", "Current Price (₹)", "Prev Close (₹)", "% Chg", "52W Low (₹)", "52W Low Date",
+                   "% from 52W Low", "52W High (₹)", "52W High Date", "Zone", "Prev Wk High (₹)", "Prev Wk High Date",
+                   "% from Prev Wk High", "Prev Wk High ₹↑", "GTT Amt (₹)", "Units"]
+CANDLE_COLUMNS = ["Open (₹)", "High (₹)", "Low (₹)", "Prev Open (₹)", "Body ×", "Trading Day", "Source"]
+
+
+def _flatten(block):
+    for i in sorted(block.children):
+        node = block.children[i]
+        yield node
+        if hasattr(node, "children"):
+            yield from _flatten(node)
+
+
+def test_pattern_tables_use_the_nifty50_columns_and_calculations_plus_the_candle_columns():
     db, user = _env()
     F, real = _stub_fetcher()
     try:
@@ -115,22 +154,86 @@ def test_scan_lists_each_pattern_and_the_calculator_sizes_the_positions():
         at = _scan(at, "HARAMICO, ENGULFCO, PIERCECO, PLAINCO, NOSUCHCO")
     finally:
         F.fetch_many = real
-    labels = [t.label for t in at.tabs]
-    assert "🟢 Bullish Harami (1)" in labels and "🟢 Bullish Engulfing (1)" in labels and "🟢 Piercing Line (1)" in labels
-    assert "📋 All Scanned (5)" in labels
     harami, engulfing, piercing, all_rows = _tables(at)[:4]
-    assert list(harami["Symbol"]) == ["HARAMICO"] and list(engulfing["Symbol"]) == ["ENGULFCO"] and list(piercing["Symbol"]) == ["PIERCECO"]
-    assert list(all_rows["Symbol"]) == ["HARAMICO", "ENGULFCO", "PIERCECO", "PLAINCO", "NOSUCHCO"]
-    pats = dict(zip(all_rows["Symbol"], all_rows["Patterns"]))
-    assert pats == {"HARAMICO": "Bullish Harami", "ENGULFCO": "Bullish Engulfing", "PIERCECO": "Piercing Line",
-                    "PLAINCO": "—", "NOSUCHCO": "NO DATA"}                               # the sheet's ALERT / NO DATA
-    row = engulfing.iloc[0]                                                               # amount 30000 -> GTT 3000
-    assert row["Buy Above ₹↑"] == 103 and row["GTT Amt (₹)"] == 3000.0 and row["Units"] == 30   # ceil(3000 / 103)
-    assert row["Current Price (₹)"] == 102.0 and row["Prev Close (₹)"] == 95.0 and row["Trading Day"] == "2026-12-10"
-    assert any("NOSUCHCO" in m.value for m in at.markdown)                                # listed under "could not be scanned"
+    for t in (harami, engulfing, piercing):                                      # same columns as NIFTY50, then the candle ones
+        assert list(t.columns) == NIFTY50_COLUMNS + CANDLE_COLUMNS, list(t.columns)
+    assert "Buy Above ₹↑" not in engulfing.columns                                # my own calculation is gone
+    r = engulfing.iloc[0]                                                          # ENGULFCO: close 102, low 80, prev-wk high 101.5
+    assert r["Company"] == "Engulf Co Ltd" and r["Current Price (₹)"] == 102.0 and r["Prev Close (₹)"] == 95.0
+    assert r["% from 52W Low"] == 27.5                                             # (102 - 80) / 80 x 100, like NIFTY50
+    assert r["% from Prev Wk High"] == 0.49 and r["Prev Wk High ₹↑"] == 102        # (102 - 101.5) / 101.5 x 100
+    assert r["GTT Amt (₹)"] == 3000.0 and r["Units"] == 30                         # ceil(3000 / 102), NIFTY50's formula
+    assert r["Zone"] == "🟢 Green" and str(r["52W Low Date"])[:10] == "2026-12-02"
+    assert (r["Open (₹)"], r["High (₹)"], r["Low (₹)"], r["Prev Open (₹)"], r["Body ×"]) == (94.0, 103.0, 93.0, 100.0, 1.6)
+    assert r["Trading Day"] == "2026-12-10" and r["Source"] == "NSE MCP"
+    # All Scanned: same sort as the NIFTY50 table (most recent 52W low first, no-data last), Patterns + a column per pattern
+    assert list(all_rows["Symbol"]) == ["PLAINCO", "ENGULFCO", "HARAMICO", "PIERCECO", "NOSUCHCO"]
+    assert list(all_rows["#"]) == [1, 2, 3, 4, 5] and "Patterns" in all_rows.columns
+    assert all(c in all_rows.columns for c in ("Bullish Harami", "Bullish Engulfing", "Piercing Line"))
+    assert all_rows.set_index("Symbol").loc["NOSUCHCO", "Patterns"] == "NO DATA"
+
+
+def test_there_is_no_collapsible_section_and_the_pattern_tabs_are_always_there():
+    db, user = _env()
+    db.delete_scan_sessions_by_type(PHONE, "bullish_candle")                                 # (earlier tests saved scans)
+    at = _run(user)                                                                          # before anything is scanned
+    labels = [t.label for t in at.tabs]
+    for want in ("🟢 Bullish Harami (0)", "🟢 Bullish Engulfing (0)", "🟢 Piercing Line (0)", "📋 All Scanned (0)"):
+        assert want in labels, labels
+    assert not any(e.label == "🕯️ GURU Bullish Candle Scanner" for e in at.expander)        # no collapsible results section
+    assert any("results appear here" in i.value for i in at.info)                           # a hint instead of empty tabs
+    F, real = _stub_fetcher()
+    try:
+        at = _scan(at, "HARAMICO, ENGULFCO")
+    finally:
+        F.fetch_many = real
+    assert not any(e.label == "🕯️ GURU Bullish Candle Scanner" for e in at.expander)        # still none with results
+    assert {x.label for x in at.metric} >= {"Symbols Scanned", "Trading Day", "Loaded OK", "Patterns Found"}   # on the page itself
+    order = [(getattr(n, "type", ""), getattr(n, "label", "")) for n in _flatten(at.main)]
+    i_metric = next(i for i, (k, l) in enumerate(order) if k == "metric" and l == "Symbols Scanned")
+    i_tab = next(i for i, (k, l) in enumerate(order) if k == "tab" and l.startswith("🟢 Bullish Harami ("))
+    assert i_metric < i_tab                                                                  # summary first, tabs right below
+
+
+def test_uploading_a_file_scans_it_automatically_once_per_file():
+    db, user = _env()
+    db.delete_scan_sessions_by_type(PHONE, "bullish_candle")
+    F, real = _stub_fetcher()
+    try:
+        at = _run(user)
+        assert F.scans == []                                                                 # nothing scanned yet
+        at.file_uploader(key="bullish_candle_file_uploader").upload("watchlist.csv", b"symbol\nENGULFCO\nHARAMICO\n", "text/csv")
+        at = _run(None, at=at)                                                               # no Scan button pressed
+        assert F.scans == [["ENGULFCO", "HARAMICO"]]                                          # scanned by the upload alone
+        assert at.session_state["bullish_candle_active_scan_name"] == "watchlist.csv"
+        assert "🟢 Bullish Engulfing (1)" in [t.label for t in at.tabs] and "📋 All Scanned (2)" in [t.label for t in at.tabs]
+        at = _run(None, at=at)                                                               # any later rerun: no re-scan
+        assert len(F.scans) == 1
+        at.file_uploader(key="bullish_candle_file_uploader").upload("other.csv", b"symbol\nPIERCECO\n", "text/csv")
+        at = _run(None, at=at)                                                               # a different file: scanned again
+        assert F.scans[-1] == ["PIERCECO"] and len(F.scans) == 2
+        assert at.session_state["bullish_candle_active_scan_name"] == "other.csv"
+    finally:
+        F.fetch_many = real
+
+
+def test_scan_lists_each_pattern_and_shows_why_yahoo_was_used():
+    db, user = _env()
+    F, real = _stub_fetcher()
+    try:
+        at = _run(user)
+        at = _scan(at, "HARAMICO, ENGULFCO, PIERCECO, PLAINCO, NOSUCHCO, YAHOOCO")
+    finally:
+        F.fetch_many = real
+    labels = [t.label for t in at.tabs]
+    assert "🟢 Bullish Harami (1)" in labels and "🟢 Bullish Engulfing (2)" in labels and "🟢 Piercing Line (1)" in labels
+    assert "📋 All Scanned (6)" in labels
     m = {x.label: x.value for x in at.metric}
-    assert m["Symbols Scanned"] == "5" and m["Trading Day"] == "2026-12-10" and m["Loaded OK"] == "4"
-    assert m["Patterns Found"] == "3"                                                     # three distinct symbols flagged
+    assert m["Symbols Scanned"] == "6" and m["Trading Day"] == "2026-12-10" and m["Loaded OK"] == "5"
+    assert m["Patterns Found"] == "4"
+    caps = " ".join(c.value for c in at.caption)
+    assert "1 symbol(s) used Yahoo Finance candles" in caps and "boom" in caps                      # the visible reason
+    assert any("NOSUCHCO" in x.value for x in at.markdown)                                          # listed under "could not be scanned"
 
 
 def test_save_restores_the_scan_in_a_new_session_and_is_listed_in_the_sidebar():

@@ -14764,48 +14764,77 @@ def _bc_patterns_text(r: dict) -> str:
 
 
 def _bc_table(rows: list, gtt_amt: float, with_flags: bool = False) -> "pd.DataFrame":
-    """The scanner's table. 'Buy Above' is today's high rounded up to the next rupee (a buy-stop above the signal
-    candle); Units = GTT amount / Buy Above, rounded up - the same idea as 'Prev Wk High ₹↑' on the NIFTY50 table."""
+    """The scanner's table: the NIFTY50 Strategy columns with the SAME calculations (% from 52W Low, % from Prev Wk High,
+    Prev Wk High ₹↑, GTT Amt, Units = GTT / Prev Wk High ₹↑), sorted the same way (most recent 52-week low first),
+    followed by the candle columns (Open / High / Low / Prev Open / Body × / Trading Day / Source)."""
     import math
     out = []
-    for i, r in enumerate(rows, start=1):
-        hi = r.get("today_high")
-        buy_above = math.ceil(hi) if hi else None
-        units = math.ceil(gtt_amt / buy_above) if (buy_above and gtt_amt and gtt_amt > 0) else None
+    for d in rows:
+        pwh_r = d.get("prev_week_high_rounded")
+        units = math.ceil(gtt_amt / pwh_r) if (pwh_r and pwh_r > 0 and gtt_amt and gtt_amt > 0) else None
+        cp, lw, pwh = d.get("today_close"), d.get("week52_low"), d.get("prev_week_high")
+        pct52 = round((cp - lw) / lw * 100, 2) if cp and lw and lw > 0 else None
+        pct_pwh = round((cp - pwh) / pwh * 100, 2) if cp and pwh and pwh > 0 else None
         row = {
-            "#": i, "Symbol": r.get("symbol", ""),
-            "Current Price (₹)": r.get("today_close"), "% Chg": r.get("pct_change"),
-            "Open (₹)": r.get("today_open"), "High (₹)": r.get("today_high"), "Low (₹)": r.get("today_low"),
-            "Prev Open (₹)": r.get("prev_open"), "Prev Close (₹)": r.get("prev_close"),
-            "Body ×": r.get("body_ratio"),
-            "Buy Above ₹↑": buy_above, "GTT Amt (₹)": round(gtt_amt, 2) if gtt_amt else None, "Units": units,
-            "Trading Day": r.get("ref_date") or "—", "Source": r.get("data_source") or "—",
+            "#": 0, "Symbol": d.get("symbol", ""), "Company": d.get("company_name", ""),
+            **({"Patterns": _bc_patterns_text(d)} if with_flags else {}),
+            "Current Price (₹)": cp, "Prev Close (₹)": d.get("prev_close"), "% Chg": d.get("pct_change"),
+            "52W Low (₹)": lw, "52W Low Date": d.get("week52_low_date") or "—", "% from 52W Low": pct52,
+            "52W High (₹)": d.get("week52_high"), "52W High Date": d.get("week52_high_date") or "—",
+            "Zone": d.get("zone", "—"),
+            "Prev Wk High (₹)": pwh, "Prev Wk High Date": d.get("prev_week_high_date") or "—",
+            "% from Prev Wk High": pct_pwh, "Prev Wk High ₹↑": pwh_r,
+            "GTT Amt (₹)": round(gtt_amt, 2) if gtt_amt else None, "Units": units,
+            "Open (₹)": d.get("today_open"), "High (₹)": d.get("today_high"), "Low (₹)": d.get("today_low"),
+            "Prev Open (₹)": d.get("prev_open"), "Body ×": d.get("body_ratio"),
+            "Trading Day": d.get("ref_date") or "—", "Source": d.get("data_source") or "—",
         }
         if with_flags:
-            row = {"#": row["#"], "Symbol": row["Symbol"], "Patterns": _bc_patterns_text(r),
-                   **{k: v for k, v in row.items() if k not in ("#", "Symbol")}}
             for key, name in _BC_PATTERNS:
-                row[name] = "✅" if r.get(key) else "—"
+                row[name] = "✅" if d.get(key) else "—"
         out.append(row)
-    return pd.DataFrame(out)
+    df = pd.DataFrame(out)
+    if df.empty:
+        return df
+    df["_sort_ld"] = pd.to_datetime(df["52W Low Date"], errors="coerce")          # same order as the NIFTY50 table
+    df = (df.sort_values("_sort_ld", ascending=False, na_position="last", kind="mergesort")
+            .drop(columns="_sort_ld").reset_index(drop=True))
+    df["#"] = range(1, len(df) + 1)
+    return df
 
 
-def _bc_show(df: "pd.DataFrame", key: str, csv_name: str) -> None:
-    """One results table: formatted numbers, coloured % Chg, CSV download. Rows are selectable (chart links)."""
+def _bc_show(df: "pd.DataFrame", key: str, csv_name: str, dark: bool = False) -> None:
+    """One results table, formatted and coloured like the NIFTY50 table. Rows are selectable (chart links)."""
+    def _zone(val):
+        if "Green" in str(val):
+            return "background-color:#166534;color:#bbf7d0;" if dark else "background-color:#dcfce7;color:#14532d;"
+        if "Red" in str(val):
+            return "background-color:#7f1d1d;color:#fecaca;" if dark else "background-color:#fee2e2;color:#991b1b;"
+        return ""
+
+    def _pct52(_):
+        return "background-color:#78350f;color:#fef08a;" if dark else "background-color:#fef9c3;color:#713f12;"
+
     def _clr(v):
         try:
             v = float(v)
             return "color:#0a8a3a" if v > 0 else ("color:#c62828" if v < 0 else "")
         except (TypeError, ValueError):
             return ""
-    fmt = {c: "{:.2f}" for c in ("Current Price (₹)", "Open (₹)", "High (₹)", "Low (₹)", "Prev Open (₹)",
-                                 "Prev Close (₹)", "GTT Amt (₹)") if c in df.columns}
-    fmt.update({"% Chg": "{:+.2f}%", "Body ×": "{:.2f}×", "Buy Above ₹↑": "₹{:.0f}"})
+    fmt = {c: "{:.2f}" for c in ("Current Price (₹)", "Prev Close (₹)", "52W Low (₹)", "52W High (₹)", "Prev Wk High (₹)",
+                                 "GTT Amt (₹)", "Open (₹)", "High (₹)", "Low (₹)", "Prev Open (₹)")}
+    fmt.update({"% Chg": "{:+.2f}%", "% from 52W Low": "{:.2f}%", "% from Prev Wk High": "{:+.2f}%", "Body ×": "{:.2f}×"})
+    df = df.copy()
+    for c in ("52W Low Date", "52W High Date", "Prev Wk High Date"):
+        if c in df.columns:
+            df[c] = pd.to_datetime(df[c], errors="coerce")
+            fmt[c] = "{:%d-%b-%Y}"
     styled = df.style.format({k: v for k, v in fmt.items() if k in df.columns}, na_rep="—")
-    try:
-        styled = styled.map(_clr, subset=["% Chg"])
-    except AttributeError:
-        styled = styled.applymap(_clr, subset=["% Chg"])
+    for func, cols in ((_zone, ["Zone"]), (_pct52, ["% from 52W Low"]), (_clr, ["% Chg", "% from Prev Wk High"])):
+        try:
+            styled = styled.map(func, subset=cols)
+        except AttributeError:
+            styled = styled.applymap(func, subset=cols)
     st.dataframe(styled, hide_index=True, use_container_width=True, key=key)
     st.download_button("📥 CSV", df.to_csv(index=False).encode(), csv_name, "text/csv", key=f"{key}_csv")
 
@@ -14902,14 +14931,23 @@ def _render_bullish_candle_scanner() -> None:
                               label_visibility="collapsed", key=f"{prefix}_file_uploader")
         c1, c2, c3 = st.columns([1, 1, 4])
         with c1:
-            scan_f = st.button("🔍 Scan File", type="primary", use_container_width=True, key=f"{prefix}_scan_f")
+            scan_f = st.button("🔍 Scan File", type="primary", use_container_width=True, key=f"{prefix}_scan_f",
+                               help="Scan the uploaded file again (a newly uploaded file is scanned automatically)")
         with c2:
             _samp = pd.DataFrame({"symbol": ["RELIANCE", "INFY", "TCS", "HDFCBANK", "WIPRO"]})
             st.download_button("📥 Sample", _samp.to_csv(index=False).encode(), "sample_candle_scan.csv", "text/csv",
                                key=f"{prefix}_sample_dl")
         with c3:
-            st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line.")
-        if scan_f and up:
+            st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line. "
+                       "Uploading a file scans it automatically.")
+        # A newly uploaded file is scanned straight away (once per distinct file); removing it re-arms the upload.
+        sig_key = f"{prefix}_uploaded_sig"
+        sig = (up.name, up.size) if up is not None else None
+        new_upload = sig is not None and st.session_state.get(sig_key) != sig
+        if sig is None:
+            st.session_state.pop(sig_key, None)
+        if up is not None and (scan_f or new_upload):
+            st.session_state[sig_key] = sig
             st.session_state[f"_{prefix}_pending_scan_name"] = up.name
             symbols = _parser.parse_file(up)
             if not symbols:
@@ -14926,28 +14964,26 @@ def _render_bullish_candle_scanner() -> None:
         if syms:
             _do_bullish_candle_fetch(syms, st.session_state.get(f"{prefix}_active_scan_name") or label, ref_date=ref_date_val)
 
-    # ── Results ───────────────────────────────────────────────────────────────
+    # ── Results: no collapsible section; the pattern tabs are always there ───────
     data = st.session_state.get(f"{prefix}_data", [])
-    if not data:
-        return
     fetched_at = st.session_state.get(f"{prefix}_last_fetched_at")
     valid      = [d for d in data if not d.get("error")]
     errors     = [d for d in data if d.get("error")]
     hits       = {key: [d for d in valid if d.get(key)] for key, _ in _BC_PATTERNS}
     n_found    = len({d["symbol"] for rows in hits.values() for d in rows})
     _dsn       = st.session_state.get(f"{prefix}_active_scan_name", "") or ""
+    _d_dates   = [d.get("ref_date") for d in valid if d.get("ref_date")]
+    if _d_dates:
+        from collections import Counter as _Ctr
+        _trading_day = _Ctr(_d_dates).most_common(1)[0][0]
+    else:
+        _trading_day = "—"
 
-    with st.expander(f"🕯️ {label}", expanded=True):
+    if data:
         _dsn_display = _dsn.rsplit(".", 1)[0] if "." in _dsn else _dsn
         if _dsn_display:
             _dsc1, _ = st.columns([1, 2])
             _dsc1.metric("📁 Data Source", _dsn_display)
-        _d_dates = [d.get("ref_date") for d in valid if d.get("ref_date")]
-        if _d_dates:
-            from collections import Counter as _Ctr
-            _trading_day = _Ctr(_d_dates).most_common(1)[0][0]
-        else:
-            _trading_day = "—"
         mc1, mc2, mc3, mc4, mc5 = st.columns(5)
         mc1.metric("Symbols Scanned", len(data))
         mc2.metric("Trading Day", _trading_day, help=f"Latest completed session used as 'today': {_trading_day}")
@@ -14959,7 +14995,7 @@ def _render_bullish_candle_scanner() -> None:
         rb1, rb2, rb3, rb4, rb5 = st.columns([1, 1, 1, 1, 3])
         with rb1:
             if st.button("💾 Save", use_container_width=True, key=f"{prefix}_save_btn", help="Save current results to your account"):
-                if data and st.session_state.get("user"):
+                if st.session_state.get("user"):
                     _save_scan(st.session_state.user["phone_number"], _dsn or label, data, scan_type=prefix)
                     st.toast("✅ Saved! Data will auto-load on your next login.", icon="💾")
         with rb2:
@@ -14979,19 +15015,27 @@ def _render_bullish_candle_scanner() -> None:
                 st.info(f"⏸ Market closed ({datetime.now(IST).strftime('%d %b %Y, %I:%M %p IST')}). "
                         "Candles are the official NSE end-of-day data.")
 
-        tabs = st.tabs([f"🟢 {name} ({len(hits[key])})" for key, name in _BC_PATTERNS] + [f"📋 All Scanned ({len(data)})"])
-        for (key, name), tab in zip(_BC_PATTERNS, tabs[:3]):
-            with tab:
-                if hits[key]:
-                    _bc_show(_bc_table(hits[key], gtt_amt), f"{prefix}_tbl_{key}", f"{key}_final_list.csv")
-                else:
-                    st.info(f"No {name} patterns on {_trading_day}.")
-        with tabs[3]:
-            _bc_show(_bc_table(data, gtt_amt, with_flags=True), f"{prefix}_tbl_all", "candle_scan_all.csv")
-        if errors:
-            with st.expander(f"⚠️ {len(errors)} symbol(s) could not be scanned"):
-                for d in errors:
-                    st.markdown(f"- **{d['symbol']}**: {d['error']}")
+    yahoo = [d for d in data if d.get("data_source") == "Yahoo Finance"]
+    if yahoo:
+        why = next((d["note"] for d in yahoo if d.get("note")), "")
+        st.caption(f"ℹ️ {len(yahoo)} symbol(s) used Yahoo Finance candles" + (f" — {why}" if why else "") +
+                   ". NSE's own data is used whenever it answers; press Refresh to retry.")
+
+    waiting = "Enter symbols or upload a file above — the results appear here (an uploaded file is scanned automatically)."
+    tabs = st.tabs([f"🟢 {name} ({len(hits[key])})" for key, name in _BC_PATTERNS] + [f"📋 All Scanned ({len(data)})"])
+    for (key, name), tab in zip(_BC_PATTERNS, tabs[:3]):
+        with tab:
+            if hits[key]:
+                _bc_show(_bc_table(hits[key], gtt_amt), f"{prefix}_tbl_{key}", f"{key}_final_list.csv", dark)
+            else:
+                st.info(f"No {name} patterns on {_trading_day}." if data else waiting)
+    with tabs[3]:
+        if data:
+            _bc_show(_bc_table(data, gtt_amt, with_flags=True), f"{prefix}_tbl_all", "candle_scan_all.csv", dark)
+        else:
+            st.info(waiting)
+    if errors:
+        st.caption("⚠️ Could not be scanned: " + " · ".join(f"**{d['symbol']}** ({d['error'].split('.')[0]})" for d in errors))
 
 
 def render_bullish_candle() -> None:

@@ -14,6 +14,8 @@ from src.data import nse_mcp
 from src.scrapers import candle_fetcher as cf
 from src.scrapers.candle_fetcher import BullishCandleFetcher, clean_symbol
 
+cf.time.sleep = lambda *_: None                      # the MCP retry pauses 3s between passes: never wait in a test
+
 # (prev_open, prev_close, curr_open, curr_close): yesterday is a RED candle 100 -> 90 unless stated
 RED = (100.0, 90.0)
 
@@ -106,7 +108,7 @@ def test_source_order_nse_mcp_first_yahoo_only_for_what_it_lacks():
     nse_mcp.fetch_recent_ohlc = lambda syms, end=None, **k: {"AAA": _engulfing_frame()}
     BullishCandleFetcher._yahoo_frames = staticmethod(lambda syms, ref: asked.setdefault("yahoo", list(syms)) and {"BBB": _engulfing_frame()})
     try:
-        rows = BullishCandleFetcher().fetch_many(["NSE:AAA", "bbb", "AAA", "CCC", ""], date(2026, 12, 11))
+        rows = BullishCandleFetcher().fetch_many(["NSE:AAA", "bbb", "AAA", "CCC", ""], date(2026, 12, 11), enrich=False)
     finally:
         nse_mcp.fetch_recent_ohlc, BullishCandleFetcher._yahoo_frames = real
     assert [r["symbol"] for r in rows] == ["AAA", "BBB", "CCC"] and [r["number"] for r in rows] == [1, 2, 3]   # order kept, deduped
@@ -123,13 +125,104 @@ def test_an_mcp_outage_falls_back_to_yahoo_and_an_empty_list_is_fine():
     nse_mcp.fetch_recent_ohlc = boom
     BullishCandleFetcher._yahoo_frames = staticmethod(lambda syms, ref: {s: _engulfing_frame() for s in syms})
     try:
-        rows = BullishCandleFetcher().fetch_many(["AAA"], date(2026, 12, 11))
+        rows = BullishCandleFetcher().fetch_many(["AAA"], date(2026, 12, 11), enrich=False)
         assert rows[0]["data_source"] == "Yahoo Finance" and rows[0]["engulfing"]
-        assert BullishCandleFetcher().fetch_many([], date(2026, 12, 11)) == []
-        assert BullishCandleFetcher().fetch_many(["AAA"], date(2026, 12, 11), use_yahoo=False)[0]["error"]
+        assert BullishCandleFetcher().fetch_many([], date(2026, 12, 11), enrich=False) == []
+        assert BullishCandleFetcher().fetch_many(["AAA"], date(2026, 12, 11), use_yahoo=False, enrich=False)[0]["error"]
     finally:
         nse_mcp.fetch_recent_ohlc, BullishCandleFetcher._yahoo_frames = real
     assert cf  # module imported
+
+
+def test_a_failed_mcp_batch_is_asked_again_before_yahoo_is_used():
+    frames = {"AAA": _engulfing_frame(), "BBB": _engulfing_frame(), "CCC": _engulfing_frame()}
+    calls, real_y = [], BullishCandleFetcher._yahoo_frames
+    real = nse_mcp.fetch_recent_ohlc
+    answers = iter([{}, frames])                                  # first pass: the MCP errors for everything
+    nse_mcp.fetch_recent_ohlc = lambda syms, end=None, **k: (calls.append(list(syms)) or next(answers))
+    BullishCandleFetcher._yahoo_frames = staticmethod(lambda syms, ref: (_ for _ in ()).throw(AssertionError("Yahoo must not be used")))
+    try:
+        rows = BullishCandleFetcher().fetch_many(["AAA", "BBB", "CCC"], date(2026, 12, 11), enrich=False)
+    finally:
+        nse_mcp.fetch_recent_ohlc, BullishCandleFetcher._yahoo_frames = real, real_y
+    assert len(calls) == 2 and calls[1] == ["AAA", "BBB", "CCC"] and {r["data_source"] for r in rows} == {"NSE MCP"}
+
+
+def test_one_unknown_symbol_in_a_long_list_does_not_trigger_retries():
+    syms = [f"S{i}" for i in range(20)]
+    calls, real, real_y = [], nse_mcp.fetch_recent_ohlc, BullishCandleFetcher._yahoo_frames
+    nse_mcp.fetch_recent_ohlc = lambda s, end=None, **k: (calls.append(1) or {x: _engulfing_frame() for x in s if x != "S19"})
+    BullishCandleFetcher._yahoo_frames = staticmethod(lambda s, ref: {})
+    try:
+        rows = BullishCandleFetcher().fetch_many(syms, date(2026, 12, 11), enrich=False)
+    finally:
+        nse_mcp.fetch_recent_ohlc, BullishCandleFetcher._yahoo_frames = real, real_y
+    assert len(calls) == 1 and rows[-1]["error"] and sum(1 for r in rows if not r["error"]) == 19
+
+
+def test_rows_that_fell_back_to_yahoo_say_why_the_mcp_was_not_used():
+    real, real_y = nse_mcp.fetch_recent_ohlc, BullishCandleFetcher._yahoo_frames
+
+    def failing(syms, end=None, **k):
+        nse_mcp.LAST_ERROR = "MCPError: Server returned an error response"
+        return {}
+    nse_mcp.fetch_recent_ohlc = failing
+    BullishCandleFetcher._yahoo_frames = staticmethod(lambda s, ref: {x: _engulfing_frame() for x in s})
+    try:
+        r = BullishCandleFetcher().fetch_many(["AAA"], date(2026, 12, 11), enrich=False)[0]
+    finally:
+        nse_mcp.fetch_recent_ohlc, BullishCandleFetcher._yahoo_frames = real, real_y
+        nse_mcp.LAST_ERROR = ""
+    assert r["data_source"] == "Yahoo Finance" and "NSE MCP did not answer" in r["note"] and "error response" in r["note"]
+
+
+def test_enrichment_adds_the_nifty50_columns_from_the_same_sources_as_guru_magic():
+    from src.data import nse_quote
+    flagged, plain = _engulfing_frame(), _ohlc([("2026-12-09", 90, 101, 89, 100), ("2026-12-10", 101, 105, 100, 104)])
+    recs = [BullishCandleFetcher.build_record(1, "AAA", flagged, date(2026, 12, 11), "NSE MCP"),
+            BullishCandleFetcher.build_record(2, "BBB", plain, date(2026, 12, 11), "NSE MCP"),
+            BullishCandleFetcher.build_record(3, "CCC", flagged, date(2026, 12, 11), "NSE MCP"),
+            BullishCandleFetcher.build_record(4, "DDD", None, date(2026, 12, 11), "")]
+    bundle = {"AAA": {"ref_date": "2026-12-10", "week52_low": 80.0, "week52_low_date": "2026-12-02", "week52_high": 120.0,
+                      "week52_high_date": "2026-06-01", "prev_week_high": 101.5, "prev_week_high_date": "2026-12-04",
+                      "prev_week_high_rounded": 102},
+              "BBB": {"ref_date": "2026-12-10", "week52_low": 70.0, "week52_low_date": "2026-01-05", "week52_high": 120.0,
+                      "week52_high_date": "2026-06-01", "prev_week_high": 99.0, "prev_week_high_date": "2026-12-03",
+                      "prev_week_high_rounded": 99},
+              "CCC": {"ref_date": "2026-12-09", "week52_low": 1.0}}           # a different session than the candles
+    saved = (nse_mcp.fetch_darvas_bundle, nse_mcp.mcp_eligible, nse_quote.fetch_official_52w, BullishCandleFetcher._company_names)
+    seen = {}
+    nse_mcp.fetch_darvas_bundle = lambda syms, day, official=None: (seen.update(syms=list(syms), official=official) or bundle)
+    nse_mcp.mcp_eligible = lambda ref: True
+    nse_quote.fetch_official_52w = lambda syms, **k: {s: {"official": True} for s in syms}
+    BullishCandleFetcher._company_names = staticmethod(lambda syms: (seen.update(named=list(syms)) or {s: s.title() + " Ltd" for s in syms}))
+    try:
+        BullishCandleFetcher()._enrich(recs, date(2026, 12, 11))
+    finally:
+        (nse_mcp.fetch_darvas_bundle, nse_mcp.mcp_eligible, nse_quote.fetch_official_52w, BullishCandleFetcher._company_names) = saved
+    a, b, c, d = recs
+    assert (a["week52_low"], a["week52_high"], a["prev_week_high"], a["prev_week_high_rounded"]) == (80.0, 120.0, 101.5, 102)
+    assert a["zone"] == "🟢 Green" and b["zone"] == "🔴 Red"                       # low date after high date = Green, like Guru Magic
+    assert c["week52_low"] is None and d["week52_low"] is None and c["zone"] == "—"   # other session / no data: blank, never mixed
+    assert seen["syms"] == ["AAA", "BBB", "CCC"] and seen["official"] == {s: {"official": True} for s in ("AAA", "BBB", "CCC")}
+    assert seen["named"] == ["AAA", "CCC"] and a["company_name"] == "Aaa Ltd" and b["company_name"] == ""   # names: patterns only
+
+
+def test_company_names_are_cached_and_fall_back_to_the_symbol():
+    import yfinance
+    cf._NAME_CACHE.clear()
+    cf._NAME_CACHE["AAA"] = "Alpha Ltd"
+    real = yfinance.Ticker
+
+    def boom(*a, **k):
+        raise RuntimeError("offline")
+    yfinance.Ticker = boom
+    try:
+        got = BullishCandleFetcher._company_names(["AAA", "ZZZ"])
+    finally:
+        yfinance.Ticker = real
+        cf._NAME_CACHE.clear()
+    assert got == {"AAA": "Alpha Ltd", "ZZZ": "ZZZ"}
 
 
 def test_the_nightly_job_rescans_the_saved_symbols_and_saves_under_the_same_name():
@@ -148,7 +241,7 @@ def test_the_nightly_job_rescans_the_saved_symbols_and_saves_under_the_same_name
 
     old = [{"symbol": "AAA"}, {"symbol": "BBB"}]
     real = BullishCandleFetcher.fetch_many
-    BullishCandleFetcher.fetch_many = lambda self, syms, ref_date=None, use_yahoo=True: [
+    BullishCandleFetcher.fetch_many = lambda self, syms, ref_date=None, use_yahoo=True, enrich=True: [
         BullishCandleFetcher.build_record(i, s, _engulfing_frame() if s == "AAA" else None, date(2026, 12, 11), "NSE MCP")
         for i, s in enumerate(syms, start=1)]
     try:

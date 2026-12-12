@@ -8,6 +8,8 @@ Source order (same philosophy as every other tab - NSE's own numbers first):
 "Today" is the latest completed session on or before the Reference Date; "yesterday" is the session before it
 (the Apps Script used the last two rows of GOOGLEFINANCE the same way).
 """
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from typing import Dict, List, Optional
 
@@ -17,6 +19,7 @@ from src.data import candle_patterns as cp
 
 _MIN_SESSIONS = 2
 _NO_DATA = "No candle data from NSE or Yahoo Finance. Verify the NSE symbol."
+_NAME_CACHE: Dict[str, str] = {}          # SYMBOL -> company name (Yahoo), kept for the life of the server
 
 
 def clean_symbol(raw) -> str:
@@ -40,20 +43,24 @@ class BullishCandleFetcher:
     """Fetches candles and evaluates Bullish Harami / Bullish Engulfing / Piercing Line for many symbols at once."""
 
     # ── public ──────────────────────────────────────────────────────────────────────────────────
-    def fetch_many(self, symbols: List[str], ref_date: Optional[date] = None, use_yahoo: bool = True) -> List[dict]:
-        """One result dict per symbol, in the order given (duplicates removed)."""
+    def fetch_many(self, symbols: List[str], ref_date: Optional[date] = None, use_yahoo: bool = True,
+                   enrich: bool = True) -> List[dict]:
+        """One result dict per symbol, in the order given (duplicates removed).
+
+        `enrich` adds the NIFTY50-table columns (52-week low/high, zone, previous-week high, company name) from the same
+        sources the Guru Magic BOX page uses."""
         syms = list(dict.fromkeys(s for s in (clean_symbol(x) for x in symbols) if s))
         if not syms:
             return []
         ref = ref_date or datetime.now().date()
 
-        frames: Dict[str, pd.DataFrame] = {}
-        source: Dict[str, str] = {}
+        frames, source = {}, {}
+        mcp_error = ""
+        for sym, df in self._mcp_frames(syms, ref).items():
+            frames[sym], source[sym] = df, "NSE MCP"
         try:
-            from src.data.nse_mcp import fetch_recent_ohlc
-            for sym, df in fetch_recent_ohlc(syms, ref).items():
-                if self._usable(df, ref):
-                    frames[sym], source[sym] = df, "NSE MCP"
+            from src.data import nse_mcp
+            mcp_error = nse_mcp.LAST_ERROR
         except Exception:
             pass
 
@@ -63,7 +70,95 @@ class BullishCandleFetcher:
                 if self._usable(df, ref):
                     frames[sym], source[sym] = df, "Yahoo Finance"
 
-        return [self.build_record(i, sym, frames.get(sym), ref, source.get(sym, "")) for i, sym in enumerate(syms, start=1)]
+        records = [self.build_record(i, sym, frames.get(sym), ref, source.get(sym, "")) for i, sym in enumerate(syms, start=1)]
+        if mcp_error:                                   # say WHY Yahoo was used instead of NSE's own data
+            for r in records:
+                if r["data_source"] == "Yahoo Finance":
+                    r["note"] = f"NSE MCP did not answer ({mcp_error[:120]})"
+        if enrich:
+            self._enrich(records, ref)
+        return records
+
+    # ── NSE MCP candles, asked again when it errors in bursts ───────────────────────────────────
+    def _mcp_frames(self, syms: List[str], ref: date, passes: int = 3, pause: float = 3.0) -> Dict[str, pd.DataFrame]:
+        out: Dict[str, pd.DataFrame] = {}
+        try:
+            from src.data import nse_mcp
+            nse_mcp.LAST_ERROR = ""
+            for n in range(passes):
+                todo = [s for s in syms if s not in out]
+                if not todo:
+                    break
+                for sym, df in nse_mcp.fetch_recent_ohlc(todo, ref).items():
+                    if self._usable(df, ref):
+                        out[sym] = df
+                missing = [s for s in syms if s not in out]
+                if len(missing) <= max(1, len(syms) // 10) or n == passes - 1:   # a few unknown symbols: not worth waiting
+                    break
+                time.sleep(pause)
+        except Exception:
+            pass
+        return out
+
+    # ── NIFTY50-table columns: 52-week figures, zone, previous-week high, company name ─────────────
+    def _enrich(self, records: List[dict], ref: date) -> None:
+        ok = [r for r in records if not r.get("error")]
+        if not ok:
+            return
+        syms = [r["symbol"] for r in ok]
+        bundle: Dict[str, dict] = {}
+        try:
+            from src.data.nse_mcp import fetch_darvas_bundle, mcp_eligible, today_ist
+            from src.data.nse_quote import fetch_official_52w
+            if mcp_eligible(ref):                       # the MCP serves the latest completed session only
+                official = fetch_official_52w(syms)     # NSE's own published 52-week figures
+                bundle = fetch_darvas_bundle(syms, today_ist(), official=official)
+        except Exception:
+            bundle = {}
+        for r in ok:
+            b = bundle.get(r["symbol"])
+            if not b or b.get("ref_date") != r["ref_date"]:
+                continue                                 # a different session than the candles: leave the columns blank
+            for k in ("week52_low", "week52_low_date", "week52_high", "week52_high_date",
+                      "prev_week_high", "prev_week_high_date", "prev_week_high_rounded"):
+                r[k] = b.get(k)
+            hd, ld = r["week52_high_date"] or "", r["week52_low_date"] or ""
+            r["zone"] = ("🟢 Green" if ld > hd else "🔴 Red") if (hd and ld) else "—"   # same rule as the Guru Magic tables
+        flagged = [r for r in ok if r["harami"] or r["engulfing"] or r["piercing"]]
+        if flagged:                                      # names only for the stocks that show a pattern (Yahoo is slow)
+            names = self._company_names([r["symbol"] for r in flagged])
+            for r in flagged:
+                r["company_name"] = names.get(r["symbol"], "")
+
+    @staticmethod
+    def _company_names(symbols: List[str]) -> Dict[str, str]:
+        todo = [s for s in symbols if s not in _NAME_CACHE]
+
+        def one(sym: str):
+            name = ""
+            try:
+                import yfinance as yf
+                t = yf.Ticker(f"{sym}.NS")
+                try:
+                    fi = t.fast_info
+                    for attr in ("long_name", "longName", "short_name", "shortName"):
+                        name = str(getattr(fi, attr, "") or "")
+                        if name:
+                            break
+                except Exception:
+                    name = ""
+                if not name:
+                    info = t.info or {}
+                    name = str(info.get("longName") or info.get("shortName") or "")
+            except Exception:
+                name = ""
+            return sym, name or sym
+
+        if todo:
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                for sym, name in ex.map(one, todo):
+                    _NAME_CACHE[sym] = name
+        return {s: _NAME_CACHE.get(s, s) for s in symbols}
 
     # ── record building (pure) ──────────────────────────────────────────────────────────────────
     @staticmethod
@@ -79,7 +174,9 @@ class BullishCandleFetcher:
                 "today_open": None, "today_high": None, "today_low": None, "today_close": None,
                 "prev_open": None, "prev_close": None, "pct_change": None, "body_ratio": None,
                 "harami": False, "engulfing": False, "piercing": False,
-                "data_source": source, "error": None, "fetched_at": datetime.utcnow().isoformat()}
+                "week52_low": None, "week52_low_date": None, "week52_high": None, "week52_high_date": None, "zone": "—",
+                "prev_week_high": None, "prev_week_high_date": None, "prev_week_high_rounded": None,
+                "data_source": source, "error": None, "note": "", "fetched_at": datetime.utcnow().isoformat()}
         if df is None or df.empty:
             return {**base, "error": _NO_DATA}
         d = df.copy()
