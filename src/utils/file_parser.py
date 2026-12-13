@@ -89,6 +89,7 @@ class FileParser:
         if not raw or raw in ("nan", "none", "null", "n/a", "#n/a", "na", "-"):
             return ""
         s = raw.upper()
+        s = re.sub(r"^(NSE|BSE|NS)\s*:\s*", "", s)               # 'NSE:NIFTYBEES' (Google Finance / the user's sheet)
         s = re.sub(r"\.(NS|BO|NSE|BSE)$", "", s)
         s = re.sub(r"[^A-Z0-9\-&]", "", s)
         return s if 2 <= len(s) <= 20 else ""

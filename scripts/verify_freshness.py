@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCAN_TYPES = (
     "etf_dma", "reverse_db", "daily_dukaan", "ll_etf", "eff", "etf_magic_sip",
     "dma", "ema", "guru_buy", "smc", "rsi_stock", "rsi_etf",
-    "darvas", "darvas_nn50", "khazana", "gold_silver", "bullish_candle", "heikin_ashi",
+    "darvas", "darvas_nn50", "khazana", "gold_silver", "bullish_candle", "heikin_ashi", "etf_shop",
 )
 
 
@@ -69,6 +69,24 @@ def outside_week(rows, field, mon: date, fri: date) -> list:
         d = str(r[field])[:10]
         if not (mon.isoformat() <= d <= fri.isoformat()):
             bad.append(f'{r.get("symbol") or r.get("Symbol")} ({d})')
+    return bad
+
+
+def sync_mismatches(shop_rows, other_rows, shop_key: str, other_key: str, tol: float = 0.02) -> list:
+    """Symbols where GURU ETF SHOP and another ETF tab disagree on the same number for the same session.
+
+    Both tabs promise the same 20 DMA / 124 DMA, so a difference beyond rounding means one of them has drifted."""
+    other = {str(r.get("symbol")).upper(): r for r in other_rows if isinstance(r, dict) and not r.get("error") and r.get("symbol")}
+    bad = []
+    for r in shop_rows:
+        if not isinstance(r, dict) or r.get("error") or not r.get("symbol"):
+            continue
+        o = other.get(str(r["symbol"]).upper())
+        if not o or str(o.get("ref_date"))[:10] != str(r.get("ref_date"))[:10]:
+            continue                                            # a different session: not comparable
+        a, b = r.get(shop_key), o.get(other_key)
+        if a is not None and b is not None and abs(float(a) - float(b)) > tol:
+            bad.append(f'{r["symbol"]} ({a} vs {b})')
     return bad
 
 
@@ -137,6 +155,20 @@ def main() -> int:
         if flag == "STALE":
             why = f"majority {day} < {latest}" if is_stale(day, latest) else f"{len(behind)} row(s) behind"
             stale.append(f"{scan_type} ({who}): {why}" + (f" - {', '.join(behind[:8])}" if behind else ""))
+
+    # GURU ETF SHOP must agree with the other ETF tabs (20 DMA ETF -> dma20, ETF magic SIP -> dma124). A warning, not a failure:
+    # the tabs may have been refreshed at different moments.
+    shop = {who: rows for scan_type, who, _n, rows in scans if scan_type == "etf_shop"}
+    for who, rows in shop.items():
+        for other_type, shop_key, other_key in (("etf_dma", "dma20", "dma20"), ("etf_magic_sip", "dma124", "dma124")):
+            others = next((r for t, w, _n, r in scans if t == other_type and w == who), None)
+            if others is None:
+                sessions = db.get_scan_sessions(dict(owners).get(who), limit=1, scan_type=other_type)
+                others = json.loads(sessions[0]["results_json"]) if sessions else []
+            diff = sync_mismatches(rows, others, shop_key, other_key)
+            print(f"[etf_shop      ] {who:6} {shop_key} vs {other_type}: " + (f"{len(diff)} DIFFER" if diff else "in sync"))
+            if diff:
+                print(f"::warning::GURU ETF SHOP ({who}) {shop_key} differs from {other_type}: {', '.join(diff[:8])}")
 
     if stale:
         for s in stale:

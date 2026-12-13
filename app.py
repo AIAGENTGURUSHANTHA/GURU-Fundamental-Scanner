@@ -283,7 +283,7 @@ def _init():
     _valid_sections = {
         "fundamentals", "technicals", "guru_smart_business",
         "base_price_screener", "rsi_screener", "turtle_trading",
-        "etf_strategy", "nicolas_darvas", "khazana", "reverse_db", "bullish_candle", "heikin_ashi", "reit_reference",
+        "etf_strategy", "nicolas_darvas", "khazana", "reverse_db", "bullish_candle", "heikin_ashi", "etf_shop", "reit_reference",
         "my_holdings", "paiso_ka_jungle", "admin",
     }
     _qsec = st.query_params.get("_p", "")
@@ -461,7 +461,7 @@ def _init():
                 "ll_etf_do_refresh", "eff_do_refresh",
                 "rsi_stock_do_refresh", "rsi_etf_do_refresh",
                 "bps_stock_do_refresh", "bps_etf_do_refresh", "tt_do_refresh",
-                "darvas_do_refresh", "bullish_candle_do_refresh", "heikin_ashi_do_refresh",
+                "darvas_do_refresh", "bullish_candle_do_refresh", "heikin_ashi_do_refresh", "etf_shop_do_refresh",
             ]:
                 st.session_state[_rk] = True
 
@@ -3065,6 +3065,7 @@ section[data-testid="stSidebar"] .stButton > button p {
         rdb_type       = "primary" if active == "reverse_db"             else "secondary"
         bc_type        = "primary" if active == "bullish_candle"         else "secondary"
         ha_type        = "primary" if active == "heikin_ashi"            else "secondary"
+        es_type        = "primary" if active == "etf_shop"               else "secondary"
         holdings_type  = "primary" if active == "my_holdings"           else "secondary"
         gss_type       = "primary" if active == "general_strategy"      else "secondary"
         firstok_type   = "primary" if active == "firstok_holdings"      else "secondary"
@@ -3098,6 +3099,9 @@ section[data-testid="stSidebar"] .stButton > button p {
                 st.rerun()
             if st.button("📈 GURU Heikein Ashi Candle Scanner", use_container_width=True, type=ha_type,      key="nav_ha"):
                 st.session_state.section = "heikin_ashi"
+                st.rerun()
+            if st.button("🛍️ GURU ETF SHOP",              use_container_width=True, type=es_type,        key="nav_es"):
+                st.session_state.section = "etf_shop"
                 st.rerun()
 
         # Navigation buttons — sorted alphabetically, inside collapsible section (collapsed by default)
@@ -3527,9 +3531,10 @@ section[data-testid="stSidebar"] .stButton > button p {
                     st.caption("No GURU Reverse BOX scans saved yet.")
             st.markdown("---")
 
-        elif st.session_state.section in ("bullish_candle", "heikin_ashi"):
+        elif st.session_state.section in ("bullish_candle", "heikin_ashi", "etf_shop"):
             user_phone = user["phone_number"]
-            _cs_type, _cs_cfg = st.session_state.section, _CANDLE_PAGES[st.session_state.section]
+            _cs_type = st.session_state.section
+            _cs_cfg = _CANDLE_PAGES.get(_cs_type) or {"label": "GURU ETF SHOP"}
             with st.expander(f"📂 My {_cs_cfg['label'].replace(' Scanner', '')} Scans", expanded=True):
                 bc_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type=_cs_type)
                 if bc_sessions:
@@ -3787,7 +3792,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                 "dma_data", "ema_data", "guru_data", "smc_data",
                 "stock_data", "valuation_data",
                 "tt_data", "darvas_data", "darvas_nn50_data", "khazana_data", "gold_silver_data", "reverse_db_data", "reit_data",
-                "bullish_candle_data", "heikin_ashi_data",
+                "bullish_candle_data", "heikin_ashi_data", "etf_shop_data",
             ):
                 st.session_state.pop(_k, None)
             st.rerun()
@@ -15130,6 +15135,369 @@ def render_heikin_ashi() -> None:
     _render_candle_page(_CANDLE_PAGES[_HA])
 
 
+# ── GURU ETF SHOP ─────────────────────────────────────────────────────────────
+# The user's ETF sheet as a page: per ETF the CMP, 20 DMA, 124 DMA, 52-week high/low, zone, SRTV and the three
+# "Today Buy" lists (src/data/etf_shop.py). Data: NSE MCP + NSE quote API in parallel, Yahoo only as a fallback
+# (src/scrapers/etf_shop_fetcher.py). Same formulas as the 20DMA ETF tab and ETF magic SIP, so the tabs always agree.
+
+_ES = "etf_shop"
+_ES_LABEL = "GURU ETF SHOP"
+
+
+def _do_etf_shop_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
+    """Scan `symbols` for the GURU ETF SHOP table and store the results in session state."""
+    from src.scrapers.etf_shop_fetcher import ETFShopFetcher
+    slot = st.empty()
+    slot.markdown(_spinner_html(f"⏳ Loading {len(symbols)} ETF(s) from NSE — prices, 20 / 124 DMA and 52-week range…"),
+                  unsafe_allow_html=True)
+    try:
+        live = ref_date is None or ref_date >= _today_ist()          # a past Reference Date keeps that day's close
+        rows = ETFShopFetcher().fetch_many(
+            symbols, ref_date=ref_date, price_provider=_fetch_nse_live_prices_bulk if live else None,
+            market_open=_is_market_open())
+    except Exception as exc:
+        slot.empty()
+        st.error(f"Scan failed: {exc}")
+        return
+    slot.empty()
+    st.session_state[f"{_ES}_data"]              = rows
+    st.session_state[f"{_ES}_last_fetched_at"]   = _now_ist()
+    st.session_state[f"{_ES}_last_scan_symbols"] = [r["symbol"] for r in rows]
+    st.session_state[f"{_ES}_active_scan_name"]  = scan_name
+
+
+def _es_rows(rows: list, gtt_amt: float) -> list:
+    """Stored records + the sheet's calculated columns + the GTT amount / units of the Investment Calculator."""
+    from src.data import etf_shop as _E
+    out = _E.with_derived(rows)
+    for r in out:
+        r["gtt_amt"] = round(gtt_amt, 2) if gtt_amt else None
+        r["units"] = _E.units_for(gtt_amt, r.get("cmp"))
+    return out
+
+
+def _es_table(rows: list, gtt_amt: float) -> "pd.DataFrame":
+    """The sheet's table, column for column (names and order as in the user's sheet), then GTT Amt / Units / Trading Day."""
+    out = []
+    for i, d in enumerate(_es_rows(rows, gtt_amt), start=1):
+        out.append({
+            "#": i, "ETF NSE Code": d.get("nse_code") or f"NSE:{d.get('symbol', '')}",
+            "Underlying Asset": d.get("underlying") or "",
+            "CMP": d.get("cmp"), "20 DMA": d.get("dma20"), "CMP-20 DMA": d.get("cmp_minus_dma20"),
+            "% Change 20 DMA Vs CMP": d.get("pct_vs_dma20"),
+            "52 WEEK HIGH": d.get("week52_high"), "52 WEEK HIGH DATE": d.get("week52_high_date") or "—",
+            "52 WEEK LOW": d.get("week52_low"), "52 WEEK LOW DATE": d.get("week52_low_date") or "—",
+            "GTT OUTPUT": d.get("gtt_output") if not d.get("error") else "NO DATA",
+            "124 DMA": d.get("dma124"), "SRTV": d.get("srtv"),
+            "CMP - 52 WEEK LOW": d.get("cmp_minus_low"), "% Change 52 Week Low Vs CMP": d.get("pct_vs_low"),
+            "GTT Amt (₹)": d.get("gtt_amt"), "Units": d.get("units"),
+            "Trading Day": d.get("ref_date") or "—", "Source": d.get("price_source") or d.get("data_source") or "—",
+        })
+    return pd.DataFrame(out)
+
+
+def _es_show(df: "pd.DataFrame", key: str, csv_name: str, dark: bool = False) -> None:
+    from src.data.etf_magic_sip import srtv_text_style
+
+    def _zone(val):
+        if "green" in str(val):
+            return "background-color:#166534;color:#bbf7d0;" if dark else "background-color:#a9d6cd;color:#0f3d34;font-weight:600;"
+        if "red" in str(val):
+            return "background-color:#7f1d1d;color:#fecaca;" if dark else "background-color:#e4002b;color:#1a0005;font-weight:600;"
+        return ""
+
+    def _clr(v):
+        try:
+            v = float(v)
+            return "color:#0a8a3a" if v > 0 else ("color:#c62828" if v < 0 else "")
+        except (TypeError, ValueError):
+            return ""
+    fmt = {c: "{:.2f}" for c in ("CMP", "20 DMA", "CMP-20 DMA", "52 WEEK HIGH", "52 WEEK LOW", "124 DMA", "CMP - 52 WEEK LOW",
+                                 "GTT Amt (₹)")}
+    fmt.update({"% Change 20 DMA Vs CMP": "{:+.2f}%", "% Change 52 Week Low Vs CMP": "{:.2f}%", "SRTV": "{:.4f}"})
+    df = df.copy()
+    for c in ("52 WEEK HIGH DATE", "52 WEEK LOW DATE"):
+        df[c] = pd.to_datetime(df[c], errors="coerce")
+        fmt[c] = "{:%d-%b-%Y}"
+    styled = df.style.format({k: v for k, v in fmt.items() if k in df.columns}, na_rep="—")
+    for func, cols in ((_zone, ["GTT OUTPUT"]), (_clr, ["% Change 20 DMA Vs CMP", "CMP-20 DMA"]),
+                       (lambda v: srtv_text_style(v), ["SRTV"])):
+        try:
+            styled = styled.map(func, subset=cols)
+        except AttributeError:
+            styled = styled.applymap(func, subset=cols)
+    st.dataframe(styled, hide_index=True, use_container_width=True, key=key)
+    st.download_button("📥 CSV", df.to_csv(index=False).encode(), csv_name, "text/csv", key=f"{key}_csv")
+
+
+def _es_cards(rows: list, gtt_amt: float, dark: bool) -> None:
+    """The sheet's three 'Today Buy' tables side by side: the ETFs to look at today."""
+    from src.data import etf_shop as _E
+    lists = _E.top_lists(_es_rows([r for r in rows if not r.get("error")], gtt_amt))
+    bg, txt, cell_bdr = ("#1e293b", "#e2e8f0", "#475569") if dark else ("#f1f2fb", "#111827", "#d1d5db")
+
+    def zone_cell(z: str) -> str:
+        c = ("background:#166534;color:#bbf7d0" if dark else "background:#a9d6cd;color:#0f3d34") if "green" in z else \
+            ("background:#7f1d1d;color:#fecaca" if dark else "background:#e4002b;color:#1a0005")
+        return f"<td style='{c};font-weight:700;padding:3px 8px;border:1px solid {cell_bdr};'>{z}</td>"
+
+    def card(title: str, title_c: str, border: str, head: list, body: list, extra_zone: bool = False) -> str:
+        th = "".join(f"<th style='background:#2fe025;color:#111;padding:3px 8px;border:1px solid {border};text-align:left;'>{h}</th>"
+                     for h in head)
+        trs = ""
+        for rank, (metric, code, z, units) in enumerate(body, start=1):
+            trs += (f"<tr><td style='padding:3px 8px;border:1px solid {cell_bdr};font-weight:700;'>#{rank}</td>"
+                    f"<td style='padding:3px 8px;border:1px solid {cell_bdr};text-align:right;'>{metric}</td>"
+                    f"<td style='padding:3px 8px;border:1px solid {cell_bdr};font-weight:600;'>{code}</td>"
+                    f"{zone_cell(z) if extra_zone else ''}"
+                    f"<td style='padding:3px 8px;border:1px solid {cell_bdr};text-align:right;'>{units if units is not None else '—'}</td></tr>")
+        if not body:
+            trs = f"<tr><td colspan='{len(head)}' style='padding:6px 8px;color:gray;'>No data yet</td></tr>"
+        return (f"<div style='background:{bg};color:{txt};border:2px solid {border};border-radius:4px;overflow:hidden;font-size:0.85rem;'>"
+                f"<div style='background:#e6ef0c;color:{title_c};text-align:center;font-weight:800;padding:3px;'>{title}</div>"
+                f"<table style='border-collapse:collapse;width:100%;'><tr>{th}</tr>{trs}</table></div>")
+
+    code = lambda r: f"NSE:{r['symbol']}"
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.markdown(card("Today Buy", "#d4002a", "#e4002b", ["Rank", "% from 20 DMA", "ETF Code", "Units"],
+                         [(f"{r['pct_vs_dma20']:.2f}", code(r), "", r.get("units")) for r in lists["by_dma20"]]),
+                    unsafe_allow_html=True)
+    with c2:
+        st.markdown(card("Today Buy (SRTV)", "#d4002a", "#e4002b", ["Rank", "SRTV", "ETF Code", "GTT OUTPUT", "Units"],
+                         [(f"{r['srtv']:.4f}", code(r), r["gtt_output"], r.get("units")) for r in lists["by_srtv"]], True),
+                    unsafe_allow_html=True)
+    with c3:
+        st.markdown(card("Today Buy (52 Week Low)", "#4a8f2a", "#2fe025", ["Rank", "% from 52 Week Low", "ETF Code", "Units"],
+                         [(f"{r['pct_vs_low']:.2f}", code(r), "", r.get("units")) for r in lists["by_low52"]]),
+                    unsafe_allow_html=True)
+
+
+def _render_etf_shop_scanner() -> None:
+    """Scanner tab: Reference Date, Investment Calculator, ETF entry / upload, the three Today Buy lists and the full table."""
+    from src.data import etf_shop as _E
+    prefix, label = _ES, _ES_LABEL
+    dark     = st.session_state.get("dark_mode", False)
+    card_bg  = "#1e293b" if dark else "#f8fafc"
+    card_bdr = "#334155" if dark else "#e2e8f0"
+    lbl_c    = "#94a3b8" if dark else "#64748b"
+    val_c    = "#f1f5f9" if dark else "#0f172a"
+
+    for k, v in (("data", []), ("last_fetched_at", None), ("last_scan_symbols", []), ("do_refresh", False),
+                 ("active_scan_name", None), ("ref_date", None)):
+        st.session_state.setdefault(f"{prefix}_{k}", v)
+    _auto_restore_scan(f"{prefix}_data", lambda s: _load_darvas_session(s, prefix), prefix)
+    # A scan saved while NSE was erroring can have blanks: complete it once, straight away, so Refresh is never needed.
+    if st.session_state.get(f"_restored_on_{prefix}_data") and not st.session_state.get(f"{prefix}_healed"):
+        st.session_state[f"{prefix}_healed"] = True
+        if any(not r.get("error") and None in (r.get("cmp"), r.get("dma20"), r.get("week52_low"))
+               for r in st.session_state.get(f"{prefix}_data") or []):
+            st.session_state[f"{prefix}_do_refresh"] = True
+
+    st.markdown(
+        f"<p style='color:{lbl_c};font-size:0.9rem;margin-bottom:0.5rem;'>Which ETF to buy today: price against its "
+        "<b>20 DMA</b>, its <b>124 DMA</b> (SRTV = CMP ÷ 124 DMA) and its <b>52-week low</b>, with the green / red zone. "
+        "The three <b>Today Buy</b> lists rank the cheapest ETFs on each measure. Prices, DMAs and the 52-week range come "
+        "from NSE (MCP + quote API); the numbers match the 20DMA ETF and ETF magic SIP tabs.</p>",
+        unsafe_allow_html=True)
+
+    # ── Reference date ────────────────────────────────────────────────────────
+    today = _today_ist()
+    if st.session_state.pop(f"_live_pending_{prefix}", False):
+        st.session_state[f"{prefix}_date_picker"] = today
+    dcol1, dcol2 = st.columns([2, 5])
+    with dcol1:
+        saved_date   = _ref_date_default(f"{prefix}_ref_date", f"{prefix}_date_picker", today)
+        ref_date_val = st.date_input(
+            "Reference Date", value=saved_date, max_value=today, key=f"{prefix}_date_picker",
+            help="The DMAs and the 52-week range are calculated as of this date. Weekends / market holidays automatically "
+                 "fall back to the previous trading day.")
+        st.session_state[f"{prefix}_ref_date"] = ref_date_val
+    with dcol2:
+        st.markdown("<p style='color:gray;font-size:0.85rem;margin-top:1.9rem;'>If the selected date falls on a weekend or NSE "
+                    "holiday, the previous available trading day is used automatically.</p>", unsafe_allow_html=True)
+
+    st.markdown("---")
+
+    # ── Investment Calculator (same as NIFTY50 Strategy: Save / Delete plan, per user) ──
+    st.markdown("### 💰 Investment Calculator")
+    _tf_seed_state(prefix)
+    inv_col, _c2, _c3, _c4 = st.columns(4)
+    with inv_col:
+        _amt = st.number_input("💰 Amount to Invest (₹)", min_value=0.0, value=None, step=1000.0, format="%.2f",
+                               key=_tf_keys(prefix)["amount"])
+    invest_amt = float(_amt or 0.0)
+    st.session_state[f"{prefix}_plan_vals"] = {"amount": _amt}
+    _tf_controls(prefix)
+    gtt_amt = invest_amt / 10 if invest_amt else 0.0
+    crd1, crd2 = st.columns(2)
+    with crd1:
+        st.markdown(
+            f"""<div style="background:{card_bg};border:1px solid {card_bdr};border-radius:10px;
+                padding:0.65rem 1rem;text-align:center;">
+              <div style="font-size:0.75rem;color:{lbl_c};font-weight:600;text-transform:uppercase;
+                letter-spacing:0.05em;margin-bottom:0.1rem;">💰 Amount to Invest</div>
+              <div style="font-size:1.3rem;font-weight:800;color:{val_c};">₹{invest_amt:,.2f}</div>
+            </div>""", unsafe_allow_html=True)
+    with crd2:
+        st.markdown(
+            f"""<div style="background:#1d4ed8;border:1px solid #3b82f6;border-radius:10px;
+                padding:0.65rem 1rem;text-align:center;">
+              <div style="font-size:0.75rem;color:#bfdbfe;font-weight:600;text-transform:uppercase;
+                letter-spacing:0.05em;margin-bottom:0.1rem;">🎯 GTT Amount (÷10)</div>
+              <div style="font-size:1.3rem;font-weight:800;color:#ffffff;">₹{gtt_amt:,.2f}</div>
+            </div>""", unsafe_allow_html=True)
+
+    st.markdown("---")
+
+    # ── Input tabs ────────────────────────────────────────────────────────────
+    tab_manual, tab_file = st.tabs(["📝 Enter ETFs", "📁 Upload File"])
+    symbols: list = []
+    with tab_manual:
+        txt = st.text_area("ETF symbols", placeholder="Single ETF:  NIFTYBEES\nMultiple:  NIFTYBEES, BANKBEES, GOLDBEES\nOne per line also works",
+                           height=100, label_visibility="collapsed", key=f"{prefix}_manual_input")
+        c1, c2 = st.columns([1, 5])
+        with c1:
+            scan_btn = st.button("🔍 Scan", type="primary", use_container_width=True, key=f"{prefix}_scan_m")
+        with c2:
+            st.caption("Use NSE ETF symbols (NSE:NIFTYBEES also works). The sheet's 30 ETFs load by default.")
+        if scan_btn and txt.strip():
+            st.session_state[f"_{prefix}_pending_scan_name"] = f"ETF SHOP — {_now_ist().strftime('%d %b %H:%M')}"
+            symbols = _parser.parse_text_input(txt)
+    with tab_file:
+        up = st.file_uploader("Upload CSV / Excel / TXT", type=["csv", "xlsx", "xls", "txt"],
+                              label_visibility="collapsed", key=f"{prefix}_file_uploader")
+        c1, c2, c3 = st.columns([1, 1, 4])
+        with c1:
+            scan_f = st.button("🔍 Scan File", type="primary", use_container_width=True, key=f"{prefix}_scan_f",
+                               help="Scan the uploaded file again (a newly uploaded file is scanned automatically)")
+        with c2:
+            _samp = pd.DataFrame({"symbol": _E.DEFAULT_SYMBOLS[:8]})
+            st.download_button("📥 Sample", _samp.to_csv(index=False).encode(), "sample_etf_shop.csv", "text/csv",
+                               key=f"{prefix}_sample_dl")
+        with c3:
+            st.caption("CSV/Excel: 'symbol' column or first column. TXT: one per line. Uploading a file scans it automatically.")
+        sig_key = f"{prefix}_uploaded_sig"
+        sig = (up.name, up.size) if up is not None else None
+        new_upload = sig is not None and st.session_state.get(sig_key) != sig
+        if sig is None:
+            st.session_state.pop(sig_key, None)
+        if up is not None and (scan_f or new_upload):
+            st.session_state[sig_key] = sig
+            st.session_state[f"_{prefix}_pending_scan_name"] = up.name
+            symbols = _parser.parse_file(up)
+            if not symbols:
+                st.warning("⚠️ No valid symbols found in file.")
+
+    # First visit with nothing saved: load the sheet's ETFs straight away (Clear keeps it empty)
+    if (not symbols and not st.session_state.get(f"{prefix}_data") and not st.session_state.get(f"_skip_restore_{prefix}_data")
+            and not st.session_state.get(f"{prefix}_default_done")):
+        st.session_state[f"{prefix}_default_done"] = True
+        symbols = list(_E.DEFAULT_SYMBOLS)
+        st.session_state[f"_{prefix}_pending_scan_name"] = label
+    if symbols:
+        scan_name = st.session_state.pop(f"_{prefix}_pending_scan_name", label)
+        st.markdown(f"**Scanning {len(symbols)} ETF(s):** {', '.join(symbols[:15])}{'…' if len(symbols) > 15 else ''}")
+        _do_etf_shop_fetch(symbols, scan_name, ref_date=ref_date_val)
+    if st.session_state.get(f"{prefix}_do_refresh"):
+        st.session_state[f"{prefix}_do_refresh"] = False
+        syms = st.session_state.get(f"{prefix}_last_scan_symbols") or [d["symbol"] for d in st.session_state.get(f"{prefix}_data", [])]
+        if syms:
+            _do_etf_shop_fetch(syms, st.session_state.get(f"{prefix}_active_scan_name") or label, ref_date=ref_date_val)
+
+    # ── Results ─────────────────────────────────────────────────────────────────
+    data       = st.session_state.get(f"{prefix}_data", [])
+    fetched_at = st.session_state.get(f"{prefix}_last_fetched_at")
+    valid      = [d for d in data if not d.get("error")]
+    errors     = [d for d in data if d.get("error")]
+    _dsn       = st.session_state.get(f"{prefix}_active_scan_name", "") or ""
+    _d_dates   = [d.get("ref_date") for d in valid if d.get("ref_date")]
+    if _d_dates:
+        from collections import Counter as _Ctr
+        _trading_day = _Ctr(_d_dates).most_common(1)[0][0]
+    else:
+        _trading_day = "—"
+
+    if data:
+        _dsn_display = _dsn.rsplit(".", 1)[0] if "." in _dsn else _dsn
+        if _dsn_display:
+            _dsc1, _ = st.columns([1, 2])
+            _dsc1.metric("📁 Data Source", _dsn_display)
+        mc1, mc2, mc3, mc4 = st.columns(4)
+        mc1.metric("ETFs Scanned", len(data))
+        mc2.metric("Trading Day", _trading_day, help=f"Latest completed session used: {_trading_day}")
+        mc3.metric("Loaded OK", len(valid))
+        if fetched_at:
+            mc4.metric("Last Fetched", _fmt_ts(fetched_at))
+        rb1, rb2, rb3, rb4, rb5 = st.columns([1, 1, 1, 1, 3])
+        with rb1:
+            if st.button("💾 Save", use_container_width=True, key=f"{prefix}_save_btn", help="Save current results to your account"):
+                if st.session_state.get("user"):
+                    _save_scan(st.session_state.user["phone_number"], _dsn or label, data, scan_type=prefix)
+                    st.toast("✅ Saved! Data will auto-load on your next login.", icon="💾")
+        with rb2:
+            if st.button("🔄 Refresh", use_container_width=True, key=f"{prefix}_refresh_btn"):
+                st.session_state[f"{prefix}_do_refresh"] = True
+                st.rerun()
+        with rb3:
+            _live_btn(prefix, f"{prefix}_do_refresh", f"{prefix}_live_btn")
+        with rb4:
+            if st.button("🗑️ Clear", use_container_width=True, key=f"{prefix}_clear_btn"):
+                _clear_results(f"{prefix}_data")
+                st.rerun()
+        with rb5:
+            if _is_market_open():
+                st.warning("🟡 **MARKET OPEN** — CMP is the live NSE price; the DMAs use the closes up to the last session.")
+            else:
+                st.info(f"⏸ Market closed ({datetime.now(IST).strftime('%d %b %Y, %I:%M %p IST')}). Prices are the official NSE close.")
+
+    yahoo = [d for d in data if d.get("data_source") == "Yahoo Finance"]
+    if yahoo:
+        why = next((d["note"] for d in yahoo if d.get("note")), "")
+        st.caption(f"ℹ️ {len(yahoo)} ETF(s) used Yahoo Finance history" + (f" — {why}" if why else "") +
+                   ". NSE's own data is used whenever it answers; press Refresh to retry.")
+
+    st.markdown("#### 🛒 Today Buy")
+    if data:
+        _es_cards(data, gtt_amt, dark)
+    else:
+        st.info("The ETFs load here automatically — or enter symbols / upload a file above.")
+
+    n_green = sum(1 for d in _es_rows(valid, gtt_amt) if "green" in d.get("gtt_output", ""))
+    n_red   = sum(1 for d in _es_rows(valid, gtt_amt) if "red" in d.get("gtt_output", ""))
+    tabs = st.tabs([f"📋 All ETFs ({len(data)})", f"🟢 Green zone ({n_green})", f"🔴 Red zone ({n_red})"])
+    full = _es_table(data, gtt_amt)
+    with tabs[0]:
+        if data:
+            _es_show(full, f"{prefix}_tbl_all", "etf_shop_all.csv", dark)
+        else:
+            st.info("No ETFs loaded yet.")
+    for tab, word, key in ((tabs[1], "green", "green"), (tabs[2], "red", "red")):
+        with tab:
+            part = full[full["GTT OUTPUT"].astype(str).str.contains(word)] if not full.empty else full
+            if len(part):
+                part = part.copy()
+                part["#"] = range(1, len(part) + 1)
+                _es_show(part, f"{prefix}_tbl_{key}", f"etf_shop_{key}_zone.csv", dark)
+            else:
+                st.info(f"No ETFs in the {word} zone." if data else "No ETFs loaded yet.")
+    if errors:
+        st.caption("⚠️ Could not be loaded: " + " · ".join(f"**{d['symbol']}** ({d['error'].split('.')[0]})" for d in errors))
+
+
+def render_etf_shop() -> None:
+    """GURU ETF SHOP page: the scanner and its holdings book."""
+    st.markdown("## 🛍️ GURU ETF SHOP")
+    tab_scan, tab_hold = st.tabs(["🛍️ GURU ETF SHOP", "📂 GURU ETF SHOP Holdings"])
+    with tab_scan:
+        _render_etf_shop_scanner()
+    with tab_hold:
+        st.markdown("<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>Track your GURU ETF SHOP positions — add BUY "
+                    "entries and record SELL transactions. Live NSE prices are fetched automatically for open positions.</p>",
+                    unsafe_allow_html=True)
+        _render_holdings_tab("etf_shop_equity", wrap_transactions=True)
+
+
 # ── REIT & InvIT Reference Tracker (pure bhavcopy, exact reference logic) ────
 
 def render_reit_reference(auto_fetch: bool = True):
@@ -15376,6 +15744,7 @@ _SECTION_INFO = {
     "khazana":             ("📦 GURU Peace Of Mind Strategy", "GURU Peace Of Mind and Gold and Silver screeners with their own holdings books", ["GURU Peace Of Mind", "NIFTY50"]),
     "bullish_candle":      ("🕯️ GURU Bullish Candle Scanner", "Bullish Harami · Bullish Engulfing · Piercing Line scanner with investment calculator and holdings", ["Harami", "Engulfing", "Piercing"]),
     "heikin_ashi":         ("📈 GURU Heikein Ashi Candle Scanner", "Heikin-Ashi EMA7 × EMA22 cross · HA Close above all EMAs · near EMA7 scanner with investment calculator and holdings", ["EMA7×EMA22", "All EMAs", "Near EMA7"]),
+    "etf_shop":            ("🛍️ GURU ETF SHOP", "Which ETF to buy today: price vs 20 DMA, 124 DMA (SRTV) and 52-week low, with green / red zone and the Today Buy lists", ["20 DMA", "SRTV", "52W Low"]),
     "reverse_db":          ("🔁 GURU Reverse BOX Strategy", "20-Day Moving Average ETF scan and holdings (GURU Reverse BOX)", ["GURU Reverse BOX", "ETF"]),
     "reit_reference":      ("🏠 REIT & InvIT Reference",      "Pure NSE bhavcopy REIT/InvIT tracker — reference implementation", ["Bhavcopy", "REIT", "InvIT"]),
 }
@@ -15444,6 +15813,8 @@ else:
         render_bullish_candle()
     elif section == "heikin_ashi":
         render_heikin_ashi()
+    elif section == "etf_shop":
+        render_etf_shop()
     elif section == "reit_reference":
         render_reit_reference()
     elif section == "admin" and st.session_state.user and st.session_state.user.get("is_admin"):

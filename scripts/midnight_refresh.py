@@ -342,6 +342,7 @@ def run_refresh(admin_phone: str = "", screener_user: str = "",
         lambda: _refresh_darvas(_d, _p, _lg, "gold_silver"),
         lambda: _refresh_bullish_candle(_d, _p, _lg),
         lambda: _refresh_heikin_ashi(_d, _p, _lg),
+        lambda: _refresh_etf_shop(_d, _p, _lg),
         lambda: _refresh_reit(_d, _p, _lg),
     ]
     log.info(f"Phase 3: running {len(nse_tasks)} NSE/yfinance sections in parallel...")
@@ -907,6 +908,25 @@ def _refresh_heikin_ashi(db, user_phone: str, log) -> None:
     found = sum(1 for r in rows if r.get("cross722") or r.get("crossall") or r.get("nearema7"))
     log.info(f"[HeikinAshi] Saved {ok}/{len(rows)} symbols OK — {found} with a signal")
     _log_freshness(log, "HeikinAshi", rows)
+
+
+def _refresh_etf_shop(db, user_phone: str, log) -> None:
+    """Re-scan the saved GURU ETF SHOP list (the sheet's 30 ETFs when nothing is saved yet) for the latest completed session,
+    so every user's page opens with the data already there. NSE MCP + NSE quote API first, Yahoo only for what they lack."""
+    from src.data import etf_shop as _E
+    from src.scrapers.etf_shop_fetcher import ETFShopFetcher
+
+    sessions = db.get_scan_sessions(user_phone, limit=1, scan_type="etf_shop")
+    scan_name, symbols = "GURU ETF SHOP", list(_E.DEFAULT_SYMBOLS)
+    if sessions:
+        scan_name = sessions[0]["scan_name"]
+        symbols = [r.get("symbol") for r in json.loads(sessions[0]["results_json"]) if r.get("symbol")] or symbols
+    log.info(f"[ETFShop] Scanning {len(symbols)} ETFs...")
+    rows = ETFShopFetcher().fetch_many(symbols, ref_date=_get_ref_date())
+    db.save_scan_session(user_phone, scan_name, rows, scan_type="etf_shop")
+    ok = sum(1 for r in rows if not r.get("error"))
+    log.info(f"[ETFShop] Saved {ok}/{len(rows)} ETFs OK")
+    _log_freshness(log, "ETFShop", rows)
 
 
 # ── Turtle Trading (inline yfinance) ─────────────────────────────────────────

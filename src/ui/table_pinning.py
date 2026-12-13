@@ -7,7 +7,7 @@ Streamlit can pin columns (`column_config=...pinned=True`), so when a table is s
 from typing import Any, Dict, List, Optional
 
 # A table is "about securities" when it has one of these as a column.
-_IDENT = {"symbol", "etf", "stock", "ticker"}
+_IDENT = {"symbol", "etf", "stock", "ticker", "etf nse code"}
 # Columns that identify the row (used when a table has no price column near the left).
 _ID_LIKE = _IDENT | {"company", "company name", "name"}
 # Price column names, in order of preference.

@@ -25,6 +25,8 @@ _NO_DATA = "No candle data from NSE or Yahoo Finance. Verify the NSE symbol."
 
 class HeikinAshiFetcher(BullishCandleFetcher):
     """Same interface as BullishCandleFetcher.fetch_many; one record per symbol."""
+    history_days = HISTORY_DAYS               # subclasses (GURU ETF SHOP) need a different look-back / minimum
+    min_bars = ha_ema.MIN_BARS
 
     def fetch_many(self, symbols: List[str], ref_date: Optional[date] = None, use_yahoo: bool = True,
                    enrich: bool = True) -> List[dict]:
@@ -60,11 +62,11 @@ class HeikinAshiFetcher(BullishCandleFetcher):
         return records
 
     # ── candles ─────────────────────────────────────────────────────────────────────────────────
-    @staticmethod
-    def _usable_history(df: Optional[pd.DataFrame], ref: date) -> bool:
+    @classmethod
+    def _usable_history(cls, df: Optional[pd.DataFrame], ref: date) -> bool:
         if df is None or df.empty:
             return False
-        return int((pd.to_datetime(df.index).date <= ref).sum()) >= ha_ema.MIN_BARS
+        return int((pd.to_datetime(df.index).date <= ref).sum()) >= cls.min_bars
 
     def _mcp_history(self, syms: List[str], ref: date, passes: int = 3, pause: float = 3.0) -> Dict[str, pd.DataFrame]:
         out: Dict[str, pd.DataFrame] = {}
@@ -75,7 +77,7 @@ class HeikinAshiFetcher(BullishCandleFetcher):
                 todo = [s for s in syms if s not in out]
                 if not todo:
                     break
-                for sym, df in nse_mcp.fetch_history_ohlc(todo, ref, days=HISTORY_DAYS).items():
+                for sym, df in nse_mcp.fetch_history_ohlc(todo, ref, days=self.history_days).items():
                     if self._usable_history(df, ref):
                         out[sym] = df
                 missing = [s for s in syms if s not in out]

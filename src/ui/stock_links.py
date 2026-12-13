@@ -10,7 +10,7 @@ import sys
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
-_SYMBOL_COLS = ("symbol", "etf", "stock", "ticker")      # case-insensitive column names
+_SYMBOL_COLS = ("symbol", "etf", "stock", "ticker", "etf nse code")      # case-insensitive column names
 _VALID = re.compile(r"^[A-Z0-9][A-Z0-9&\-_.]{0,29}$")    # an NSE trading symbol (M&M, BAJAJ-AUTO, ...)
 
 _NOT_SYMBOLS = {"NAN", "NONE", "NULL", "NA", "N/A"}
@@ -27,7 +27,7 @@ def clean_symbol(value: Any) -> Optional[str]:
     if value is None or value != value:                  # None / NaN cell
         return None
     for token in reversed(str(value).replace("\u00a0", " ").split()):
-        token = token.strip().upper()
+        token = token.strip().upper().split(":")[-1]         # 'NSE:NIFTYBEES' -> 'NIFTYBEES'
         if token not in _NOT_SYMBOLS and _VALID.match(token):
             return token
     return None
