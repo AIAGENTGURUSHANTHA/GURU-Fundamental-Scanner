@@ -340,6 +340,81 @@ def fetch_recent_ohlc(symbols: List[str], end: Optional[date] = None, months: in
     return out
 
 
+async def _history_run(symbols: List[str], end: date, days: int, concurrency: int) -> Dict[str, List[dict]]:
+    """Daily rows back `days` calendar days from `end` (3-month requests, chained) plus each symbol's split / bonus
+    actions, in ONE MCP session. Rows come back already adjusted for those actions."""
+    since = end - timedelta(days=days)
+    async with _open_session(BHAV_URL) as session:
+        sem = asyncio.Semaphore(concurrency)
+
+        async def one(sym: str):
+            async with sem:
+                rows, cur_end = [], end.isoformat()
+                for n in range(days // 80 + 2):                   # newest 3-month chunk first
+                    try:
+                        h = await _call(session, "get_stock_history", {"symbol": sym, "months": 3, "endDate": cur_end})
+                    except Exception as exc:
+                        if n == 0:
+                            _note(exc)
+                            return sym, None
+                        break                                    # chunks before the listing date: keep what we have
+                    data = h.get("data") or []
+                    rows.extend(data)
+                    earliest = min((str(r.get("date")) for r in data), default=None)
+                    nxt = h.get("next_end_date")
+                    if not nxt or not earliest or earliest <= since.isoformat():
+                        break
+                    cur_end = nxt
+                actions: list = []
+                try:
+                    ca = await _call(session, "get_corporate_actions", {
+                        "symbol": sym, "fromDate": since.isoformat(), "toDate": end.isoformat()})
+                    actions = parse_actions(ca.get("actions"))
+                except Exception as exc:
+                    _note(exc)                                   # unadjusted history is still better than none
+                if actions:
+                    adj = []
+                    for r in rows:
+                        d = _iso(r.get("date"))
+                        f = adjust_factor(date.fromisoformat(d), actions) if d else 1.0
+                        adj.append({**r, **{k: (_f(r.get(k)) * f if _f(r.get(k)) is not None else None)
+                                            for k in ("open", "high", "low", "close")}})
+                    rows = adj
+                return sym, rows
+
+        pairs = await asyncio.gather(*[one(s) for s in symbols])
+    return {s: rows for s, rows in pairs if rows}
+
+
+def fetch_history_ohlc(symbols: List[str], end: Optional[date] = None, days: int = 460,
+                       concurrency: int = 6, timeout: float = 300.0) -> Dict[str, "pd.DataFrame"]:
+    """{SYMBOL: DataFrame(Open, High, Low, Close, Volume)} of NSE's official daily candles for the last `days` calendar
+    days up to `end`, adjusted for splits / bonus issues (what the Heikin-Ashi EMAs need). Never raises; symbols the
+    MCP does not know or did not answer are simply absent."""
+    syms = list(dict.fromkeys(str(x).strip().upper() for x in symbols if x))
+    end = end or today_ist()
+    box: Dict[str, List[dict]] = {}
+    if not syms:
+        return {}
+
+    def _worker():
+        try:
+            box.update(asyncio.run(asyncio.wait_for(_history_run(syms, end, days, concurrency), timeout)))
+        except BaseException as exc:
+            _note(exc)
+
+    with _MCP_LOCK:
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+        t.join(timeout + 10)
+    out = {}
+    for sym, rows in dict(box).items():
+        df = rows_to_ohlc(rows)
+        if not df.empty:
+            out[sym] = df
+    return out
+
+
 async def _actions_run(symbols: List[str], ref_d: date) -> Dict[str, list]:
     out: Dict[str, list] = {}
     async with _open_session(BHAV_URL) as session:

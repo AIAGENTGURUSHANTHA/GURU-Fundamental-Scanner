@@ -54,6 +54,7 @@ class BullishCandleFetcher:
         if not syms:
             return []
         ref = ref_date or datetime.now().date()
+        official = self._start_official(syms, ref)          # NSE quote API runs WHILE the candles download
 
         frames, source = {}, {}
         mcp_error = ""
@@ -77,7 +78,7 @@ class BullishCandleFetcher:
                 if r["data_source"] == "Yahoo Finance":
                     r["note"] = f"NSE MCP did not answer ({mcp_error[:120]})"
         if enrich:
-            self._enrich(records, ref, frames)
+            self._enrich(records, ref, frames, official)
         return records
 
     # ── NSE MCP candles, asked again when it errors in bursts ───────────────────────────────────
@@ -102,7 +103,27 @@ class BullishCandleFetcher:
         return out
 
     # ── NIFTY50-table columns: 52-week figures, zone, previous-week high, company name ─────────────
-    def _enrich(self, records: List[dict], ref: date, frames: Optional[Dict[str, pd.DataFrame]] = None) -> None:
+    @staticmethod
+    def _start_official(syms: List[str], ref: date):
+        """Begin NSE's own 52-week figures (+ company names) in the background; None when the MCP era does not apply."""
+        try:
+            from src.data.nse_mcp import mcp_eligible
+            from src.data.nse_quote import fetch_official_52w
+            if not mcp_eligible(ref):
+                return None
+            pool = ThreadPoolExecutor(max_workers=1)
+            fut = pool.submit(fetch_official_52w, list(syms))
+            pool.shutdown(wait=False)
+            return fut
+        except Exception:
+            return None
+
+    @staticmethod
+    def _is_flagged(r: dict) -> bool:
+        return bool(r.get("harami") or r.get("engulfing") or r.get("piercing"))
+
+    def _enrich(self, records: List[dict], ref: date, frames: Optional[Dict[str, pd.DataFrame]] = None,
+                official_future=None) -> None:
         ok = [r for r in records if not r.get("error")]
         if not ok:
             return
@@ -114,7 +135,7 @@ class BullishCandleFetcher:
             from src.data.nse_mcp import fetch_darvas_bundle, mcp_eligible, today_ist
             from src.data.nse_quote import fetch_official_52w
             if mcp_eligible(ref):                       # the MCP serves the latest completed session only
-                official = fetch_official_52w(syms)     # NSE's own published 52-week figures (+ company name)
+                official = official_future.result() if official_future is not None else fetch_official_52w(syms)
                 for n in range(3):                      # the MCP errors in bursts: ask again for the ones it skipped
                     todo = [s for s in syms if s not in bundle]
                     if not todo:
@@ -138,7 +159,7 @@ class BullishCandleFetcher:
             nm = (official.get(r["symbol"]) or {}).get("company_name")
             if nm:
                 r["company_name"] = nm
-        flagged = [r for r in ok if (r["harami"] or r["engulfing"] or r["piercing"]) and not r["company_name"]]
+        flagged = [r for r in ok if self._is_flagged(r) and not r["company_name"]]
         if flagged:                                      # Yahoo only for flagged stocks NSE gave no name for (Yahoo is slow)
             names = self._company_names([r["symbol"] for r in flagged])
             for r in flagged:
