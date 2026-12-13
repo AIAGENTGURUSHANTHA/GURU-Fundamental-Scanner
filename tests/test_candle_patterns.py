@@ -28,13 +28,14 @@ def test_bullish_harami_needs_a_green_body_inside_yesterdays_red_body():
     assert not cp.is_bullish_harami(90.0, 100.0, 93.0, 97.0)            # yesterday was green
 
 
-def test_bullish_engulfing_covers_yesterdays_body_and_is_clearly_bigger_in_strict_mode():
-    assert cp.is_bullish_engulfing(100.0, 95.0, 94.0, 102.0)           # body 8 >= 1.1 x 5
-    assert not cp.is_bullish_engulfing(100.0, 95.0, 95.0, 100.0)       # engulfs, but body 5 < 5.5 (strict)
-    assert cp.is_bullish_engulfing(100.0, 95.0, 95.0, 100.0, strict=False)   # ... allowed when not strict
+def test_bullish_engulfing_is_a_green_body_covering_yesterdays_red_body():
+    assert cp.is_bullish_engulfing(100.0, 95.0, 94.0, 102.0)           # body 8 covers body 5
+    assert cp.is_bullish_engulfing(100.0, 95.0, 95.0, 100.0)           # exactly covers it: still an engulfing (no 1.1x margin)
+    assert cp.is_bullish_engulfing(100.0, 95.0, 95.0, 100.5)
     assert not cp.is_bullish_engulfing(*RED, 91.0, 105.0)               # opens above yesterday's close: no engulf
     assert not cp.is_bullish_engulfing(*RED, 88.0, 99.0)                # closes below yesterday's open
-    assert not cp.is_bullish_engulfing(90.0, 100.0, 85.0, 105.0)        # yesterday was green
+    assert not cp.is_bullish_engulfing(90.0, 100.0, 85.0, 105.0)        # yesterday was a real green candle
+    assert not cp.is_bullish_engulfing(*RED, 105.0, 94.0)               # today is red
 
 
 def test_piercing_line_gaps_down_and_closes_past_the_midpoint_without_engulfing():
@@ -208,26 +209,59 @@ def test_enrichment_adds_the_nifty50_columns_from_the_same_sources_as_guru_magic
     assert seen["named"] == ["AAA", "CCC"] and a["company_name"] == "Aaa Ltd" and b["company_name"] == ""   # names: patterns only
 
 
-def test_a_doji_like_yesterday_that_the_chart_paints_red_still_counts_as_the_red_candle():
-    """SBIN 10-Dec-2026: open 1130.0, close 1130.5 (a +0.04% body) but below the day before (1132.5) -> red on the chart.
-    11-Dec: open 1124.0, close 1141.0 -> a Bullish Engulfing the strict open/close rule missed."""
-    assert cp.evaluate(1130.0, 1130.5, 1124.0, 1141.0)["engulfing"] is False                    # open/close only: green doji
-    assert cp.evaluate(1130.0, 1130.5, 1124.0, 1141.0, 1132.5)["engulfing"] is True            # with the close before it
-    assert cp.is_bearish(1130.0, 1130.5, 1132.5) and not cp.is_bearish(1130.0, 1130.5, 1129.0)
-    # a candle with a REAL green body is never red, even when it closed below the day before (ASIANPAINT, ULTRACEMCO)
-    assert not cp.is_bearish(2563.1, 2572.7, 2600.0)
-    assert cp.evaluate(2563.1, 2572.7, 2560.0, 2610.0, 2600.0)["engulfing"] is False
-    # a normal red candle is unchanged, with or without the extra close
-    assert cp.evaluate(100, 95, 94, 103, 99)["engulfing"] and cp.evaluate(100, 95, 94, 103)["engulfing"]
+def test_sbin_11_dec_2026_a_big_green_candle_swallowing_a_doji_is_a_bullish_engulfing():
+    """SBIN 10-Dec: open 1130.0, high 1142.9, low 1127.0, close 1130.5 (a thin cross, green on the chart);
+    11-Dec: open 1124.0, close 1141.0. The strict "red first candle" rule missed it."""
+    assert cp.evaluate(1130.0, 1130.5, 1124.0, 1141.0, 1142.9, 1127.0)["engulfing"] is True
+    assert cp.is_doji(1130.0, 1130.5, 1142.9, 1127.0) and cp.is_doji(1130.0, 1130.5)          # with or without the range
+    # it must be a real doji: a candle with a real green body is not one, and a green candle after it is not an engulfing
+    assert not cp.is_doji(2563.1, 2572.7, 2584.3, 2557.1)
+    assert cp.evaluate(2563.1, 2572.7, 2560.0, 2616.6, 2584.3, 2557.1)["engulfing"] is False
+    # a frozen / no-trade day (open = high = low = close) is not a doji
+    assert not cp.is_doji(69.81, 69.81, 69.81, 69.81)
+    assert cp.evaluate(69.81, 69.81, 69.81, 72.17, 69.81, 69.81)["engulfing"] is False
 
 
-def test_the_record_uses_the_close_before_yesterday_for_the_chart_colour():
+def test_engulfing_needs_no_extra_margin_when_todays_body_covers_yesterdays():
+    """ABB 29-Oct-2026: red 6529 -> 6490 (body 39), then green 6490 -> 6530 (body 40): ratio 1.03, which the old 1.1x filter
+    hid although the chart shows a textbook engulfing."""
+    assert cp.evaluate(6529.0, 6490.0, 6490.0, 6530.0)["engulfing"] is True
+    assert cp.evaluate(6529.0, 6490.0, 6491.0, 6530.0)["engulfing"] is False                 # opened above yesterday's close
+    assert cp.evaluate(6529.0, 6490.0, 6490.0, 6528.0)["engulfing"] is False                 # closed below yesterday's open
+
+
+def test_the_engulfing_rule_agrees_with_an_independent_definition_on_random_candles():
+    """Property check: an engulfing is a green candle whose body covers yesterday's body, after a red candle or a doji;
+    harami / engulfing / piercing never fire together."""
+    import random
+    rng = random.Random(2026)
+    hits = 0
+    for _ in range(20000):
+        base = rng.uniform(50, 3000)
+        def candle():
+            o = base * (1 + rng.uniform(-0.03, 0.03))
+            c = o * (1 + rng.uniform(-0.03, 0.03)) if rng.random() > 0.15 else o + rng.uniform(-0.0005, 0.0005) * o
+            h = max(o, c) * (1 + rng.uniform(0.0, 0.02))
+            l = min(o, c) * (1 - rng.uniform(0.0, 0.02))
+            return round(o, 2), round(h, 2), round(l, 2), round(c, 2)
+        po, ph, pl, pc = candle()
+        to, th, tl, tc = candle()
+        got = cp.evaluate(po, pc, to, tc, ph, pl)
+        prev_red = pc < po
+        prev_doji = ph > pl and abs(pc - po) <= 0.10 * (ph - pl)
+        want = tc > to and (prev_red or prev_doji) and to <= min(po, pc) and tc >= max(po, pc)
+        assert got["engulfing"] == want, (po, ph, pl, pc, to, tc)
+        assert sum(bool(v) for v in got.values()) <= 1, (got, po, pc, to, tc)
+        hits += want
+    assert hits > 200                                                                           # the sample really exercises it
+
+
+def test_the_record_passes_yesterdays_range_so_a_doji_is_recognised():
     f = _ohlc([("2026-12-09", 1126.2, 1138.8, 1125.6, 1132.5), ("2026-12-10", 1130.0, 1142.9, 1127.0, 1130.5),
                ("2026-12-11", 1124.0, 1141.0, 1119.2, 1141.0)])
     r = BullishCandleFetcher.build_record(1, "SBIN", f, date(2026, 12, 11), "NSE MCP")
     assert r["engulfing"] is True and r["prev_open"] == 1130.0 and r["prev_close"] == 1130.5
-    two = BullishCandleFetcher.build_record(2, "SBIN", f.tail(2), date(2026, 12, 11), "NSE MCP")      # only two candles: strict rule
-    assert two["engulfing"] is False
+    assert r["harami"] is False and r["piercing"] is False
 
 
 def test_enrichment_asks_the_mcp_again_for_skipped_symbols_and_fills_gaps_from_nse_quote_and_candles():
