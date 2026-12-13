@@ -15242,13 +15242,15 @@ def _es_cards(rows: list, gtt_amt: float, dark: bool) -> None:
         return f"<td style='{c};font-weight:700;padding:3px 8px;border:1px solid {cell_bdr};'>{z}</td>"
 
     def card(title: str, title_c: str, border: str, head: list, body: list, extra_zone: bool = False) -> str:
+        """body rows: (metric, ETF code, current price, zone text, units); the Current Price column follows the ETF Code."""
         th = "".join(f"<th style='background:#2fe025;color:#111;padding:3px 8px;border:1px solid {border};text-align:left;'>{h}</th>"
                      for h in head)
         trs = ""
-        for rank, (metric, code, z, units) in enumerate(body, start=1):
+        for rank, (metric, code, price, z, units) in enumerate(body, start=1):
             trs += (f"<tr><td style='padding:3px 8px;border:1px solid {cell_bdr};font-weight:700;'>#{rank}</td>"
                     f"<td style='padding:3px 8px;border:1px solid {cell_bdr};text-align:right;'>{metric}</td>"
                     f"<td style='padding:3px 8px;border:1px solid {cell_bdr};font-weight:600;'>{code}</td>"
+                    f"<td style='padding:3px 8px;border:1px solid {cell_bdr};text-align:right;'>{price}</td>"
                     f"{zone_cell(z) if extra_zone else ''}"
                     f"<td style='padding:3px 8px;border:1px solid {cell_bdr};text-align:right;'>{units if units is not None else '—'}</td></tr>")
         if not body:
@@ -15258,18 +15260,19 @@ def _es_cards(rows: list, gtt_amt: float, dark: bool) -> None:
                 f"<table style='border-collapse:collapse;width:100%;'><tr>{th}</tr>{trs}</table></div>")
 
     code = lambda r: f"NSE:{r['symbol']}"
+    price = lambda r: f"{r['cmp']:.2f}" if r.get("cmp") is not None else "—"
     c1, c2, c3 = st.columns(3)
     with c1:
-        st.markdown(card("Today Buy", "#d4002a", "#e4002b", ["Rank", "% from 20 DMA", "ETF Code", "Units"],
-                         [(f"{r['pct_vs_dma20']:.2f}", code(r), "", r.get("units")) for r in lists["by_dma20"]]),
+        st.markdown(card("Today Buy", "#d4002a", "#e4002b", ["Rank", "% from 20 DMA", "ETF Code", "Current Price", "Units"],
+                         [(f"{r['pct_vs_dma20']:.2f}", code(r), price(r), "", r.get("units")) for r in lists["by_dma20"]]),
                     unsafe_allow_html=True)
     with c2:
-        st.markdown(card("Today Buy (SRTV)", "#d4002a", "#e4002b", ["Rank", "SRTV", "ETF Code", "GTT OUTPUT", "Units"],
-                         [(f"{r['srtv']:.4f}", code(r), r["gtt_output"], r.get("units")) for r in lists["by_srtv"]], True),
+        st.markdown(card("Today Buy (SRTV)", "#d4002a", "#e4002b", ["Rank", "SRTV", "ETF Code", "Current Price", "GTT OUTPUT", "Units"],
+                         [(f"{r['srtv']:.4f}", code(r), price(r), r["gtt_output"], r.get("units")) for r in lists["by_srtv"]], True),
                     unsafe_allow_html=True)
     with c3:
-        st.markdown(card("Today Buy (52 Week Low)", "#4a8f2a", "#2fe025", ["Rank", "% from 52 Week Low", "ETF Code", "Units"],
-                         [(f"{r['pct_vs_low']:.2f}", code(r), "", r.get("units")) for r in lists["by_low52"]]),
+        st.markdown(card("Today Buy (52 Week Low)", "#4a8f2a", "#2fe025", ["Rank", "% from 52 Week Low", "ETF Code", "Current Price", "Units"],
+                         [(f"{r['pct_vs_low']:.2f}", code(r), price(r), "", r.get("units")) for r in lists["by_low52"]]),
                     unsafe_allow_html=True)
 
 

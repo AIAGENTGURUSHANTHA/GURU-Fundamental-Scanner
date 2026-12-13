@@ -86,6 +86,16 @@ def test_the_table_has_the_sheets_columns_and_the_today_buy_lists_show_the_sheet
     for code in ("NSE:SILVERBEES", "NSE:METALIETF", "NSE:MAHKTECH", "NSE:MON100", "NSE:MONQ50", "NSE:GOLDBEES", "NSE:CPSEETF", "NSE:INFRAIETF"):
         assert code in cards, code
     assert "0.7194" in cards and "Stock in green zone" in cards and "Stock in red zone" in cards and "-3.87" in cards and "4.64" in cards
+    # every Today Buy table has a Current Price column right after the ETF Code, holding that ETF's CMP
+    import re
+    for html in (m.value for m in at.markdown if "Today Buy" in m.value and "<table" in m.value):
+        heads = re.findall(r"<th[^>]*>(.*?)</th>", html)
+        assert heads[heads.index("ETF Code") + 1] == "Current Price", heads
+    tables = [m.value for m in at.markdown if "Today Buy" in m.value and "<table" in m.value]
+    row1 = re.findall(r"<td[^>]*>(.*?)</td>", tables[0].split("</tr>")[1])                              # first ETF of the first table
+    assert row1[:4] == ["#1", "-3.87", "NSE:SILVERBEES", "144.66"], row1                                # rank, %, code, CMP
+    row_srtv = re.findall(r"<td[^>]*>(.*?)</td>", tables[1].split("</tr>")[1])
+    assert row_srtv[:5] == ["#1", "0.7194", "NSE:SILVERBEES", "144.66", "Stock in green zone"], row_srtv
     # the Today Buy lists come out in the sheet's order
     assert cards.index("NSE:SILVERBEES") < cards.index("NSE:METALIETF") < cards.index("NSE:MAHKTECH")
     green = [d for d in _tables(at)][1]
