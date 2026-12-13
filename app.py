@@ -11146,9 +11146,7 @@ def _save_etf_magic_sip_scan(user_phone: str, scan_name: str, results: list) -> 
 
 def _do_etf_magic_sip_fetch(records: list, scan_name: str,
                             save_to_history: bool = True) -> None:
-    import math
-
-    from src.data.etf_magic_sip import calculate_srtv, sort_etf_magic_sip_rows
+    from src.data.etf_magic_sip import build_result_rows
     from src.scrapers.etf_magic_sip_fetcher import ETFMagicSIPFetcher
 
     symbols = [str(record["symbol"]).strip().upper() for record in records]
@@ -11206,75 +11204,7 @@ def _do_etf_magic_sip_fetch(records: list, scan_name: str,
         nse_prices = {}
         st.warning(f"Could not load live NSE quotes: {exc}")
 
-    results = []
-    for symbol in symbols:
-        source_row = records_by_symbol[symbol]
-        history_row = fetched[symbol]
-        quote = nse_prices.get(symbol) or {}
-        history_close = history_row.get("history_close")
-        try:
-            quote_price = float(quote.get("price"))
-            nse_price = (
-                round(quote_price, 2)
-                if math.isfinite(quote_price) and quote_price > 0
-                else None
-            )
-        except (TypeError, ValueError):
-            nse_price = None
-        try:
-            current_price = float(nse_price or history_close)
-            current_price = (
-                round(current_price, 2)
-                if math.isfinite(current_price) and current_price > 0
-                else None
-            )
-        except (TypeError, ValueError):
-            current_price = None
-        try:
-            prev_close = float(quote.get("prev_close") or history_row.get("history_prev_close"))
-            prev_close = (
-                round(prev_close, 2)
-                if math.isfinite(prev_close) and prev_close > 0
-                else None
-            )
-        except (TypeError, ValueError):
-            prev_close = None
-        errors = []
-        if history_row.get("error"):
-            errors.append(history_row["error"])
-        if current_price is None:
-            errors.append("No current NSE price or historical close is available.")
-
-        pct_change = (
-            round((current_price - prev_close) / prev_close * 100, 2)
-            if current_price is not None and prev_close is not None and prev_close > 0
-            else None
-        )
-        srtv = calculate_srtv(current_price, history_row.get("dma124"))
-        results.append({
-            "number": source_row.get("number") or len(results) + 1,
-            "symbol": symbol,
-            "company_code": (
-                str(source_row.get("company_code") or "").strip()
-                or history_row.get("company_code", "")
-            ),
-            "current_price": current_price,
-            "prev_close": prev_close,
-            "pct_prev_close_change": pct_change,
-            "dma124": history_row.get("dma124"),
-            "srtv": srtv,
-            "monthly_investment": float(source_row.get("monthly_investment") or 0),
-            "ref_date": history_row.get("ref_date", ""),
-            "history_source": history_row.get("history_source", ""),
-            "price_source": (
-                "NSE quote" if nse_price is not None
-                else history_row.get("history_source", "Unavailable")
-            ),
-            "nse_live_time": quote.get("time", ""),
-            "error": "; ".join(errors) or None,
-        })
-
-    results = sort_etf_magic_sip_rows(results)
+    results = build_result_rows(symbols, records_by_symbol, fetched, nse_prices)
     st.session_state.etf_magic_sip_data = results
     st.session_state.etf_magic_sip_last_fetched_at = _now_ist()
     st.session_state.etf_magic_sip_active_scan_name = scan_name
@@ -11303,6 +11233,12 @@ def _render_etf_magic_sip_tab() -> None:
         _load_etf_magic_sip_session,
         "etf_magic_sip",
     )
+    # A scan the old nightly job saved has the raw fetcher fields only (no price / SRTV): rebuild it once, right away.
+    if (st.session_state.get("etf_magic_sip_data") and not st.session_state.get("etf_magic_sip_healed")
+            and not st.session_state.get("etf_magic_sip_do_refresh")):
+        st.session_state["etf_magic_sip_healed"] = True
+        if any("srtv" not in r or "current_price" not in r for r in st.session_state["etf_magic_sip_data"]):
+            st.session_state["etf_magic_sip_do_refresh"] = True
     st.markdown(
         "Scan your ETF watchlist against its 124-session average. "
         "SRTV is current price ÷ 124 DMA; lower values appear first."

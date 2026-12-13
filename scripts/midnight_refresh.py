@@ -153,6 +153,16 @@ class _SharedMirrorDB:
 
 # ── Generic fetcher helper ────────────────────────────────────────────────────
 
+def _layout_regressed(old_rows, new_rows) -> list:
+    """Fields every good OLD row had that the good NEW rows lack. A refresh that loses fields has changed the saved layout (the
+    ETF magic SIP job once saved raw fetcher output: no price, no SRTV), and would overwrite a working scan with a broken one."""
+    old_ok = [r for r in old_rows or [] if isinstance(r, dict) and not r.get("error")]
+    new_ok = [r for r in new_rows or [] if isinstance(r, dict) and not r.get("error")]
+    if not old_ok or not new_ok:
+        return []
+    return sorted(set.intersection(*(set(r) for r in old_ok)) - set.intersection(*(set(r) for r in new_ok)))
+
+
 def _refresh_simple_fetcher(db, user_phone: str, scan_type: str,
                              fetch_fn, log, label: str,
                              workers: int = 10) -> None:
@@ -197,6 +207,10 @@ def _refresh_simple_fetcher(db, user_phone: str, scan_type: str,
         list(ex.map(_fetch, enumerate(symbols)))
 
     final = [r for r in results if r is not None]
+    lost = _layout_regressed(old_results, final)
+    if lost:
+        log.error(f"[{label}] NOT saved: the refreshed rows lack fields the saved scan has ({lost}) - keeping the saved scan")
+        return
     db.save_scan_session(user_phone, scan_name, final, scan_type=scan_type)
     ok = sum(1 for r in final if not r.get("error"))
     log.info(f"[{label}] Saved {ok}/{len(final)} symbols OK")
@@ -840,9 +854,64 @@ def _refresh_etf_dma(db, user_phone: str, log, scan_type: str = "etf_dma", label
 
 
 def _refresh_etf_magic_sip(db, user_phone: str, log) -> None:
+    """Re-scan the saved ETF magic SIP list and save it in the SAME row layout the page shows (number, current price, previous
+    close, % change, 124 DMA, SRTV ...). The generic refresh used to save the fetcher's raw output (no price, no SRTV), so every
+    night turned a good scan into a table full of "None" and an unadjusted 124 DMA (PSUBANK 197.75 instead of ~86)."""
+    from src.data import last_session
+    from src.data import nse_mcp
+    from src.data.etf_magic_sip import build_result_rows
     from src.scrapers.etf_magic_sip_fetcher import ETFMagicSIPFetcher
-    _refresh_simple_fetcher(db, user_phone, "etf_magic_sip",
-                             ETFMagicSIPFetcher().fetch, log, "ETF-Magic-SIP", workers=10)
+
+    sessions = db.get_scan_sessions(user_phone, limit=1, scan_type="etf_magic_sip")
+    if not sessions:
+        log.info("[ETF-Magic-SIP] No saved scan — skipping")
+        return
+    scan_name = sessions[0]["scan_name"]
+    old_rows = [r for r in json.loads(sessions[0]["results_json"]) if isinstance(r, dict) and r.get("symbol")]
+    symbols = list(dict.fromkeys(str(r["symbol"]).strip().upper() for r in old_rows))
+    if not symbols:
+        log.info("[ETF-Magic-SIP] No valid symbols in saved scan — skipping")
+        return
+    sources = {str(r["symbol"]).strip().upper(): r for r in old_rows}        # keeps number, company code, monthly amounts
+    ref = _get_ref_date()
+    log.info(f"[ETF-Magic-SIP] Refreshing {len(symbols)} symbols...")
+
+    try:                                                   # the official history of every ETF in ONE MCP session (as the page does)
+        official = nse_mcp.fetch_history_ohlc(symbols, ref, days=300)
+    except Exception:
+        official = {}
+    fetcher = ETFMagicSIPFetcher()
+    histories: dict = {}
+
+    def _one(sym: str) -> None:
+        try:
+            histories[sym] = fetcher.fetch(sym, ref, str(sources[sym].get("company_code") or ""), official.get(sym))
+        except Exception as exc:
+            histories[sym] = {"symbol": sym, "dma124": None, "error": f"History fetch failed: {str(exc)[:150]}"}
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        list(ex.map(_one, symbols))
+
+    quotes: dict = {}                                      # NSE's official last-session close, like the page's price layer
+    try:
+        last_session.prefetch(symbols)
+        for sym in symbols:
+            bar = last_session.get_bar(sym)
+            if bar and bar.get("close"):
+                quotes[sym] = {"price": bar["close"], "prev_close": bar.get("prev_close"),
+                               "time": datetime.fromisoformat(str(bar["date"])[:10]).strftime("%d-%b-%Y") + " 15:30:00"}
+    except Exception as exc:
+        log.warning(f"[ETF-Magic-SIP] official closes unavailable ({exc}) - the history close is used")
+
+    rows = build_result_rows(symbols, sources, histories, quotes)
+    lost = _layout_regressed([r for r in old_rows if "srtv" in r], rows)           # an old-format scan has nothing to compare with
+    if lost:
+        log.error(f"[ETF-Magic-SIP] NOT saved: the refreshed rows lack fields the saved scan has ({lost}) - keeping the saved scan")
+        return
+    db.save_scan_session(user_phone, scan_name, rows, scan_type="etf_magic_sip")
+    ok = sum(1 for r in rows if not r.get("error"))
+    log.info(f"[ETF-Magic-SIP] Saved {ok}/{len(rows)} symbols OK")
+    _log_freshness(log, "ETF-Magic-SIP", rows)
 
 
 # ── Technical analysis sections ───────────────────────────────────────────────

@@ -163,3 +163,52 @@ def srtv_text_style(value: Any) -> str:
     if ratio > 1.20:
         return "color: #dc2626; font-weight: 700"
     return ""
+
+
+def build_result_rows(symbols: list[str], source_rows: dict[str, dict[str, Any]], histories: dict[str, dict[str, Any]],
+                      quotes: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """The ETF magic SIP table's rows - ONE implementation for the page and the nightly refresh.
+
+    source_rows[symbol]  what the user gave (number, company_code, monthly_investment)
+    histories[symbol]    ETFMagicSIPFetcher.fetch() output (dma124, history_close, ...)
+    quotes[symbol]       NSE price record {"price", "prev_close", "time"} or {} (the history close is used then)
+    """
+    results: list[dict[str, Any]] = []
+    for symbol in symbols:
+        source_row = source_rows.get(symbol) or {}
+        history_row = histories.get(symbol) or {}
+        quote = quotes.get(symbol) or {}
+
+        def _price(value: Any) -> float | None:
+            try:
+                x = float(value)
+            except (TypeError, ValueError):
+                return None
+            return round(x, 2) if math.isfinite(x) and x > 0 else None
+        nse_price = _price(quote.get("price"))
+        current_price = _price(nse_price or history_row.get("history_close"))
+        prev_close = _price(quote.get("prev_close") or history_row.get("history_prev_close"))
+        errors = []
+        if history_row.get("error"):
+            errors.append(history_row["error"])
+        if current_price is None:
+            errors.append("No current NSE price or historical close is available.")
+        pct_change = (round((current_price - prev_close) / prev_close * 100, 2)
+                      if current_price is not None and prev_close is not None else None)
+        results.append({
+            "number": source_row.get("number") or len(results) + 1,
+            "symbol": symbol,
+            "company_code": (str(source_row.get("company_code") or "").strip() or history_row.get("company_code", "")),
+            "current_price": current_price,
+            "prev_close": prev_close,
+            "pct_prev_close_change": pct_change,
+            "dma124": history_row.get("dma124"),
+            "srtv": calculate_srtv(current_price, history_row.get("dma124")),
+            "monthly_investment": float(source_row.get("monthly_investment") or 0),
+            "ref_date": history_row.get("ref_date", ""),
+            "history_source": history_row.get("history_source", ""),
+            "price_source": "NSE quote" if nse_price is not None else history_row.get("history_source", "Unavailable"),
+            "nse_live_time": quote.get("time", ""),
+            "error": "; ".join(errors) or None,
+        })
+    return sort_etf_magic_sip_rows(results)
