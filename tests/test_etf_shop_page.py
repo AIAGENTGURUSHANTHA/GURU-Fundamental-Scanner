@@ -46,7 +46,7 @@ def _tables(at):
 
 
 SHEET_COLUMNS = ["#", "ETF NSE Code", "Underlying Asset", "CMP", "20 DMA", "CMP-20 DMA", "% Change 20 DMA Vs CMP", "52 WEEK HIGH",
-                 "52 WEEK HIGH DATE", "52 WEEK LOW", "52 WEEK LOW DATE", "Zone", "124 DMA", "SRTV", "CMP - 52 WEEK LOW",
+                 "52 WEEK HIGH DATE", "52 WEEK LOW", "52 WEEK LOW DATE", "Zone", "124 DMA", "SRTV", "124 DMA Sessions", "CMP - 52 WEEK LOW",
                  "% Change 52 Week Low Vs CMP", "GTT Amt (₹)", "Units", "Trading Day", "Source"]
 
 
@@ -172,6 +172,31 @@ def test_clear_keeps_the_page_empty_and_a_saved_scan_with_blanks_is_completed_on
     finally:
         F.fetch_many = real
         db.delete_scan_sessions_by_type(PHONE, SECTION)
+
+
+def test_a_young_etf_shows_its_srtv_and_the_page_says_how_many_sessions_it_is_based_on():
+    db, user = _env()
+    db.delete_scan_sessions_by_type(PHONE, SECTION)
+    F, real = _stub()
+    young_rows = None
+    from src.scrapers.etf_shop_fetcher import ETFShopFetcher as _F
+    inner = _F.fetch_many
+
+    def with_young(self, symbols, ref_date=None, **k):
+        rows = inner(self, symbols, ref_date)
+        for r in rows:
+            if r["symbol"] == "GOLDBEES":
+                r.update(dma124=100.0, dma124_sessions=88)
+        return rows
+    _F.fetch_many = with_young
+    try:
+        at = _run(user, section=SECTION)
+    finally:
+        _F.fetch_many = real
+    g = _tables(at)[0].set_index("ETF NSE Code")
+    assert g.loc["NSE:GOLDBEES", "SRTV"] == round(104.51 / 100.0, 4) and g.loc["NSE:GOLDBEES", "124 DMA Sessions"] == 88
+    assert g.loc["NSE:NIFTYBEES", "124 DMA Sessions"] == 124 or str(g.loc["NSE:NIFTYBEES", "124 DMA Sessions"]) in ("nan", "<NA>", "None")
+    assert any("fewer than 124 trading sessions" in c.value and "GOLDBEES 88" in c.value for c in at.caption)
 
 
 def test_holdings_book_exists_for_the_etf_shop():

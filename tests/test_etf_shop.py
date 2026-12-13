@@ -103,8 +103,9 @@ def test_the_record_uses_nses_52_week_figures_and_falls_back_to_the_history_wind
     c = ETFShopFetcher.build_etf_record(1, "ABC", df, ref, "NSE MCP", None)
     assert c["week52_low"] == b["week52_low"] and c["week52_low_date"] == b["week52_low_date"]
     assert ETFShopFetcher.build_etf_record(2, "GOLDBEES", df, ref, "NSE MCP", None)["underlying"] == "Nippon India ETF Gold BeES"
-    young = ETFShopFetcher.build_etf_record(3, "NEW", df.tail(60), ref, "NSE MCP", None)          # 60 sessions: 20 DMA yes, 124 DMA no
-    assert young["dma20"] is not None and young["dma124"] is None and young["error"] is None
+    young = ETFShopFetcher.build_etf_record(3, "NEW", df.tail(60), ref, "NSE MCP", None)          # 60 sessions: 20 DMA, and a 124 DMA over the 60 it has
+    assert young["dma20"] is not None and young["error"] is None
+    assert young["dma124_sessions"] == 60 and young["dma124"] == E.mean_up_to(df.tail(60)["Close"], 124)   # all 60 sessions, like the sheet
     few = ETFShopFetcher.build_etf_record(4, "TINY", df.tail(10), ref, "NSE MCP", None)
     assert few["error"] and ETFShopFetcher.build_etf_record(5, "NONE", None, ref, "", None)["error"]
 
@@ -206,6 +207,72 @@ def test_the_shared_table_helpers_understand_the_etf_nse_code_column():
     df = pd.DataFrame({"#": [1], "ETF NSE Code": ["NSE:GOLDBEES"], "Underlying Asset": ["Gold"], "CMP": [104.5]})
     assert stock_links.symbol_column(df, {}) == "ETF NSE Code"
     assert table_pinning._pin_count(list(df.columns)) == 4                                        # # + code + asset + CMP stay in view
+
+
+def test_a_young_etf_gets_the_average_of_all_its_sessions_like_the_sheets_query_limit_124():
+    """=AVERAGE(QUERY(SORT(GOOGLEFINANCE(...)),"select Col2 limit 124")) averages whatever rows exist, up to 124."""
+    young = [100.0 + i for i in range(88)]                         # INSUREIETF: 88 sessions
+    assert E.mean_of_last(young, 124) is None                       # the strict version (ETF magic SIP) has no value yet
+    assert E.mean_up_to(young, 124) == round(sum(young) / 88, 2)
+    full = [100.0 + (i % 9) for i in range(200)]
+    assert E.mean_up_to(full, 124) == E.mean_of_last(full, 124)     # with 124+ sessions both are the same number
+    assert E.mean_up_to([1.0] * 10, 124) is None                    # below 20 sessions: nothing meaningful
+    idx = pd.bdate_range("2026-08-03", periods=88)
+    df = pd.DataFrame({"Open": young, "High": [x + 1 for x in young], "Low": [x - 1 for x in young], "Close": young}, index=idx)
+    r = ETFShopFetcher.build_etf_record(1, "INSUREIETF", df, idx[-1].date(), "NSE MCP", None)
+    assert r["dma124"] == round(sum(young) / 88, 2) and r["dma124_sessions"] == 88
+    assert E.derive(r)["srtv"] == round(r["cmp"] / r["dma124"], 4)
+    # no official 52-week figures: a young ETF's whole listing history (complete NSE data) is its 52-week range
+    assert r["week52_low"] == 99.0 and r["week52_high"] == 188.0 and r["w52_source"] == "NSE history"
+
+
+def test_when_the_mcp_is_down_an_etf_yahoo_only_half_knows_gets_its_history_from_nses_website():
+    """NIF100BEES / NIFTYIETF: Yahoo has 28 sessions, NSE has a year. The 124 DMA / SRTV / 52-week range were blank."""
+    from src.data import nse_mcp
+    idx_short = pd.bdate_range("2026-11-02", periods=28)
+    idx_full = pd.bdate_range(end=idx_short[-1], periods=271)
+    short = pd.DataFrame({"Open": 1.0, "High": 2.0, "Low": 0.5, "Close": 1.5}, index=idx_short)
+    full = pd.DataFrame({"Open": 280.0, "High": 285.0, "Low": 275.0, "Close": 280.0}, index=idx_full)
+    ref = idx_short[-1].date()
+    saved = (nse_mcp.mcp_eligible, ETFShopFetcher._mcp_history, ETFShopFetcher._yahoo_history, ETFShopFetcher._nse_website_history,
+             ETFShopFetcher._start_official)
+    asked = {}
+    nse_mcp.mcp_eligible = lambda r: False
+    ETFShopFetcher._start_official = staticmethod(lambda syms, r: None)
+    ETFShopFetcher._mcp_history = lambda self, syms, r, **k: {"MCPOK": full}                    # MCP answers for one ETF only
+    ETFShopFetcher._yahoo_history = staticmethod(lambda syms, r: {s: short for s in syms})
+    ETFShopFetcher._nse_website_history = classmethod(lambda cls, syms, r, **k: asked.setdefault("syms", list(syms)) and {s: full for s in syms})
+    try:
+        rows = ETFShopFetcher().fetch_many(["MCPOK", "NIF100BEES"], ref_date=ref)
+    finally:
+        (nse_mcp.mcp_eligible, ETFShopFetcher._mcp_history, ETFShopFetcher._yahoo_history, ETFShopFetcher._nse_website_history,
+         ETFShopFetcher._start_official) = saved
+    by = {r["symbol"]: r for r in rows}
+    assert asked["syms"] == ["NIF100BEES"]                                                       # not for the ETF the MCP answered
+    assert by["NIF100BEES"]["data_source"] == "NSE India" and by["NIF100BEES"]["dma124"] == 280.0 and by["NIF100BEES"]["bars"] == 271
+    assert by["MCPOK"]["data_source"] == "NSE MCP"
+
+
+def test_nses_website_history_is_one_row_per_session_and_split_repaired():
+    import types
+    import sys as _sys
+    raw = pd.DataFrame({"CH_TIMESTAMP": ["2026-06-03", "2026-06-04", "2026-06-04", "2026-06-05", "2026-07-17", "2026-07-20", "2026-07-21", "2026-07-22"],
+                        "CH_OPENING_PRICE": [830, 831, 831, 832, 84, 85, 84, 85], "CH_TRADE_HIGH_PRICE": [835, 836, 836, 837, 86, 86, 85, 86],
+                        "CH_TRADE_LOW_PRICE": [828, 829, 829, 830, 83, 84, 83, 84], "CH_CLOSING_PRICE": [830, 831, 831, 832, 84, 85, 84, 85],
+                        "CH_TOT_TRADED_QTY": [1] * 8})
+    fake = types.ModuleType("nsepython")
+    fake.equity_history = lambda sym, series, a, b: raw
+    saved = _sys.modules.get("nsepython")
+    _sys.modules["nsepython"] = fake
+    try:
+        df = ETFShopFetcher._nse_one("PSUBANK", date(2026, 7, 22))
+    finally:
+        if saved is not None:
+            _sys.modules["nsepython"] = saved
+        else:
+            del _sys.modules["nsepython"]
+    assert len(df) == 7 and df.index.is_unique                                                   # the repeated 4-Jun row is gone
+    assert df["Close"].max() < 100 and list(df.columns)[:4] == ["Open", "High", "Low", "Close"]   # the 10:1 split is removed
 
 
 if __name__ == "__main__":

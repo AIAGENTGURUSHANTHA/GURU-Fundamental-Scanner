@@ -15257,7 +15257,7 @@ def _es_table(rows: list, gtt_amt: float) -> "pd.DataFrame":
             "52 WEEK HIGH": d.get("week52_high"), "52 WEEK HIGH DATE": d.get("week52_high_date") or "—",
             "52 WEEK LOW": d.get("week52_low"), "52 WEEK LOW DATE": d.get("week52_low_date") or "—",
             "Zone": d.get("gtt_output") if not d.get("error") else "NO DATA",
-            "124 DMA": d.get("dma124"), "SRTV": d.get("srtv"),
+            "124 DMA": d.get("dma124"), "SRTV": d.get("srtv"), "124 DMA Sessions": d.get("dma124_sessions") or None,
             "CMP - 52 WEEK LOW": d.get("cmp_minus_low"), "% Change 52 Week Low Vs CMP": d.get("pct_vs_low"),
             "GTT Amt (₹)": d.get("gtt_amt"), "Units": d.get("units"),
             "Trading Day": d.get("ref_date") or "—", "Source": d.get("price_source") or d.get("data_source") or "—",
@@ -15366,7 +15366,8 @@ def _render_etf_shop_scanner() -> None:
     # A scan saved while NSE was erroring can have blanks: complete it once, straight away, so Refresh is never needed.
     if st.session_state.get(f"_restored_on_{prefix}_data") and not st.session_state.get(f"{prefix}_healed"):
         st.session_state[f"{prefix}_healed"] = True
-        if any(not r.get("error") and None in (r.get("cmp"), r.get("dma20"), r.get("week52_low"))
+        if any(not r.get("error") and (None in (r.get("cmp"), r.get("dma20"), r.get("week52_low"))
+                                       or "dma124_sessions" not in r)           # saved before young ETFs got a 124 DMA
                for r in st.session_state.get(f"{prefix}_data") or []):
             st.session_state[f"{prefix}_do_refresh"] = True
 
@@ -15529,6 +15530,16 @@ def _render_etf_shop_scanner() -> None:
             else:
                 st.info(f"⏸ Market closed ({datetime.now(IST).strftime('%d %b %Y, %I:%M %p IST')}). Prices are the official NSE close.")
 
+    young = [d for d in valid if d.get("dma124") is not None and 0 < (d.get("dma124_sessions") or 0) < 124]
+    if young:
+        st.caption(f"ℹ️ {len(young)} ETF(s) have fewer than 124 trading sessions ("
+                   + ", ".join(f"{d['symbol']} {d['dma124_sessions']}" for d in young[:8]) + ("…" if len(young) > 8 else "") +
+                   "): their 124 DMA — and so SRTV — is the average of all the sessions they have, as in the Google Sheet formula. "
+                   "See the '124 DMA Sessions' column.")
+    nodma = [d for d in valid if d.get("dma124") is None]
+    if nodma:
+        st.caption(f"⚠️ {len(nodma)} ETF(s) have no 124 DMA / SRTV because fewer than 20 sessions of NSE history could be loaded: "
+                   + ", ".join(d["symbol"] for d in nodma[:8]) + ("…" if len(nodma) > 8 else "") + ". Press Refresh to retry.")
     yahoo = [d for d in data if d.get("data_source") == "Yahoo Finance"]
     if yahoo:
         why = next((d["note"] for d in yahoo if d.get("note")), "")

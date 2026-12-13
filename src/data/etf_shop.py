@@ -73,6 +73,15 @@ def mean_of_last(closes: Any, n: int) -> Optional[float]:
     return round(sum(vals[-n:]) / n, 2)
 
 
+def mean_up_to(closes: Any, n: int, min_n: int = DMA_SHORT) -> Optional[float]:
+    """The sheet's AVERAGE(QUERY(... limit 124)): the mean of the last `n` closes, or of ALL of them when the ETF has fewer
+    than `n` sessions (a young ETF). None below `min_n` sessions. Identical to mean_of_last() whenever n sessions exist."""
+    vals = [x for x in (_num(c) for c in list(closes)) if x is not None]
+    if len(vals) < min_n:
+        return None
+    return round(sum(vals[-n:]) / min(n, len(vals)), 2)
+
+
 def zone_text(low_date: Optional[str], high_date: Optional[str]) -> str:
     """'Stock in green zone' when the 52-week low is more recent than the 52-week high, else 'Stock in red zone'."""
     if not low_date or not high_date:
