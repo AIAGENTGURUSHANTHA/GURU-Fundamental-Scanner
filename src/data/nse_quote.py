@@ -111,8 +111,19 @@ def preload(symbols: Iterable[str]) -> int:
     return len(got)
 
 
+_PRELOADED_REIT: Dict[str, dict] = {}   # the same for REIT / InvIT symbols (their own NSE series)
+
+
+def preload_reit(symbols: Iterable[str]) -> int:
+    """Fetch the official 52-week figures of REITs / InvITs once, patiently, for the REIT refresh (see preload())."""
+    got = fetch_official_52w_reit(symbols)
+    _PRELOADED_REIT.update(got)
+    return len(got)
+
+
 def clear_preload() -> None:
     _PRELOADED.clear()
+    _PRELOADED_REIT.clear()
 
 
 def fetch_official_52w_reit(symbols: Iterable[str]) -> Dict[str, dict]:

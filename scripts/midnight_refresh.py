@@ -317,6 +317,12 @@ def run_refresh(admin_phone: str = "", screener_user: str = "",
         _dsyms = [s for s in dict.fromkeys(_dsyms) if s]
         _n = nse_quote.preload(_dsyms)
         log.info(f"Official NSE 52-week figures preloaded: {_n}/{len(_dsyms)} symbols")
+        # ... and for the REIT / InvIT scan (their own NSE series): without this the REIT refresh asked the throttled quote API
+        # on its own, five symbols failed, and the 52-week high fell back to history figures (KRT 129.0 vs NSE's 129.07)
+        from src.data.reit_invit_tracker import SYMBOL_REGISTRY as _rg
+        _rsyms = [e["symbol"] for e in _rg]
+        _rn = nse_quote.preload_reit(_rsyms)
+        log.info(f"Official NSE REIT / InvIT 52-week figures preloaded: {_rn}/{len(_rsyms)} symbols")
     except Exception as exc:
         log.warning(f"Official 52-week preload failed ({exc})")
 
@@ -1281,6 +1287,13 @@ def _refresh_reit(db, user_phone: str, log) -> None:
     log.info(f"[REIT] Refreshing {len(symbols)} symbols via NSE quote API / NSE MCP...")
     ref_date = _get_ref_date()
     rows, failed, info = rit.fetch_symbols(symbols, ref_date=ref_date)
+    for pause in (20, 45):                        # NSE errors in bursts: ask again for the symbols that failed
+        if not failed:
+            break
+        log.info(f"[REIT] {len(failed)} symbol(s) failed ({failed}) - retrying in {pause}s")
+        _time.sleep(pause)
+        more, failed, _i = rit.fetch_symbols(failed, ref_date=ref_date)
+        rows = rows + more
     if failed:
         log.warning(f"[REIT] Failed to fetch: {failed}")
     # A symbol that failed tonight keeps its previous row instead of vanishing —

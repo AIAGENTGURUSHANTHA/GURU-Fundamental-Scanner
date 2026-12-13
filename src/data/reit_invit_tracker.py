@@ -209,6 +209,14 @@ def _official_52w_patient(sym: str, series_order, waits=(0, 3, 8, 15), sleep=Non
     import time as _t
     sleep = sleep or _t.sleep
     getter = getter or _get_nse_52w
+    try:                                              # the nightly job fetches every REIT's figures once, calmly, up front
+        from src.data import nse_quote as _nq
+        pre = _nq._PRELOADED_REIT.get(sym.strip().upper())
+        if pre:
+            return {"wk_high": pre["week52_high"], "wk_high_d": date.fromisoformat(pre["week52_high_date"]),
+                    "wk_low": pre["week52_low"], "wk_low_d": date.fromisoformat(pre["week52_low_date"])}
+    except Exception:
+        pass
     for wait in waits:
         if wait:
             sleep(wait)

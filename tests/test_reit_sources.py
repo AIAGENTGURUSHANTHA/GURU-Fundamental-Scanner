@@ -229,6 +229,63 @@ def test_the_reit_52_week_figures_ask_nse_again_before_falling_back_to_history()
     assert rit._official_52w_patient("X", ["RR"], sleep=lambda s: None, getter=lambda s, r: partial) is None
 
 
+def test_preloaded_official_reit_figures_are_used_without_asking_nse_again():
+    """The nightly job fetches every REIT's official 52-week figures once up front (like the Darvas scans)."""
+    from src.data import nse_quote
+    nse_quote._PRELOADED_REIT["KRT"] = {"week52_high": 129.07, "week52_high_date": "2025-12-12",
+                                        "week52_low": 107.8, "week52_low_date": "2026-03-23"}
+    try:
+        got = rit._official_52w_patient("krt", ["RR", "IV"], sleep=lambda s: (_ for _ in ()).throw(AssertionError("must not wait")),
+                                        getter=lambda s, r: (_ for _ in ()).throw(AssertionError("must not call NSE")))
+        assert got == {"wk_high": 129.07, "wk_high_d": date(2025, 12, 12), "wk_low": 107.8, "wk_low_d": date(2026, 3, 23)}
+    finally:
+        nse_quote.clear_preload()
+    assert "KRT" not in nse_quote._PRELOADED_REIT                                  # the end of the run forgets them
+
+
+def test_preload_reit_stores_what_nse_answered(monkeypatch=None):
+    from src.data import nse_quote
+    saved = nse_quote.fetch_official_52w_reit
+    nse_quote.fetch_official_52w_reit = lambda syms: {"KRT": {"week52_high": 1.0}, "NHIT": {"week52_high": 2.0}}
+    try:
+        assert nse_quote.preload_reit(["KRT", "NHIT", "ZZZ"]) == 2 and set(nse_quote._PRELOADED_REIT) == {"KRT", "NHIT"}
+    finally:
+        nse_quote.fetch_official_52w_reit = saved
+        nse_quote.clear_preload()
+
+
+def test_the_nightly_reit_refresh_asks_again_for_symbols_that_failed_before_keeping_old_rows():
+    import json
+    from src.data import reit_invit_tracker as rt
+    calls = []
+
+    def fake_fetch(symbols, ref_date=None, series_map=None):
+        calls.append(list(symbols))
+        if len(calls) == 1:                                   # first pass: KRT and NHIT fail, the rest answer
+            ok = [s for s in symbols if s not in ("KRT", "NHIT")]
+            return [{"Symbol": s, "Source": "NSE MCP + quote API", "Current Date": date(2026, 12, 11)} for s in ok], ["KRT", "NHIT"], "info"
+        return [{"Symbol": s, "Source": "NSE MCP + quote API", "Current Date": date(2026, 12, 11)} for s in symbols], [], "info"
+
+    class FakeDB:
+        saved = []
+        def get_scan_sessions(self, phone, limit=1, scan_type=""):
+            return [{"scan_name": "R", "results_json": json.dumps([{"Symbol": "KRT", "52W High": 129.0}])}]
+        def save_scan_session(self, phone, name, rows, scan_type=""): FakeDB.saved.append(rows)
+
+    class Log:
+        def info(self, m): pass
+        warning = info
+    sf, sl = rt.fetch_symbols, mr._time.sleep
+    rt.fetch_symbols, mr._time.sleep = fake_fetch, lambda s: None
+    try:
+        mr._refresh_reit(FakeDB(), "9", Log())
+    finally:
+        rt.fetch_symbols, mr._time.sleep = sf, sl
+    assert calls[1] == ["KRT", "NHIT"]                                              # only the failed ones are asked again
+    krt = next(r for r in FakeDB.saved[0] if r["Symbol"] == "KRT")
+    assert krt["Source"] == "NSE MCP + quote API" and "52W High" not in krt         # the fresh row, not the stale 129.0 one
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
