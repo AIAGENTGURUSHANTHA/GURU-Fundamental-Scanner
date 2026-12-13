@@ -87,6 +87,7 @@ def fetch_one(symbol: str, series_list=None) -> Optional[dict]:
                         "week52_high": round(hi, 2), "week52_high_date": hd,
                         "week52_low":  round(lo, 2), "week52_low_date":  ld,
                         "trade_date":  _iso(eq.get("lastUpdateTime")),
+                        "company_name": (eq.get("metaData") or {}).get("companyName") or None,
                     }
             except Exception:
                 continue

@@ -208,6 +208,39 @@ def test_enrichment_adds_the_nifty50_columns_from_the_same_sources_as_guru_magic
     assert seen["named"] == ["AAA", "CCC"] and a["company_name"] == "Aaa Ltd" and b["company_name"] == ""   # names: patterns only
 
 
+def test_enrichment_asks_the_mcp_again_for_skipped_symbols_and_fills_gaps_from_nse_quote_and_candles():
+    """A burst of MCP errors used to leave 52W / previous-week columns empty (BHARTIARTL, BAJFINANCE, TMPV)."""
+    from src.data import nse_quote
+    week = [("2026-12-03", 98, 101.5, 97, 100), ("2026-12-04", 100, 99, 95, 98), ("2026-12-07", 96, 99, 95, 97),
+            ("2026-12-08", 97, 100, 96, 99), ("2026-12-09", 90, 101, 89, 100), ("2026-12-10", 101, 105, 100, 104)]
+    frame = _ohlc(week + [("2026-12-11", 99, 110, 98, 108)])
+    recs = [BullishCandleFetcher.build_record(i, s, frame, date(2026, 12, 11), "NSE MCP") for i, s in enumerate(("AAA", "BBB", "CCC"), 1)]
+    good = {"ref_date": "2026-12-11", "week52_low": 80.0, "week52_low_date": "2026-12-02", "week52_high": 120.0,
+            "week52_high_date": "2026-06-01", "prev_week_high": 101.5, "prev_week_high_date": "2026-12-04", "prev_week_high_rounded": 102}
+    calls = []
+
+    def bundle(syms, day, official=None):               # AAA answers at once, BBB on the second ask, CCC never
+        calls.append(list(syms))
+        return {s: good for s in syms if s == "AAA" or (s == "BBB" and len(calls) >= 2)}
+
+    off = {"week52_low": 75.0, "week52_low_date": "2026-11-20", "week52_high": 130.0, "week52_high_date": "2026-05-01",
+           "trade_date": "2026-12-11", "company_name": "Gamma Limited"}
+    saved = (nse_mcp.fetch_darvas_bundle, nse_mcp.mcp_eligible, nse_quote.fetch_official_52w, cf.time.sleep)
+    nse_mcp.fetch_darvas_bundle, nse_mcp.mcp_eligible = bundle, (lambda ref: True)
+    nse_quote.fetch_official_52w = lambda syms, **k: {"CCC": off}
+    cf.time.sleep = lambda s: None
+    try:
+        BullishCandleFetcher()._enrich(recs, date(2026, 12, 11), {s: frame for s in ("AAA", "BBB", "CCC")})
+    finally:
+        (nse_mcp.fetch_darvas_bundle, nse_mcp.mcp_eligible, nse_quote.fetch_official_52w, cf.time.sleep) = saved
+    a, b, c = recs
+    assert calls[0] == ["AAA", "BBB", "CCC"] and calls[1] == ["BBB", "CCC"] and calls[2] == ["CCC"]   # only the skipped ones again
+    assert a["week52_low"] == 80.0 and b["week52_low"] == 80.0
+    assert (c["week52_low"], c["week52_high"], c["zone"]) == (75.0, 130.0, "🟢 Green")             # NSE quote API figures
+    assert c["prev_week_high"] is not None and c["prev_week_high_rounded"] is not None             # from the candles held
+    assert c["company_name"] == "Gamma Limited"                                                    # NSE's own name, no Yahoo
+
+
 def test_company_names_are_cached_and_fall_back_to_the_symbol():
     import yfinance
     cf._NAME_CACHE.clear()

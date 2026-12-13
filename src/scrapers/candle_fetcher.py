@@ -8,6 +8,7 @@ Source order (same philosophy as every other tab - NSE's own numbers first):
 "Today" is the latest completed session on or before the Reference Date; "yesterday" is the session before it
 (the Apps Script used the last two rows of GOOGLEFINANCE the same way).
 """
+import math
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
@@ -76,7 +77,7 @@ class BullishCandleFetcher:
                 if r["data_source"] == "Yahoo Finance":
                     r["note"] = f"NSE MCP did not answer ({mcp_error[:120]})"
         if enrich:
-            self._enrich(records, ref)
+            self._enrich(records, ref, frames)
         return records
 
     # ── NSE MCP candles, asked again when it errors in bursts ───────────────────────────────────
@@ -101,34 +102,72 @@ class BullishCandleFetcher:
         return out
 
     # ── NIFTY50-table columns: 52-week figures, zone, previous-week high, company name ─────────────
-    def _enrich(self, records: List[dict], ref: date) -> None:
+    def _enrich(self, records: List[dict], ref: date, frames: Optional[Dict[str, pd.DataFrame]] = None) -> None:
         ok = [r for r in records if not r.get("error")]
         if not ok:
             return
+        frames = frames or {}
         syms = [r["symbol"] for r in ok]
         bundle: Dict[str, dict] = {}
+        official: Dict[str, dict] = {}
         try:
             from src.data.nse_mcp import fetch_darvas_bundle, mcp_eligible, today_ist
             from src.data.nse_quote import fetch_official_52w
             if mcp_eligible(ref):                       # the MCP serves the latest completed session only
-                official = fetch_official_52w(syms)     # NSE's own published 52-week figures
-                bundle = fetch_darvas_bundle(syms, today_ist(), official=official)
+                official = fetch_official_52w(syms)     # NSE's own published 52-week figures (+ company name)
+                for n in range(3):                      # the MCP errors in bursts: ask again for the ones it skipped
+                    todo = [s for s in syms if s not in bundle]
+                    if not todo:
+                        break
+                    if n:
+                        time.sleep(3.0)
+                    bundle.update(fetch_darvas_bundle(todo, today_ist(), official=official))
         except Exception:
-            bundle = {}
+            pass
         for r in ok:
             b = bundle.get(r["symbol"])
-            if not b or b.get("ref_date") != r["ref_date"]:
-                continue                                 # a different session than the candles: leave the columns blank
-            for k in ("week52_low", "week52_low_date", "week52_high", "week52_high_date",
-                      "prev_week_high", "prev_week_high_date", "prev_week_high_rounded"):
-                r[k] = b.get(k)
+            if b and b.get("ref_date") == r["ref_date"]:
+                vals = {k: b.get(k) for k in ("week52_low", "week52_low_date", "week52_high", "week52_high_date",
+                                              "prev_week_high", "prev_week_high_date", "prev_week_high_rounded")}
+            else:                                        # the MCP never answered: build the same columns from what we hold
+                vals = self._fallback_columns(r, official.get(r["symbol"]), frames.get(r["symbol"]))
+            r.update(vals)
             hd, ld = r["week52_high_date"] or "", r["week52_low_date"] or ""
             r["zone"] = ("🟢 Green" if ld > hd else "🔴 Red") if (hd and ld) else "—"   # same rule as the Guru Magic tables
-        flagged = [r for r in ok if r["harami"] or r["engulfing"] or r["piercing"]]
-        if flagged:                                      # names only for the stocks that show a pattern (Yahoo is slow)
+        for r in ok:                                     # NSE's own company name (no Yahoo needed)
+            nm = (official.get(r["symbol"]) or {}).get("company_name")
+            if nm:
+                r["company_name"] = nm
+        flagged = [r for r in ok if (r["harami"] or r["engulfing"] or r["piercing"]) and not r["company_name"]]
+        if flagged:                                      # Yahoo only for flagged stocks NSE gave no name for (Yahoo is slow)
             names = self._company_names([r["symbol"] for r in flagged])
             for r in flagged:
                 r["company_name"] = names.get(r["symbol"], "")
+
+    @staticmethod
+    def _fallback_columns(rec: dict, off: Optional[dict], df: Optional[pd.DataFrame]) -> dict:
+        """52-week figures from NSE's quote API and the previous-week high from the candles already fetched."""
+        out = {"week52_low": None, "week52_low_date": None, "week52_high": None, "week52_high_date": None,
+               "prev_week_high": None, "prev_week_high_date": None, "prev_week_high_rounded": None}
+        if off and (not off.get("trade_date") or off["trade_date"] == rec.get("ref_date")):   # never mix two sessions
+            out.update({k: off.get(k) for k in ("week52_low", "week52_low_date", "week52_high", "week52_high_date")})
+        if df is not None and not df.empty and rec.get("ref_date"):
+            try:
+                from src.data.weeks import scan_week_bounds
+                mon, fri = scan_week_bounds(date.fromisoformat(rec["ref_date"]))
+                d = df.copy()
+                d.index = pd.to_datetime(d.index)
+                if getattr(d.index, "tz", None) is not None:
+                    d.index = d.index.tz_localize(None)
+                d = d[(d.index.date >= mon) & (d.index.date <= fri)].dropna(subset=["High"])
+                if not d.empty:
+                    hi = float(d["High"].max())
+                    out["prev_week_high"] = round(hi, 2)
+                    out["prev_week_high_date"] = str(d["High"].idxmax().date())
+                    out["prev_week_high_rounded"] = math.ceil(hi)
+            except Exception:
+                pass
+        return out
 
     @staticmethod
     def _company_names(symbols: List[str]) -> Dict[str, str]:
