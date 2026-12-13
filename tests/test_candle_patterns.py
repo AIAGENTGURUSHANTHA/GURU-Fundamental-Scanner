@@ -208,6 +208,28 @@ def test_enrichment_adds_the_nifty50_columns_from_the_same_sources_as_guru_magic
     assert seen["named"] == ["AAA", "CCC"] and a["company_name"] == "Aaa Ltd" and b["company_name"] == ""   # names: patterns only
 
 
+def test_a_doji_like_yesterday_that_the_chart_paints_red_still_counts_as_the_red_candle():
+    """SBIN 10-Dec-2026: open 1130.0, close 1130.5 (a +0.04% body) but below the day before (1132.5) -> red on the chart.
+    11-Dec: open 1124.0, close 1141.0 -> a Bullish Engulfing the strict open/close rule missed."""
+    assert cp.evaluate(1130.0, 1130.5, 1124.0, 1141.0)["engulfing"] is False                    # open/close only: green doji
+    assert cp.evaluate(1130.0, 1130.5, 1124.0, 1141.0, 1132.5)["engulfing"] is True            # with the close before it
+    assert cp.is_bearish(1130.0, 1130.5, 1132.5) and not cp.is_bearish(1130.0, 1130.5, 1129.0)
+    # a candle with a REAL green body is never red, even when it closed below the day before (ASIANPAINT, ULTRACEMCO)
+    assert not cp.is_bearish(2563.1, 2572.7, 2600.0)
+    assert cp.evaluate(2563.1, 2572.7, 2560.0, 2610.0, 2600.0)["engulfing"] is False
+    # a normal red candle is unchanged, with or without the extra close
+    assert cp.evaluate(100, 95, 94, 103, 99)["engulfing"] and cp.evaluate(100, 95, 94, 103)["engulfing"]
+
+
+def test_the_record_uses_the_close_before_yesterday_for_the_chart_colour():
+    f = _ohlc([("2026-12-09", 1126.2, 1138.8, 1125.6, 1132.5), ("2026-12-10", 1130.0, 1142.9, 1127.0, 1130.5),
+               ("2026-12-11", 1124.0, 1141.0, 1119.2, 1141.0)])
+    r = BullishCandleFetcher.build_record(1, "SBIN", f, date(2026, 12, 11), "NSE MCP")
+    assert r["engulfing"] is True and r["prev_open"] == 1130.0 and r["prev_close"] == 1130.5
+    two = BullishCandleFetcher.build_record(2, "SBIN", f.tail(2), date(2026, 12, 11), "NSE MCP")      # only two candles: strict rule
+    assert two["engulfing"] is False
+
+
 def test_enrichment_asks_the_mcp_again_for_skipped_symbols_and_fills_gaps_from_nse_quote_and_candles():
     """A burst of MCP errors used to leave 52W / previous-week columns empty (BHARTIARTL, BAJFINANCE, TMPV)."""
     from src.data import nse_quote

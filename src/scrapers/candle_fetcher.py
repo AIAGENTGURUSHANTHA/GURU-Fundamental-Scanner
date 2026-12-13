@@ -248,7 +248,8 @@ class BullishCandleFetcher:
             return {**base, "error": f"Fewer than {_MIN_SESSIONS} trading sessions on or before {ref}."}
         prev, today = d.iloc[-2], d.iloc[-1]
         po, pc, to, tc = (float(x) for x in (prev["Open"], prev["Close"], today["Open"], today["Close"]))
-        flags = cp.evaluate(po, pc, to, tc)
+        pp = float(d.iloc[-3]["Close"]) if len(d) >= 3 else None      # lets yesterday count as red the way the chart colours it
+        flags = cp.evaluate(po, pc, to, tc, pp)
         return {**base,
                 "ref_date": str(d.index[-1].date()), "prev_date": str(d.index[-2].date()),
                 "today_open": _round(to), "today_high": _round(today.get("High")), "today_low": _round(today.get("Low")),

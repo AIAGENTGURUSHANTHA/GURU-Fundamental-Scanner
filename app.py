@@ -14769,7 +14769,8 @@ _CANDLE_PAGES = {
         patterns=_BC_PATTERNS, holdings=_BC_HOLDINGS, fetcher=_bc_fetcher, noun="pattern", scan_title="Candle Scan",
         spinner="bullish candle patterns", sample_name="sample_candle_scan.csv", csv_all="candle_scan_all.csv",
         intro=("Finds NSE stocks showing a <b>Bullish Harami</b>, <b>Bullish Engulfing</b> or <b>Piercing Line</b> on the "
-               "latest completed session (today's candle against yesterday's). Enter symbols or upload your watchlist to scan."),
+               "latest completed session (today's candle against yesterday's). Yesterday counts as red when it closed below its open "
+               "or below the day before, as the chart colours it. Enter symbols or upload your watchlist to scan."),
         feed_note="Candles come from the official NSE data feed.",
         holdings_intro=("Track your bullish-candle positions — one holdings book per pattern. Add BUY entries and record "
                         "SELL transactions based on the scanner's lists."),
