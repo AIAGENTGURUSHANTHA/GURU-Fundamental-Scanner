@@ -14,6 +14,18 @@ from typing import Dict, Sequence
 
 _COUNT = re.compile(r"\s*\(\d+\)\s*$")
 _counters: Dict[str, int] = {}
+MIN_STREAMLIT = "1.55.0"        # st.tabs(key=...) exists from this version (requirements.txt pins it)
+SUPPORTED = True                # False when the running Streamlit is older: tabs then jump back to the first one on a rerun
+
+
+def keys_supported(tabs_fn=None) -> bool:
+    """Does this Streamlit's st.tabs accept a `key`?"""
+    import inspect
+    import streamlit as st
+    try:
+        return "key" in inspect.signature(tabs_fn or st.tabs).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 def reset_counters() -> None:
@@ -32,7 +44,9 @@ def install_stable_tabs() -> None:
     reset_counters()
     if getattr(st.tabs, "_stable_tabs_wrapper", False):
         return
+    global SUPPORTED
     inner = st.tabs
+    SUPPORTED = keys_supported(inner)
 
     def tabs_with_key(tabs, *args, **kwargs):
         if not kwargs.get("key"):

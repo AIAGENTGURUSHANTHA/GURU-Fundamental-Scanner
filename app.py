@@ -3731,6 +3731,10 @@ section[data-testid="stSidebar"] .stButton > button p {
             if st.button("⚙️ Admin Panel", use_container_width=True, type="primary", key="nav_admin"):
                 st.session_state.section = "admin"
                 st.rerun()
+            from src.ui import stable_tabs as _stabs
+            if not _stabs.SUPPORTED:
+                st.warning(f"Streamlit {st.__version__} is older than {_stabs.MIN_STREAMLIT}: a tab jumps back to the first one "
+                           "after some actions. Reboot the app so it installs the version in requirements.txt.")
 
         if st.button("🚪 Logout", use_container_width=True):
             _tok = st.query_params.get("_s", "")
@@ -11330,9 +11334,17 @@ def _render_etf_magic_sip_tab() -> None:
             )
         st.caption(
             "Use Number, Symbol, and Company Code columns. Existing company "
-            "codes are kept; NSE ISIN is used when the code is missing."
+            "codes are kept; NSE ISIN is used when the code is missing. "
+            "A newly chosen file is scanned automatically."
         )
-        if scan_file and uploaded_file is not None:
+        # A newly chosen file is scanned straight away (once per distinct file); the button scans the same file again.
+        _sig_key = "etf_magic_sip_uploaded_sig"
+        _sig = (uploaded_file.name, uploaded_file.size) if uploaded_file is not None else None
+        _new_upload = _sig is not None and st.session_state.get(_sig_key) != _sig
+        if _sig is None:
+            st.session_state.pop(_sig_key, None)
+        if uploaded_file is not None and (scan_file or _new_upload):
+            st.session_state[_sig_key] = _sig
             try:
                 scan_records = parse_etf_magic_sip_upload(uploaded_file)
                 st.session_state["_etf_magic_sip_pending_name"] = uploaded_file.name

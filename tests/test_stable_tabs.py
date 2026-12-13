@@ -51,6 +51,20 @@ def test_the_app_installs_it():
     assert "install_stable_tabs()" in src
 
 
+def test_the_running_streamlit_supports_keyed_tabs_and_requirements_pin_a_version_that_does():
+    """st.tabs(key=...) exists from Streamlit 1.55. Production once ran an older cached Streamlit, where the wrapper was
+    a silent no-op and every tab group jumped back to its first tab after a rerun (file chosen, scan finished)."""
+    import re
+    import streamlit as st
+    assert T.keys_supported(st.tabs) and T.keys_supported(lambda tabs, *, key=None: None)
+    assert not T.keys_supported(lambda tabs, *, width="stretch": None)
+    reqs = open(os.path.join(ROOT, "requirements.txt"), encoding="utf-8").read()
+    floor = re.search(r"^streamlit\s*>=\s*([\d.]+)", reqs, re.M).group(1)
+    assert tuple(int(x) for x in floor.split(".")) >= tuple(int(x) for x in T.MIN_STREAMLIT.split("."))
+    T.install_stable_tabs()
+    assert T.SUPPORTED is True
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
