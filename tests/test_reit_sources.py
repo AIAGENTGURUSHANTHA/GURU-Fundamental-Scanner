@@ -16,6 +16,9 @@ from src.data import reit_invit_tracker as rit
 import scripts.midnight_refresh as mr
 import scripts.verify_52w as v52
 
+_REAL_FROM_QUOTE = rit._official_from_nse_quote
+rit._official_from_nse_quote = lambda sym, series_order: None        # tests never reach the real NSE quote client
+
 SYM = "CAPINVIT"
 MCP = {"week52_low": 67.0, "week52_low_date": "2026-03-27", "week52_high": 81.98, "week52_high_date": "2026-12-03",
        "prev_close": 79.92, "current_price": 80.51, "prev_week_high": 80.94, "prev_week_high_date": "2026-12-07",
@@ -284,6 +287,32 @@ def test_the_nightly_reit_refresh_asks_again_for_symbols_that_failed_before_keep
     assert calls[1] == ["KRT", "NHIT"]                                              # only the failed ones are asked again
     krt = next(r for r in FakeDB.saved[0] if r["Symbol"] == "KRT")
     assert krt["Source"] == "NSE MCP + quote API" and "52W High" not in krt         # the fresh row, not the stale 129.0 one
+
+
+def test_the_sturdy_nse_quote_client_answers_in_this_modules_format_and_backs_up_the_modules_own_helper():
+    """KRT / BAGMANE / CAPINVIT / CUBEINVIT / NHIT have no Yahoo data, so when this module's own quote helper failed on the
+    nightly runner they failed too. The sturdier src/data/nse_quote client (what the nightly verification uses) now backs it up."""
+    from src.data import nse_quote
+    figures = {"week52_high": 129.07, "week52_high_date": "2025-12-12", "week52_low": 107.8, "week52_low_date": "2026-03-23",
+               "trade_date": "2026-12-11"}
+    saved = (nse_quote.fetch_one, rit._official_from_nse_quote, rit._get_nse_52w)
+    asked = []
+    nse_quote.fetch_one = lambda sym, series=None: asked.append((sym, series)) or figures
+    try:
+        got = _REAL_FROM_QUOTE("KRT", ["RR", "IV"])
+        assert got == {"wk_high": 129.07, "wk_high_d": date(2025, 12, 12), "wk_low": 107.8, "wk_low_d": date(2026, 3, 23),
+                       "trade_date": date(2026, 12, 11)}
+        assert asked[0] == ("KRT", ("RR", "IV", "IL"))                                  # the symbol's own series first, then the rest
+        # this module's own helper never answers; the sturdy client does, in the first round, so nobody waits
+        rit._get_nse_52w = lambda sym, ser: None
+        rit._official_from_nse_quote = _REAL_FROM_QUOTE
+        slept = []
+        off = rit._official_52w_patient("KRT", ["RR", "IV"], sleep=slept.append)
+        assert off and off["wk_high"] == 129.07 and off["wk_low_d"] == date(2026, 3, 23) and slept == []
+        nse_quote.fetch_one = lambda sym, series=None: None                              # neither answers: waits, then gives up
+        assert rit._official_52w_patient("KRT", ["RR"], sleep=slept.append) is None and slept == [3, 8, 15]
+    finally:
+        nse_quote.fetch_one, rit._official_from_nse_quote, rit._get_nse_52w = saved
 
 
 if __name__ == "__main__":

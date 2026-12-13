@@ -200,21 +200,38 @@ def load_nse_year() -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True)
 
 
-def _official_52w_patient(sym: str, series_order, waits=(0, 3, 8, 15), sleep=None, getter=None) -> dict | None:
-    """NSE's published 52-week figures for one REIT / InvIT, asking again when the quote API does not answer.
+def _official_from_nse_quote(sym: str, series_order) -> dict | None:
+    """NSE's published 52-week figures through src/data/nse_quote (the client the nightly preload and verification use:
+    cached sessions, longer timeouts), in this module's wk_* format. The nightly preload answers first."""
+    from src.data import nse_quote as _nq
+    off = _nq._PRELOADED_REIT.get(sym.strip().upper())
+    if not off:
+        series = tuple(series_order) + tuple(x for x in _nq._SERIES_REIT if x not in series_order)
+        off = _nq.fetch_one(sym, series)
+    if not off:
+        return None
+    return {"wk_high": off["week52_high"], "wk_high_d": date.fromisoformat(off["week52_high_date"]),
+            "wk_low": off["week52_low"], "wk_low_d": date.fromisoformat(off["week52_low_date"]),
+            "trade_date": date.fromisoformat(off["trade_date"]) if off.get("trade_date") else None}
 
-    The API throttles bursts (the nightly refresh runs many scans at once). Giving up after one try made the row fall back
-    to the figures rebuilt from daily bars, which differ by a few paise (KRT: 129.0 vs NSE's 129.07) and failed the nightly
-    52-week check. Returns None only when every attempt failed."""
+
+def _official_52w_patient(sym: str, series_order, waits=(0, 3, 8, 15), sleep=None, getter=None) -> dict | None:
+    """NSE's published 52-week figures for one REIT / InvIT, asking again when NSE does not answer.
+
+    The API throttles bursts and, on the nightly GitHub runner, this module's own quote helper failed for the REITs / InvITs
+    that Yahoo does not carry (KRT, BAGMANE, CAPINVIT, CUBEINVIT, NHIT) - leaving stale rows (KRT 129.0 vs NSE's 129.07).
+    So: the nightly preload first, then this module's helper, then the sturdier src/data/nse_quote client, with pauses between
+    rounds. Returns None only when every attempt failed."""
     import time as _t
     sleep = sleep or _t.sleep
     getter = getter or _get_nse_52w
-    try:                                              # the nightly job fetches every REIT's figures once, calmly, up front
-        from src.data import nse_quote as _nq
-        pre = _nq._PRELOADED_REIT.get(sym.strip().upper())
-        if pre:
-            return {"wk_high": pre["week52_high"], "wk_high_d": date.fromisoformat(pre["week52_high_date"]),
-                    "wk_low": pre["week52_low"], "wk_low_d": date.fromisoformat(pre["week52_low_date"])}
+
+    def usable(o):
+        return bool(o and o.get("wk_high") and o.get("wk_low") and o.get("wk_high_d") and o.get("wk_low_d"))
+    try:
+        pre = _official_from_nse_quote_preloaded(sym)
+        if usable(pre):
+            return pre
     except Exception:
         pass
     for wait in waits:
@@ -222,9 +239,24 @@ def _official_52w_patient(sym: str, series_order, waits=(0, 3, 8, 15), sleep=Non
             sleep(wait)
         for ser in series_order:
             off = getter(sym, ser)
-            if off and off.get("wk_high") and off.get("wk_low") and off.get("wk_high_d") and off.get("wk_low_d"):
+            if usable(off):
                 return off
+        try:
+            off = _official_from_nse_quote(sym, series_order) if getter is _get_nse_52w else None
+        except Exception:
+            off = None
+        if usable(off):
+            return off
     return None
+
+
+def _official_from_nse_quote_preloaded(sym: str) -> dict | None:
+    from src.data import nse_quote as _nq
+    off = _nq._PRELOADED_REIT.get(sym.strip().upper())
+    if not off:
+        return None
+    return {"wk_high": off["week52_high"], "wk_high_d": date.fromisoformat(off["week52_high_date"]),
+            "wk_low": off["week52_low"], "wk_low_d": date.fromisoformat(off["week52_low_date"])}
 
 
 # ---------------------------------------- NSE GetQuoteApi — 52W value + date
@@ -539,6 +571,9 @@ def _fetch_yfinance_bulk(symbols: list) -> dict:
 
 # ---------------------------------------------------------------- main fetch
 
+FAIL_REASONS: dict = {}          # {symbol: why the last fetch_symbols() could not get a row} - the nightly log prints it
+
+
 def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) -> tuple:
     """
     Scan REIT/InvIT symbols.
@@ -647,9 +682,19 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
             if _q52w:
                 break
 
-        # FALLBACK 1: official NSE MCP (GetQuoteApi unavailable for this symbol)
+        # FALLBACK 1: official NSE MCP (GetQuoteApi unavailable for this symbol) - with NSE's own 52-week figures when the
+        # sturdier client has them (history-rebuilt figures differ by a few paise)
         if not _q52w and _m_ok:
-            return _mcp_row()
+            return _mcp_row(_official_52w_patient(sym, series_order, waits=(0, 3)))
+
+        # FALLBACK 1b: NSE's official 52-week figures + the official last-session close (no MCP row for this symbol)
+        if not _q52w:
+            _alt = _official_52w_patient(sym, series_order, waits=(0, 3, 8))
+            _bar = _last_session.get_bar(sym)
+            if _alt and _bar and _bar.get("close"):
+                _q52w = {**_alt, "cur_price": round(float(_bar["close"]), 2),
+                         "prev_close": round(float(_bar["prev_close"]), 2) if _bar.get("prev_close") else None,
+                         "trade_date": _d(_bar.get("date"))}
 
         # FALLBACK 2: pre-fetched Yahoo Finance cache when NSE is unavailable
         if not _q52w and sym in _yf_cache:
@@ -716,8 +761,11 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
                     rows.append(result)
                 else:
                     failed.append(sym.strip().upper())
-            except Exception:
+                    FAIL_REASONS[sym.strip().upper()] = (f"no source answered (MCP row: {'yes' if _mcp.get(sym.strip().upper()) else 'no'}, "
+                                                         f"Yahoo cache: {'yes' if sym.strip().upper() in _yf_cache else 'no'})")
+            except Exception as exc:
                 failed.append(sym.strip().upper())
+                FAIL_REASONS[sym.strip().upper()] = f"{type(exc).__name__}: {str(exc)[:120]}"
 
     _day  = max((r["Current Date"] for r in rows if r.get("Current Date")), default=today)
     _mcpn = sum(1 for r in rows if r.get("Source") == "NSE MCP")

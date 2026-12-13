@@ -1296,6 +1296,8 @@ def _refresh_reit(db, user_phone: str, log) -> None:
         rows = rows + more
     if failed:
         log.warning(f"[REIT] Failed to fetch: {failed}")
+        for _s in failed:
+            log.warning(f"[REIT]   {_s}: {rit.FAIL_REASONS.get(_s, 'unknown')}")
     # A symbol that failed tonight keeps its previous row instead of vanishing —
     # saving only the survivors used to shrink the scan permanently.
     old_by_sym = {r.get("Symbol"): r for r in old_results if r.get("Symbol")}
