@@ -310,7 +310,7 @@ def run_refresh(admin_phone: str = "", screener_user: str = "",
     from src.data import nse_quote
     try:
         _dsyms = []
-        for _st in ("darvas", "darvas_nn50", "khazana", "gold_silver"):
+        for _st in ("darvas", "darvas_nn50", "khazana", "pom_banknifty", "gold_silver"):
             _ss = db.get_scan_sessions(phone, limit=1, scan_type=_st)
             if _ss:
                 _dsyms += [r.get("symbol") for r in json.loads(_ss[0]["results_json"]) if isinstance(r, dict)]
@@ -345,6 +345,7 @@ def run_refresh(admin_phone: str = "", screener_user: str = "",
         lambda: _refresh_darvas(_d, _p, _lg),
         lambda: _refresh_darvas(_d, _p, _lg, "darvas_nn50"),
         lambda: _refresh_darvas(_d, _p, _lg, "khazana"),
+        lambda: _refresh_darvas(_d, _p, _lg, "pom_banknifty"),
         lambda: _refresh_darvas(_d, _p, _lg, "gold_silver"),
         lambda: _refresh_bullish_candle(_d, _p, _lg),
         lambda: _refresh_heikin_ashi(_d, _p, _lg),

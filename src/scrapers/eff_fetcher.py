@@ -54,7 +54,7 @@ class EFFFetcher:
                 start=start_5y.strftime("%Y-%m-%d"),
                 end=end_dt.strftime("%Y-%m-%d"),
                 interval="1d",
-                auto_adjust=True,
+                auto_adjust=False,
             )
 
             if hist is None or hist.empty:

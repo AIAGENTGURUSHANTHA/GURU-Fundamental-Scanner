@@ -23,6 +23,7 @@ import yfinance as yf
 
 from src.data import last_session as _last_session
 from src.data.daily_dukaan_models import DailyDukaanData
+from src.data.price_adjust import repair_unadjusted
 
 # Keep < 40 so nsepython makes exactly 1 API call per symbol
 _HIST_DAYS = 35
@@ -89,6 +90,7 @@ class DailyDukaanFetcher:
             df["_date"] = pd.to_datetime(df["CH_TIMESTAMP"])
             df = df.set_index("_date").sort_index()
             df["Close"] = pd.to_numeric(df["CH_CLOSING_PRICE"], errors="coerce")
+            df = repair_unadjusted(df, ("Close",))[0]               # a split inside the 20 sessions would wreck the average
 
             company_name = self._get_company_name(sym)
             return self._calc(sym, company_name, df, ref_date, source="NSE India")
@@ -99,7 +101,7 @@ class DailyDukaanFetcher:
         """Fallback for ETFs: Yahoo Finance .NS mirrors NSE India data."""
         try:
             t    = yf.Ticker(f"{sym}.NS")
-            hist = t.history(period="35d", interval="1d", auto_adjust=True)
+            hist = t.history(period="35d", interval="1d", auto_adjust=False)
             if hist is None or hist.empty:
                 return None
             if hist.index.tz is not None:

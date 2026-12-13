@@ -2338,7 +2338,7 @@ def _fetch_tt_single(symbol: str, ref_date=None) -> dict:
         import yfinance as _yf
         t = _yf.Ticker(f"{symbol}.NS")
         # 1 year of data: covers 55D/20D windows + 52W High/Low for Zone
-        hist = t.history(period="1y", interval="1d", auto_adjust=True)
+        hist = t.history(period="1y", interval="1d", auto_adjust=False)
         if hist.empty:
             result["error"] = "No data from Yahoo Finance"
             return result
@@ -3684,7 +3684,7 @@ section[data-testid="stSidebar"] .stButton > button p {
         elif st.session_state.section == "khazana":
             user_phone = user["phone_number"]
             with st.expander("📂 My Saved Scans", expanded=True):
-                with st.expander("📦 GURU Peace Of Mind Scans", expanded=False):
+                with st.expander("📦 GURU POM NIFTY50 Scans", expanded=False):
                     kh_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="khazana")
                     if kh_sessions:
                         for s in kh_sessions:
@@ -3703,7 +3703,28 @@ section[data-testid="stSidebar"] .stButton > button p {
                                     _delete_saved_scan(s, user_phone, "khazana")
                                     st.rerun()
                     else:
-                        st.caption("No GURU Peace Of Mind scans saved yet.")
+                        st.caption("No GURU POM NIFTY50 scans saved yet.")
+
+                with st.expander("📦 GURU POM BANKNIFTY Scans", expanded=False):
+                    bn_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="pom_banknifty")
+                    if bn_sessions:
+                        for s in bn_sessions:
+                            icon  = "📁" if "." in s["scan_name"] else "📝"
+                            label = f"{icon} {s['scan_name'][:22]} ({s['symbol_count']})"
+                            ts    = _scan_ts(s)
+                            c_load, c_del = st.columns([5, 1])
+                            with c_load:
+                                if st.button(label, key=f"pom_banknifty_load_{s['id']}",
+                                             help=f"{s['scan_name']} — {ts}",
+                                             use_container_width=True):
+                                    _load_darvas_session(s, "pom_banknifty")
+                                    st.rerun()
+                            with c_del:
+                                if st.button("🗑", key=f"pom_banknifty_del_{s['id']}", help="Delete"):
+                                    _delete_saved_scan(s, user_phone, "pom_banknifty")
+                                    st.rerun()
+                    else:
+                        st.caption("No GURU POM BANKNIFTY scans saved yet.")
 
                 with st.expander("📦 Gold and Silver Scans", expanded=False):
                     gs_sessions = db.get_scan_sessions(user_phone, limit=15, scan_type="gold_silver")
@@ -3795,7 +3816,7 @@ section[data-testid="stSidebar"] .stButton > button p {
                 "etf_magic_sip_data",
                 "dma_data", "ema_data", "guru_data", "smc_data",
                 "stock_data", "valuation_data",
-                "tt_data", "darvas_data", "darvas_nn50_data", "khazana_data", "gold_silver_data", "reverse_db_data", "reit_data",
+                "tt_data", "darvas_data", "darvas_nn50_data", "khazana_data", "pom_banknifty_data", "gold_silver_data", "reverse_db_data", "reit_data",
                 "bullish_candle_data", "heikin_ashi_data", "etf_shop_data",
             ):
                 st.session_state.pop(_k, None)
@@ -9009,7 +9030,7 @@ def _fetch_base_price_single(symbol: str) -> dict:
     }
     try:
         t    = _yf.Ticker(f"{sym}.NS")
-        hist = t.history(period="7y", interval="1d", auto_adjust=True)
+        hist = t.history(period="7y", interval="1d", auto_adjust=False)
         if hist.empty:
             result["error"] = "No data from Yahoo Finance"
             return result
@@ -11137,6 +11158,13 @@ def _do_etf_magic_sip_fetch(records: list, scan_name: str,
     fetched: dict[str, dict] = {}
     progress = st.empty()
     progress.progress(0, text=f"Loading 124-day NSE history for {len(symbols)} ETF(s)…")
+    # The official NSE history of every ETF in ONE MCP session (split / bonus adjusted, one row per session): the very same
+    # data GURU ETF SHOP uses, so both tabs show the same 124 DMA. nsepython / Yahoo remain the per-symbol fallback.
+    try:
+        from src.data import nse_mcp as _mcp
+        official_hist = _mcp.fetch_history_ohlc(symbols, _today_ist(), days=300)
+    except Exception:
+        official_hist = {}
 
     with ThreadPoolExecutor(max_workers=min(8, max(1, len(symbols)))) as executor:
         futures = {
@@ -11145,6 +11173,7 @@ def _do_etf_magic_sip_fetch(records: list, scan_name: str,
                 symbol,
                 date.today(),
                 str(records_by_symbol[symbol].get("company_code") or ""),
+                official_hist.get(symbol),
             ): symbol
             for symbol in symbols
         }
@@ -12223,9 +12252,9 @@ def _do_darvas_fetch(symbols: list, scan_name: str, ref_date=None, prefix: str =
                 if ref_date is not None:
                     _hist = _t.history(start=str(_start_d),
                                        end=str(_ref_d + _td(days=1)),
-                                       interval="1d", auto_adjust=True)
+                                       interval="1d", auto_adjust=False)
                 else:
-                    _hist = _t.history(period="1y", interval="1d", auto_adjust=True)
+                    _hist = _t.history(period="1y", interval="1d", auto_adjust=False)
 
                 if _hist is None or _hist.empty:
                     rec["error"] = "No data from NSE/Yahoo Finance"
@@ -12484,7 +12513,7 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas", b
             for _sf in _missing_syms:
                 try:
                     _th = _yf_dh.Ticker(f"{_sf}.NS")
-                    _hh = _th.history(period="2d", interval="1d", auto_adjust=True)
+                    _hh = _th.history(period="2d", interval="1d", auto_adjust=False)
                     if _hh.index.tz is not None:
                         _hh.index = _hh.index.tz_localize(None)
                     _auto_prices[_sf] = float(_hh["Close"].iloc[-1]) if not _hh.empty else None
@@ -12650,13 +12679,14 @@ def _render_advanced_darvas_range(open_buy_rows: list, prefix: str = "darvas", b
 
 
 _TF_DEFAULTS = {"amount": 30000.0, "n": 12, "pct": 20.0, "sips": 15}
+_POM_PREFIXES = ("khazana", "pom_banknifty")      # GURU POM NIFTY50 (the original "Peace Of Mind") and its BANKNIFTY duplicate
 _PLAN_INT_FIELDS = ("n", "sips")
 
 
 def _plan_defaults(prefix: str) -> dict:
     """Starting values of a tab's Investment Calculator. GURU Peace Of Mind has the full four-field plan;
     every other tab (GURU Magic BOX NIFTY50 / NIFTYNEXT50, Gold and Silver, REIT & InvIT) has the amount only."""
-    if prefix == "khazana":
+    if prefix in _POM_PREFIXES:
         return dict(_TF_DEFAULTS)
     return {"amount": 50000.0 if prefix == "reit" else 30000.0}
 
@@ -12796,7 +12826,7 @@ def _render_darvas_box(prefix: str = "darvas", label: str = "NIFTY50 GURU Magic 
     # ── Investment Calculator (always visible: independent of scan results) ────────
     # Investment calculator cards
     st.markdown("### 💰 Investment Calculator")
-    _tf = prefix == "khazana"            # the full four-field plan applies to GURU Peace Of Mind only
+    _tf = prefix in _POM_PREFIXES        # the full four-field plan applies to the GURU POM screeners (NIFTY50 and BANKNIFTY)
     _tf_seed_state(prefix)               # every tab: restore this session's / the user's saved amount
     inv_col, _c2, _c3, _c4 = st.columns(4)
     if _tf:
@@ -13484,7 +13514,7 @@ def _render_ltha_analysis() -> None:
 
                     def _fetch_yf(sym: str) -> None:
                         try:
-                            _yhist = _yf.Ticker(f"{sym}.NS").history(period="52wk", auto_adjust=True)
+                            _yhist = _yf.Ticker(f"{sym}.NS").history(period="52wk", auto_adjust=False)
                             if not _yhist.empty:
                                 _yclose = _yhist["Close"]
                                 _yh = round(float(_yclose.max()), 2)
@@ -13535,7 +13565,7 @@ def _render_ltha_analysis() -> None:
                 def _fetch_rsi(sym: str) -> None:
                     try:
                         # Use 1y of history — Wilder's EMA (com=13) needs ~200+ bars to converge
-                        _rh = _yf_rsi.Ticker(f"{sym}.NS").history(period="1y", auto_adjust=True)
+                        _rh = _yf_rsi.Ticker(f"{sym}.NS").history(period="1y", auto_adjust=False)
                         if not _rh.empty:
                             _rc = _rh["Close"].dropna()
                             if len(_rc) >= 15:
@@ -14704,12 +14734,14 @@ def render_nicolas_darvas():
 
 
 def render_khazana():
-    """GURU Peace Of Mind Strategy: GURU Peace Of Mind and Gold and Silver screeners (each a copy of the GURU Magic BOX NIFTY50
-    screener) with their own holdings books; every tab has its own scans, holdings and state."""
+    """GURU Peace Of Mind Strategy: the GURU POM NIFTY50 and GURU POM BANKNIFTY screeners and Gold and Silver (each a copy of the
+    GURU Magic BOX NIFTY50 screener) with their own holdings books; every tab has its own scans, holdings and state."""
     st.markdown("## 📦 GURU Peace Of Mind Strategy")
-    _tab_kh, _tab_kh_h, _tab_gs, _tab_gs_h = st.tabs([
-        "📦 GURU Peace Of Mind Strategy",
-        "📂 GURU Peace Of Mind Holdings",
+    _tab_kh, _tab_kh_h, _tab_bn, _tab_bn_h, _tab_gs, _tab_gs_h = st.tabs([
+        "📦 GURU POM NIFTY50 Strategy",
+        "📂 GURU POM NIFTY50 Holdings",
+        "📦 GURU POM BANKNIFTY Strategy",
+        "📂 GURU POM BANKNIFTY Holdings",
         "📦 Gold and Silver Strategy",
         "📂 Gold and Silver Holdings",
     ])
@@ -14720,7 +14752,7 @@ def render_khazana():
     with _tab_kh_h:
         st.markdown(
             "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
-            "Track your GURU Peace Of Mind positions — add BUY entries and record SELL "
+            "Track your GURU POM NIFTY50 positions — add BUY entries and record SELL "
             "transactions based on the screener recommendations above.</p>",
             unsafe_allow_html=True,
         )
@@ -14728,6 +14760,25 @@ def render_khazana():
             "khazana_equity",
             after_open_positions_fn=lambda rows: _render_advanced_darvas_range(
                 rows, prefix="khazana", brand="GURU Peace Of Mind", holdings_key="khazana_equity"),
+            wrap_transactions=True,
+        )
+    with _tab_bn:
+        # Independent duplicate of the GURU POM NIFTY50 screener: own scans, scan type, holdings and state
+        _render_darvas_box(prefix="pom_banknifty", label="GURU POM BANKNIFTY",
+                           scan_type="pom_banknifty", holdings_key="pom_banknifty_equity",
+                           brand="GURU POM BANKNIFTY", icon="📦")
+    with _tab_bn_h:
+        st.markdown(
+            "<p style='color:gray;font-size:0.85rem;margin-bottom:0.5rem;'>"
+            "Track your GURU POM BANKNIFTY positions — add BUY entries and record SELL "
+            "transactions based on the GURU POM BANKNIFTY screener recommendations. "
+            "This is a separate book from GURU POM NIFTY50 Holdings.</p>",
+            unsafe_allow_html=True,
+        )
+        _render_holdings_tab(
+            "pom_banknifty_equity",
+            after_open_positions_fn=lambda rows: _render_advanced_darvas_range(
+                rows, prefix="pom_banknifty", brand="GURU POM BANKNIFTY", holdings_key="pom_banknifty_equity"),
             wrap_transactions=True,
         )
     with _tab_gs:
@@ -14810,15 +14861,17 @@ def _do_candle_fetch(cfg: dict, symbols: list, scan_name: str, ref_date=None) ->
     """Scan `symbols` for the page's three patterns / signals and store the results in session state."""
     px = cfg["prefix"]
     slot = st.empty()
-    slot.markdown(_spinner_html(f"⏳ Scanning {len(symbols)} symbol(s) for {cfg['spinner']}…"),
+    slot.markdown(_spinner_html(f"⏳ Scanning {len(symbols)} symbol(s) for {cfg['spinner']}… this can take up to a minute — please stay on this page"),
                   unsafe_allow_html=True)
     try:
         rows = cfg["fetcher"]().fetch_many(symbols, ref_date=ref_date)
     except Exception as exc:
         slot.empty()
+        st.session_state[f"{px}_last_error"] = f"Scan failed: {exc}"       # stays on the page: a later click must not hide it
         st.error(f"Scan failed: {exc}")
         return
     slot.empty()
+    st.session_state.pop(f"{px}_last_error", None)
     st.session_state[f"{px}_data"]              = rows
     st.session_state[f"{px}_last_fetched_at"]   = _now_ist()
     st.session_state[f"{px}_last_scan_symbols"] = [r["symbol"] for r in rows]
@@ -15050,6 +15103,8 @@ def _render_candle_scanner(cfg: dict) -> None:
             _do_candle_fetch(cfg, syms, st.session_state.get(f"{prefix}_active_scan_name") or label, ref_date=ref_date_val)
 
     # ── Results: no collapsible section; the pattern tabs are always there ───────
+    if st.session_state.get(f"{prefix}_last_error"):
+        st.error(st.session_state[f"{prefix}_last_error"] + " — press Refresh or upload the file again.")
     data = st.session_state.get(f"{prefix}_data", [])
     fetched_at = st.session_state.get(f"{prefix}_last_fetched_at")
     valid      = [d for d in data if not d.get("error")]
@@ -15169,9 +15224,11 @@ def _do_etf_shop_fetch(symbols: list, scan_name: str, ref_date=None) -> None:
             market_open=_is_market_open())
     except Exception as exc:
         slot.empty()
+        st.session_state[f"{_ES}_last_error"] = f"Scan failed: {exc}"
         st.error(f"Scan failed: {exc}")
         return
     slot.empty()
+    st.session_state.pop(f"{_ES}_last_error", None)
     st.session_state[f"{_ES}_data"]              = rows
     st.session_state[f"{_ES}_last_fetched_at"]   = _now_ist()
     st.session_state[f"{_ES}_last_scan_symbols"] = [r["symbol"] for r in rows]
@@ -15199,7 +15256,7 @@ def _es_table(rows: list, gtt_amt: float) -> "pd.DataFrame":
             "% Change 20 DMA Vs CMP": d.get("pct_vs_dma20"),
             "52 WEEK HIGH": d.get("week52_high"), "52 WEEK HIGH DATE": d.get("week52_high_date") or "—",
             "52 WEEK LOW": d.get("week52_low"), "52 WEEK LOW DATE": d.get("week52_low_date") or "—",
-            "GTT OUTPUT": d.get("gtt_output") if not d.get("error") else "NO DATA",
+            "Zone": d.get("gtt_output") if not d.get("error") else "NO DATA",
             "124 DMA": d.get("dma124"), "SRTV": d.get("srtv"),
             "CMP - 52 WEEK LOW": d.get("cmp_minus_low"), "% Change 52 Week Low Vs CMP": d.get("pct_vs_low"),
             "GTT Amt (₹)": d.get("gtt_amt"), "Units": d.get("units"),
@@ -15213,9 +15270,9 @@ def _es_show(df: "pd.DataFrame", key: str, csv_name: str, dark: bool = False) ->
 
     def _zone(val):
         if "green" in str(val):
-            return "background-color:#166534;color:#bbf7d0;" if dark else "background-color:#a9d6cd;color:#0f3d34;font-weight:600;"
+            return "background-color:#14532d;color:#bbf7d0;" if dark else "background-color:#dff3e7;color:#1e6b3a;font-weight:600;"
         if "red" in str(val):
-            return "background-color:#7f1d1d;color:#fecaca;" if dark else "background-color:#e4002b;color:#1a0005;font-weight:600;"
+            return "background-color:#5f1d1d;color:#fecaca;" if dark else "background-color:#fbe0e0;color:#a12b2b;font-weight:600;"
         return ""
 
     def _clr(v):
@@ -15232,7 +15289,7 @@ def _es_show(df: "pd.DataFrame", key: str, csv_name: str, dark: bool = False) ->
         df[c] = pd.to_datetime(df[c], errors="coerce")
         fmt[c] = "{:%d-%b-%Y}"
     styled = df.style.format({k: v for k, v in fmt.items() if k in df.columns}, na_rep="—")
-    for func, cols in ((_zone, ["GTT OUTPUT"]), (_clr, ["% Change 20 DMA Vs CMP", "CMP-20 DMA"]),
+    for func, cols in ((_zone, ["Zone"]), (_clr, ["% Change 20 DMA Vs CMP", "CMP-20 DMA"]),
                        (lambda v: srtv_text_style(v), ["SRTV"])):
         try:
             styled = styled.map(func, subset=cols)
@@ -15243,49 +15300,53 @@ def _es_show(df: "pd.DataFrame", key: str, csv_name: str, dark: bool = False) ->
 
 
 def _es_cards(rows: list, gtt_amt: float, dark: bool) -> None:
-    """The sheet's three 'Today Buy' tables side by side: the ETFs to look at today."""
+    """The sheet's three 'Today Buy' lists, one below the other. Every list shows the ETF's Zone, so the user sees whether a
+    cheap ETF is in the green or the red zone BEFORE buying. Soft colours: mild green / mild red, not the sheet's neon."""
     from src.data import etf_shop as _E
     lists = _E.top_lists(_es_rows([r for r in rows if not r.get("error")], gtt_amt))
-    bg, txt, cell_bdr = ("#1e293b", "#e2e8f0", "#475569") if dark else ("#f1f2fb", "#111827", "#d1d5db")
+    if dark:
+        bg, txt, cell_bdr, head_bg, head_txt, title_bg = "#1e293b", "#e2e8f0", "#334155", "#1f3b2c", "#bbf7d0", "#3b3a1c"
+        zone_green, zone_red = "background:#14532d;color:#bbf7d0", "background:#5f1d1d;color:#fecaca"
+    else:
+        bg, txt, cell_bdr, head_bg, head_txt, title_bg = "#ffffff", "#1f2937", "#e5e7eb", "#e6f4ea", "#1f4d2b", "#fff6c9"
+        zone_green, zone_red = "background:#dff3e7;color:#1e6b3a", "background:#fbe0e0;color:#a12b2b"
 
     def zone_cell(z: str) -> str:
-        c = ("background:#166534;color:#bbf7d0" if dark else "background:#a9d6cd;color:#0f3d34") if "green" in z else \
-            ("background:#7f1d1d;color:#fecaca" if dark else "background:#e4002b;color:#1a0005")
-        return f"<td style='{c};font-weight:700;padding:3px 8px;border:1px solid {cell_bdr};'>{z}</td>"
+        style = zone_green if "green" in z else (zone_red if "red" in z else "")
+        return f"<td style='{style};font-weight:600;padding:5px 10px;border:1px solid {cell_bdr};'>{z}</td>"
 
-    def card(title: str, title_c: str, border: str, head: list, body: list, extra_zone: bool = False) -> str:
-        """body rows: (metric, ETF code, current price, zone text, units); the Current Price column follows the ETF Code."""
-        th = "".join(f"<th style='background:#2fe025;color:#111;padding:3px 8px;border:1px solid {border};text-align:left;'>{h}</th>"
-                     for h in head)
+    def card(title: str, title_c: str, border: str, metric_head: str, body: list) -> str:
+        """body rows: (metric, ETF code, current price, zone text, units)."""
+        heads = ["Rank", metric_head, "ETF Code", "Current Price", "Zone", "Units"]
+        th = "".join(f"<th style='background:{head_bg};color:{head_txt};padding:5px 10px;border:1px solid {cell_bdr};"
+                     f"text-align:left;font-weight:700;'>{h}</th>" for h in heads)
         trs = ""
         for rank, (metric, code, price, z, units) in enumerate(body, start=1):
-            trs += (f"<tr><td style='padding:3px 8px;border:1px solid {cell_bdr};font-weight:700;'>#{rank}</td>"
-                    f"<td style='padding:3px 8px;border:1px solid {cell_bdr};text-align:right;'>{metric}</td>"
-                    f"<td style='padding:3px 8px;border:1px solid {cell_bdr};font-weight:600;'>{code}</td>"
-                    f"<td style='padding:3px 8px;border:1px solid {cell_bdr};text-align:right;'>{price}</td>"
-                    f"{zone_cell(z) if extra_zone else ''}"
-                    f"<td style='padding:3px 8px;border:1px solid {cell_bdr};text-align:right;'>{units if units is not None else '—'}</td></tr>")
+            trs += (f"<tr><td style='padding:5px 10px;border:1px solid {cell_bdr};font-weight:700;'>#{rank}</td>"
+                    f"<td style='padding:5px 10px;border:1px solid {cell_bdr};text-align:right;'>{metric}</td>"
+                    f"<td style='padding:5px 10px;border:1px solid {cell_bdr};font-weight:600;'>{code}</td>"
+                    f"<td style='padding:5px 10px;border:1px solid {cell_bdr};text-align:right;'>{price}</td>"
+                    f"{zone_cell(z)}"
+                    f"<td style='padding:5px 10px;border:1px solid {cell_bdr};text-align:right;'>{units if units is not None else '—'}</td></tr>")
         if not body:
-            trs = f"<tr><td colspan='{len(head)}' style='padding:6px 8px;color:gray;'>No data yet</td></tr>"
-        return (f"<div style='background:{bg};color:{txt};border:2px solid {border};border-radius:4px;overflow:hidden;font-size:0.85rem;'>"
-                f"<div style='background:#e6ef0c;color:{title_c};text-align:center;font-weight:800;padding:3px;'>{title}</div>"
+            trs = f"<tr><td colspan='{len(heads)}' style='padding:8px 10px;color:gray;'>No data yet</td></tr>"
+        return (f"<div style='background:{bg};color:{txt};border:1.5px solid {border};border-radius:8px;overflow:hidden;"
+                f"font-size:0.9rem;margin-bottom:0.9rem;'>"
+                f"<div style='background:{title_bg};color:{title_c};text-align:center;font-weight:800;padding:6px;'>{title}</div>"
                 f"<table style='border-collapse:collapse;width:100%;'><tr>{th}</tr>{trs}</table></div>")
 
     code = lambda r: f"NSE:{r['symbol']}"
     price = lambda r: f"{r['cmp']:.2f}" if r.get("cmp") is not None else "—"
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        st.markdown(card("Today Buy", "#d4002a", "#e4002b", ["Rank", "% from 20 DMA", "ETF Code", "Current Price", "Units"],
-                         [(f"{r['pct_vs_dma20']:.2f}", code(r), price(r), "", r.get("units")) for r in lists["by_dma20"]]),
-                    unsafe_allow_html=True)
-    with c2:
-        st.markdown(card("Today Buy (SRTV)", "#d4002a", "#e4002b", ["Rank", "SRTV", "ETF Code", "Current Price", "GTT OUTPUT", "Units"],
-                         [(f"{r['srtv']:.4f}", code(r), price(r), r["gtt_output"], r.get("units")) for r in lists["by_srtv"]], True),
-                    unsafe_allow_html=True)
-    with c3:
-        st.markdown(card("Today Buy (52 Week Low)", "#4a8f2a", "#2fe025", ["Rank", "% from 52 Week Low", "ETF Code", "Current Price", "Units"],
-                         [(f"{r['pct_vs_low']:.2f}", code(r), price(r), "", r.get("units")) for r in lists["by_low52"]]),
-                    unsafe_allow_html=True)
+    zone = lambda r: r.get("gtt_output") or "—"
+    st.markdown(card("🛒 Today Buy — most below the 20 DMA", "#b4232f", "#f1b4b4" if not dark else "#7f3b3b", "% from 20 DMA",
+                     [(f"{r['pct_vs_dma20']:.2f}", code(r), price(r), zone(r), r.get("units")) for r in lists["by_dma20"]]),
+                unsafe_allow_html=True)
+    st.markdown(card("🛒 Today Buy — lowest SRTV (CMP ÷ 124 DMA)", "#b4232f", "#f1b4b4" if not dark else "#7f3b3b", "SRTV",
+                     [(f"{r['srtv']:.4f}", code(r), price(r), zone(r), r.get("units")) for r in lists["by_srtv"]]),
+                unsafe_allow_html=True)
+    st.markdown(card("🛒 Today Buy — closest to the 52-week low", "#2e6b3d", "#a8d5b5" if not dark else "#2f6b43", "% from 52 Week Low",
+                     [(f"{r['pct_vs_low']:.2f}", code(r), price(r), zone(r), r.get("units")) for r in lists["by_low52"]]),
+                unsafe_allow_html=True)
 
 
 def _render_etf_shop_scanner() -> None:
@@ -15421,6 +15482,8 @@ def _render_etf_shop_scanner() -> None:
             _do_etf_shop_fetch(syms, st.session_state.get(f"{prefix}_active_scan_name") or label, ref_date=ref_date_val)
 
     # ── Results ─────────────────────────────────────────────────────────────────
+    if st.session_state.get(f"{prefix}_last_error"):
+        st.error(st.session_state[f"{prefix}_last_error"] + " — press Refresh or scan again.")
     data       = st.session_state.get(f"{prefix}_data", [])
     fetched_at = st.session_state.get(f"{prefix}_last_fetched_at")
     valid      = [d for d in data if not d.get("error")]
@@ -15489,7 +15552,7 @@ def _render_etf_shop_scanner() -> None:
             st.info("No ETFs loaded yet.")
     for tab, word, key in ((tabs[1], "green", "green"), (tabs[2], "red", "red")):
         with tab:
-            part = full[full["GTT OUTPUT"].astype(str).str.contains(word)] if not full.empty else full
+            part = full[full["Zone"].astype(str).str.contains(word)] if not full.empty else full
             if len(part):
                 part = part.copy()
                 part["#"] = range(1, len(part) + 1)

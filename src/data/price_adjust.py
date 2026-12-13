@@ -138,3 +138,61 @@ def adjusted_period_high(rows: Iterable[dict], actions: List[Action],
         if best is None or v > best[0]:
             best = (v, d)
     return (best[0], best[1].isoformat()) if best else None
+
+
+# ── Splits / consolidations that NO feed told us about ────────────────────────────────────────────
+# NSE's raw history is unadjusted, and its corporate-action feed does not list every ETF split (PSUBANK's 10-for-1 in
+# June-July 2026 is missing: the 124 DMA came out as 178.50 instead of ~86 - Google Finance adjusts splits, hence the sheet's
+# 86.13). A split shows up as one day-to-day price jump of an exact ratio (10x, 5x, 2x ...) that stays permanent on both sides.
+# Run AFTER corporate-action adjustment: an adjusted series has no such jump left, so nothing is ever adjusted twice.
+
+SPLIT_RATIOS = (2, 3, 4, 5, 6, 8, 10, 20, 25, 50, 100)      # whole-number ratios only: bonus issues (3:2 ...) are in the corporate-action feed
+_MIN_JUMP = 1.4          # a one-day close-to-close move of 40%+ (a drop to <=71%, or a rise to >=140%) is a candidate
+_SNAP_TOLERANCE = 0.08   # the jump must be within 8% of an exact ratio (the day's own market move rides on top of it)
+_STABLE_TOLERANCE = 0.15  # ... and the price must stay on the new level (and have been on the old one) for the days around it
+
+
+def detect_split_events(closes, dates=None) -> List[Tuple[int, float]]:
+    """[(index of the first post-event day, factor for ALL earlier prices)] found in an oldest-first close series.
+
+    factor < 1 for a split (earlier prices were too high), > 1 for a consolidation (earlier prices were too low)."""
+    vals = [float(x) for x in list(closes)]
+    out: List[Tuple[int, float]] = []
+    for i in range(1, len(vals)):
+        prev, cur = vals[i - 1], vals[i]
+        if not (prev > 0 and cur > 0):
+            continue
+        r = prev / cur                                   # > 1: the price fell, < 1: it rose
+        magnitude = r if r >= 1 else 1 / r
+        if magnitude < _MIN_JUMP:
+            continue
+        snapped = min(SPLIT_RATIOS, key=lambda n: abs(magnitude / n - 1))
+        if abs(magnitude / snapped - 1) > _SNAP_TOLERANCE:
+            continue
+        before = [v for v in vals[max(0, i - 3):i] if v > 0]
+        after = [v for v in vals[i + 1:i + 4] if v > 0]
+        if any(abs(v / prev - 1) > _STABLE_TOLERANCE for v in before) or any(abs(v / cur - 1) > _STABLE_TOLERANCE for v in after):
+            continue                                     # not a clean step: a crash / spike, not a split
+        out.append((i, (1 / snapped) if r >= 1 else float(snapped)))
+    return out
+
+
+def repair_unadjusted(df, price_cols=("Open", "High", "Low", "Close")):
+    """(DataFrame with every unlisted split / consolidation removed, [(date, factor), ...]). Never raises, never mutates `df`.
+
+    Earlier prices are scaled so the whole series is on today's basis (what Google Finance and NSE's 52-week figures use)."""
+    try:
+        import pandas as pd
+        if df is None or df.empty or "Close" not in df.columns:
+            return df, []
+        d = df.sort_index().copy()
+        events = detect_split_events(d["Close"].tolist())
+        if not events:
+            return df, []
+        cols = [c for c in price_cols if c in d.columns]
+        d[cols] = d[cols].astype(float)
+        for i, factor in events:                         # oldest event first: each one scales everything before it
+            d.iloc[:i, [d.columns.get_loc(c) for c in cols]] = d.iloc[:i][cols] * factor
+        return d, [(pd.Timestamp(d.index[i]).date(), f) for i, f in events]
+    except Exception:
+        return df, []

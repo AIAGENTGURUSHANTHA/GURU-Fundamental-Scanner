@@ -166,7 +166,7 @@ class ETFFetcher:
             hist  = t.history(
                 start=str(start),
                 end=str(ref_date + timedelta(days=1)),
-                auto_adjust=True,
+                auto_adjust=False,
             )
             if hist.empty:
                 return EMAData(symbol=sym, company_name=scheme_name,

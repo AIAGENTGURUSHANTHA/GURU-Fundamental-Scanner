@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCAN_TYPES = (
     "etf_dma", "reverse_db", "daily_dukaan", "ll_etf", "eff", "etf_magic_sip",
     "dma", "ema", "guru_buy", "smc", "rsi_stock", "rsi_etf",
-    "darvas", "darvas_nn50", "khazana", "gold_silver", "bullish_candle", "heikin_ashi", "etf_shop",
+    "darvas", "darvas_nn50", "khazana", "pom_banknifty", "gold_silver", "bullish_candle", "heikin_ashi", "etf_shop",
 )
 
 
@@ -54,7 +54,7 @@ def rows_behind(rows, bar_for) -> list:
 # scans that show a "previous week high": which saved field holds its date
 PREV_WEEK_FIELDS = {
     "darvas": "prev_week_high_date", "darvas_nn50": "prev_week_high_date",
-    "khazana": "prev_week_high_date", "gold_silver": "prev_week_high_date",
+    "khazana": "prev_week_high_date", "pom_banknifty": "prev_week_high_date", "gold_silver": "prev_week_high_date",
     "reit": "Prev Wk High Date",
 }
 

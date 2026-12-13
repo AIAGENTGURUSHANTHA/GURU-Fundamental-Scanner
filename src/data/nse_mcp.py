@@ -308,7 +308,8 @@ def rows_to_ohlc(rows: List[dict]) -> "pd.DataFrame":
     if not recs:
         return pd.DataFrame(columns=["Open", "High", "Low", "Close", "Volume"])
     df = pd.DataFrame(recs).drop_duplicates("Date", keep="last").set_index("Date").sort_index()
-    return df
+    from src.data.price_adjust import repair_unadjusted     # a split NSE's action feed does not list (PSUBANK 10:1)
+    return repair_unadjusted(df)[0]
 
 
 def fetch_recent_ohlc(symbols: List[str], end: Optional[date] = None, months: int = 1,

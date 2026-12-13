@@ -46,7 +46,7 @@ def _tables(at):
 
 
 SHEET_COLUMNS = ["#", "ETF NSE Code", "Underlying Asset", "CMP", "20 DMA", "CMP-20 DMA", "% Change 20 DMA Vs CMP", "52 WEEK HIGH",
-                 "52 WEEK HIGH DATE", "52 WEEK LOW", "52 WEEK LOW DATE", "GTT OUTPUT", "124 DMA", "SRTV", "CMP - 52 WEEK LOW",
+                 "52 WEEK HIGH DATE", "52 WEEK LOW", "52 WEEK LOW DATE", "Zone", "124 DMA", "SRTV", "CMP - 52 WEEK LOW",
                  "% Change 52 Week Low Vs CMP", "GTT Amt (₹)", "Units", "Trading Day", "Source"]
 
 
@@ -79,7 +79,7 @@ def test_the_table_has_the_sheets_columns_and_the_today_buy_lists_show_the_sheet
     assert list(full.columns) == SHEET_COLUMNS and len(full) == 30
     g = full.set_index("ETF NSE Code")
     assert g.loc["NSE:SILVERBEES", "% Change 20 DMA Vs CMP"] == -3.87 and g.loc["NSE:SILVERBEES", "SRTV"] == 0.7194
-    assert g.loc["NSE:SILVERBEES", "GTT OUTPUT"] == "Stock in green zone" and g.loc["NSE:NIFTYBEES", "GTT OUTPUT"] == "Stock in red zone"
+    assert g.loc["NSE:SILVERBEES", "Zone"] == "Stock in green zone" and g.loc["NSE:NIFTYBEES", "Zone"] == "Stock in red zone"
     assert g.loc["NSE:NIFTYBEES", "CMP - 52 WEEK LOW"] == 44.25 and g.loc["NSE:NIFTYBEES", "% Change 52 Week Low Vs CMP"] == 17.58
     assert g.loc["NSE:NIFTYBEES", "Underlying Asset"] == "Nippon India ETF Nifty 50 BeES" and g.loc["NSE:NIFTYBEES", "Trading Day"] == "2026-12-11"
     cards = " ".join(m.value for m in at.markdown if "Today Buy" in m.value)
@@ -92,14 +92,21 @@ def test_the_table_has_the_sheets_columns_and_the_today_buy_lists_show_the_sheet
         heads = re.findall(r"<th[^>]*>(.*?)</th>", html)
         assert heads[heads.index("ETF Code") + 1] == "Current Price", heads
     tables = [m.value for m in at.markdown if "Today Buy" in m.value and "<table" in m.value]
-    row1 = re.findall(r"<td[^>]*>(.*?)</td>", tables[0].split("</tr>")[1])                              # first ETF of the first table
-    assert row1[:4] == ["#1", "-3.87", "NSE:SILVERBEES", "144.66"], row1                                # rank, %, code, CMP
+    assert len(tables) == 3                                                                          # one table per list, stacked
+    for html in tables:                                                                              # every list shows the Zone
+        heads = re.findall(r"<th[^>]*>(.*?)</th>", html)
+        assert heads == ["Rank", heads[1], "ETF Code", "Current Price", "Zone", "Units"], heads
+    row1 = re.findall(r"<td[^>]*>(.*?)</td>", tables[0].split("</tr>")[1])                          # first ETF of the first table
+    assert row1[:5] == ["#1", "-3.87", "NSE:SILVERBEES", "144.66", "Stock in green zone"], row1
     row_srtv = re.findall(r"<td[^>]*>(.*?)</td>", tables[1].split("</tr>")[1])
     assert row_srtv[:5] == ["#1", "0.7194", "NSE:SILVERBEES", "144.66", "Stock in green zone"], row_srtv
+    row_low = re.findall(r"<td[^>]*>(.*?)</td>", tables[2].split("</tr>")[1])
+    assert row_low[:3] == ["#1", "4.64", "NSE:GOLDBEES"] and "zone" in row_low[4], row_low
+    assert "#2e6b3d" in tables[2] and "#e4002b" not in "".join(tables) and "#2fe025" not in "".join(tables)   # soft colours, no neon
     # the Today Buy lists come out in the sheet's order
     assert cards.index("NSE:SILVERBEES") < cards.index("NSE:METALIETF") < cards.index("NSE:MAHKTECH")
     green = [d for d in _tables(at)][1]
-    assert set(green["GTT OUTPUT"]) == {"Stock in green zone"} and len(green) == 10
+    assert set(green["Zone"]) == {"Stock in green zone"} and len(green) == 10
 
 
 def test_the_calculator_gives_gtt_amount_and_units_and_a_saved_plan():

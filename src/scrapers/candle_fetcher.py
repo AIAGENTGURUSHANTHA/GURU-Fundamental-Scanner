@@ -16,6 +16,8 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
+from src.data.price_adjust import repair_unadjusted
+
 from src.data import candle_patterns as cp
 
 _MIN_SESSIONS = 2
@@ -97,6 +99,8 @@ class BullishCandleFetcher:
                 missing = [s for s in syms if s not in out]
                 if len(missing) <= max(1, len(syms) // 10) or n == passes - 1:   # a few unknown symbols: not worth waiting
                     break
+                if not out and n >= 1:                 # it answered nothing twice: down, not bursting - go to Yahoo now
+                    break
                 time.sleep(pause)
         except Exception:
             pass
@@ -141,6 +145,8 @@ class BullishCandleFetcher:
                     if not todo:
                         break
                     if n:
+                        if not bundle and n >= 2:       # nothing at all twice: it is down, not bursting
+                            break
                         time.sleep(3.0)
                     bundle.update(fetch_darvas_bundle(todo, today_ist(), official=official))
         except Exception:
@@ -263,6 +269,7 @@ class BullishCandleFetcher:
         try:
             import yfinance as yf
             from src.data import last_session
+            last_session.prefetch(symbols)             # NSE's official latest bar of every symbol in ONE call (not one call each)
             for i in range(0, len(symbols), 40):                      # one request per 40 symbols
                 chunk = symbols[i:i + 40]
                 raw = yf.download([f"{s}.NS" for s in chunk], period="1mo", interval="1d", auto_adjust=False,
@@ -278,7 +285,7 @@ class BullishCandleFetcher:
                             df.index = pd.to_datetime(df.index)
                             if df.index.tz is not None:
                                 df.index = df.index.tz_localize(None)
-                            out[sym] = last_session.patch_history(sym, df, ref)   # add NSE's official latest bar if behind
+                            out[sym] = repair_unadjusted(last_session.patch_history(sym, df, ref))[0]   # add NSE's official latest bar if behind
                     except Exception:
                         continue
         except Exception:

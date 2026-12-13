@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 _FUNCS = {"_plan_defaults", "_tf_keys", "_tf_seed_state", "_tf_save_cb", "_tf_delete_cb"}
-_ASSIGNS = {"_TF_DEFAULTS", "_PLAN_INT_FIELDS"}
+_ASSIGNS = {"_TF_DEFAULTS", "_PLAN_INT_FIELDS", "_POM_PREFIXES"}
 
 
 class _FakeDB:

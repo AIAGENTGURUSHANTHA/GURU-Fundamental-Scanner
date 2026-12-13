@@ -16,6 +16,8 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
+from src.data.price_adjust import repair_unadjusted
+
 from src.data import ha_ema
 from src.scrapers.candle_fetcher import BullishCandleFetcher, _round, clean_symbol
 
@@ -83,6 +85,8 @@ class HeikinAshiFetcher(BullishCandleFetcher):
                 missing = [s for s in syms if s not in out]
                 if len(missing) <= max(1, len(syms) // 10) or n == passes - 1:
                     break
+                if not out and n >= 1:                 # it answered nothing twice: down, not bursting - go to Yahoo now
+                    break
                 time.sleep(pause)
         except Exception:
             pass
@@ -94,6 +98,7 @@ class HeikinAshiFetcher(BullishCandleFetcher):
         try:
             import yfinance as yf
             from src.data import last_session
+            last_session.prefetch(symbols)             # NSE's official latest bar of every symbol in ONE call (not one call each)
             for i in range(0, len(symbols), 40):
                 chunk = symbols[i:i + 40]
                 raw = yf.download([f"{s}.NS" for s in chunk], period="2y", interval="1d", auto_adjust=False,
@@ -108,7 +113,7 @@ class HeikinAshiFetcher(BullishCandleFetcher):
                             df.index = pd.to_datetime(df.index)
                             if df.index.tz is not None:
                                 df.index = df.index.tz_localize(None)
-                            out[sym] = last_session.patch_history(sym, df, ref)
+                            out[sym] = repair_unadjusted(last_session.patch_history(sym, df, ref))[0]
                     except Exception:
                         continue
         except Exception:

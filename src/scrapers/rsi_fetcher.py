@@ -39,7 +39,7 @@ class RSIFetcher:
                 start=str(start),
                 end=str(ref_date + timedelta(days=1)),
                 interval="1d",
-                auto_adjust=True,
+                auto_adjust=False,
             )
             if hist.empty:
                 return RSIData(symbol=sym,

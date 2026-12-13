@@ -18,11 +18,13 @@ def _stub():
     import requests
     calls = []
 
-    def fetch(self, symbol, ref_date=None, company_code=""):
+    def fetch(self, symbol, ref_date=None, company_code="", official_history=None):
         calls.append(symbol)
         return {"symbol": symbol, "dma124": 100.0, "history_close": 90.0, "history_prev_close": 89.0, "ref_date": "2026-12-11",
                 "history_source": "NSE India", "company_code": company_code or "INF000", "error": None}
-    real = (F.fetch, requests.sessions.Session.request)
+    from src.data import nse_mcp
+    real = (F.fetch, requests.sessions.Session.request, nse_mcp.fetch_history_ohlc)
+    nse_mcp.fetch_history_ohlc = lambda syms, ref=None, days=0, **k: {}           # no network: the stub supplies the history
 
     def boom(*a, **k):
         raise requests.ConnectionError("offline in tests")
@@ -34,7 +36,8 @@ def _stub():
 def _restore(real):
     from src.scrapers.etf_magic_sip_fetcher import ETFMagicSIPFetcher as F
     import requests
-    F.fetch, requests.sessions.Session.request = real
+    from src.data import nse_mcp
+    F.fetch, requests.sessions.Session.request, nse_mcp.fetch_history_ohlc = real
 
 
 def test_a_newly_chosen_file_is_scanned_by_itself_once_and_a_second_file_replaces_it():
@@ -80,6 +83,39 @@ def test_typing_symbols_still_scans_and_the_page_keeps_all_four_tabs():
     finally:
         _restore(real)
         db.delete_scan_sessions_by_type(PHONE, "etf_magic_sip")
+
+
+def test_the_magic_sip_scan_loads_the_official_history_of_all_symbols_once_and_passes_it_on():
+    """Same NSE MCP history as GURU ETF SHOP (split adjusted): one call for every symbol, then each ETF's frame goes to its fetch."""
+    import pandas as pd
+    from src.scrapers.etf_magic_sip_fetcher import ETFMagicSIPFetcher as F
+    from src.data import nse_mcp
+    import requests
+    db, user = _env()
+    db.delete_scan_sessions_by_type(PHONE, "etf_magic_sip")
+    seen, mcp_calls = {}, []
+    real = (F.fetch, requests.sessions.Session.request, nse_mcp.fetch_history_ohlc)
+    frame = pd.DataFrame({"Close": [1.0]}, index=pd.to_datetime(["2026-12-11"]))
+
+    def fetch(self, symbol, ref_date=None, company_code="", official_history=None):
+        seen[symbol] = official_history
+        return {"symbol": symbol, "dma124": 100.0, "history_close": 90.0, "history_prev_close": 89.0, "ref_date": "2026-12-11",
+                "history_source": "NSE MCP", "company_code": "INF000", "error": None}
+
+    def boom(*a, **k):
+        raise requests.ConnectionError("offline in tests")
+    F.fetch, requests.sessions.Session.request = fetch, boom
+    nse_mcp.fetch_history_ohlc = lambda syms, ref=None, days=0, **k: mcp_calls.append((list(syms), days)) or {"GOLDBEES": frame}
+    try:
+        at = _run(user, section="etf_strategy")
+        at.text_area(key="etf_magic_sip_manual_input").set_value("goldbees, psubank")
+        at.button(key="etf_magic_sip_scan_manual").click()
+        at = _run(None, at=at)
+    finally:
+        F.fetch, requests.sessions.Session.request, nse_mcp.fetch_history_ohlc = real
+        db.delete_scan_sessions_by_type(PHONE, "etf_magic_sip")
+    assert len(mcp_calls) == 1 and sorted(mcp_calls[0][0]) == ["GOLDBEES", "PSUBANK"] and mcp_calls[0][1] >= 250
+    assert seen["GOLDBEES"] is frame and seen["PSUBANK"] is None                    # PSUBANK: not answered -> its own fallback
 
 
 if __name__ == "__main__":

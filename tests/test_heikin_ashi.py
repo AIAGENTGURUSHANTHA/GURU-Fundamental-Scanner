@@ -171,6 +171,41 @@ def test_the_nightly_job_rescans_the_saved_symbols_and_saves_under_the_same_name
     assert empty.saved == []
 
 
+def test_an_nse_mcp_that_answers_nothing_is_not_asked_over_and_over():
+    """Production: the MCP errored for every call; three passes with pauses plus one official-bar call per symbol made a
+    50-symbol scan take ~90 s and users gave up. Two empty passes now go straight to Yahoo."""
+    from src.data import nse_mcp
+    slept, asked = [], []
+    saved = (nse_mcp.fetch_history_ohlc, HF.time.sleep)
+    nse_mcp.fetch_history_ohlc = lambda syms, ref, days=0: asked.append(list(syms)) or {}
+    HF.time.sleep = slept.append
+    try:
+        got = HeikinAshiFetcher()._mcp_history(["AAA", "BBB", "CCC", "DDD"], date(2026, 12, 11))
+    finally:
+        nse_mcp.fetch_history_ohlc, HF.time.sleep = saved
+    assert got == {} and len(asked) == 2 and len(slept) == 1                                 # one retry, then Yahoo
+
+
+def test_the_yahoo_path_loads_the_official_latest_bars_once_not_once_per_symbol():
+    import yfinance
+    from src.data import last_session
+    idx = pd.bdate_range("2025-01-01", periods=300)
+    one = pd.DataFrame({"Open": 1.0, "High": 2.0, "Low": 0.5, "Close": 1.5, "Volume": 1.0}, index=idx)
+    cols = pd.MultiIndex.from_product([[f"{s}.NS" for s in ("AAA", "BBB", "CCC")], one.columns])
+    raw = pd.DataFrame({(f"{s}.NS", c): one[c] for s in ("AAA", "BBB", "CCC") for c in one.columns}, index=idx)
+    raw.columns = cols
+    calls = []
+    saved = (yfinance.download, last_session.prefetch, last_session.get_bar)
+    yfinance.download = lambda *a, **k: raw
+    last_session.prefetch = lambda syms, **k: calls.append(("prefetch", sorted(syms)))
+    last_session.get_bar = lambda sym: calls.append(("get_bar", sym)) or None
+    try:
+        out = HeikinAshiFetcher._yahoo_history(["AAA", "BBB", "CCC"], idx[-1].date())
+    finally:
+        yfinance.download, last_session.prefetch, last_session.get_bar = saved
+    assert sorted(out) == ["AAA", "BBB", "CCC"] and calls[0] == ("prefetch", ["AAA", "BBB", "CCC"])     # one batched call first
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

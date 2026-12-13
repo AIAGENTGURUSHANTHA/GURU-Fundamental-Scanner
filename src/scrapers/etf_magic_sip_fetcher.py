@@ -9,6 +9,7 @@ import yfinance as yf
 
 from src.data import last_session as _last_session
 from src.data.etf_magic_sip import calculate_dma124
+from src.data.price_adjust import repair_unadjusted
 
 _LOGGER = logging.getLogger(__name__)
 _DMA_PERIOD = 124
@@ -19,15 +20,23 @@ class ETFMagicSIPFetcher:
     """Fetch NSE historical closes and calculate the 124-session SMA."""
 
     def fetch(self, symbol: str, ref_date: date | None = None,
-              company_code: str = "") -> dict[str, Any]:
+              company_code: str = "", official_history: pd.DataFrame | None = None) -> dict[str, Any]:
+        """`official_history`: this symbol's daily candles from the NSE MCP (split / bonus adjusted), when the caller already
+        loaded them - the same history GURU ETF SHOP uses, so both tabs show the same 124 DMA."""
         sym = symbol.strip().upper()
         as_of = ref_date or date.today()
         nse_error = ""
         history: pd.DataFrame | None = None
         source = ""
+        nse_label = "NSE India"
 
         try:
-            history = self._fetch_nse_history(sym, as_of)
+            if official_history is not None and len(official_history["Close"].dropna()) >= _DMA_PERIOD:
+                history = official_history[official_history.index.date <= as_of]
+                nse_label = "NSE MCP"
+            else:
+                history = self._fetch_nse_history(sym, as_of)
+                nse_label = "NSE India"
             if history is not None and len(history["Close"].dropna()) >= _DMA_PERIOD:
                 # Check if yfinance has more recent data than NSE (NSE can lag by 1 day)
                 nse_last = str(history.index[-1].date()) if len(history) else ""
@@ -39,11 +48,11 @@ class ETFMagicSIPFetcher:
                             history = yf_hist
                             source = "Yahoo Finance (NSE)"
                         else:
-                            source = "NSE India"
+                            source = nse_label
                     except Exception:
-                        source = "NSE India"
+                        source = nse_label
                 else:
-                    source = "NSE India"
+                    source = nse_label
             else:
                 nse_error = "NSE history returned fewer than 124 closing prices."
                 history = None
@@ -135,6 +144,8 @@ class ETFMagicSIPFetcher:
         if history.empty:
             return None
         history = history.set_index("Date").sort_index()
+        history = history[~history.index.duplicated(keep="last")]   # nsepython's chunks overlap: one row per session, or "the last 124 rows" covers fewer days
+        history = repair_unadjusted(history, ("Close",))[0]     # PSUBANK: a 10:1 split made the 124 DMA 178.50 instead of ~86
         return history[history.index.date <= ref_date]
 
     @staticmethod
