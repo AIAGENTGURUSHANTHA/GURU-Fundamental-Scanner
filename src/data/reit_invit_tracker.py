@@ -200,6 +200,25 @@ def load_nse_year() -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True)
 
 
+def _official_52w_patient(sym: str, series_order, waits=(0, 3, 8, 15), sleep=None, getter=None) -> dict | None:
+    """NSE's published 52-week figures for one REIT / InvIT, asking again when the quote API does not answer.
+
+    The API throttles bursts (the nightly refresh runs many scans at once). Giving up after one try made the row fall back
+    to the figures rebuilt from daily bars, which differ by a few paise (KRT: 129.0 vs NSE's 129.07) and failed the nightly
+    52-week check. Returns None only when every attempt failed."""
+    import time as _t
+    sleep = sleep or _t.sleep
+    getter = getter or _get_nse_52w
+    for wait in waits:
+        if wait:
+            sleep(wait)
+        for ser in series_order:
+            off = getter(sym, ser)
+            if off and off.get("wk_high") and off.get("wk_low") and off.get("wk_high_d") and off.get("wk_low_d"):
+                return off
+    return None
+
+
 # ---------------------------------------- NSE GetQuoteApi — 52W value + date
 def _get_nse_52w(sym: str, series: str) -> dict | None:
     """
@@ -610,13 +629,7 @@ def fetch_symbols(symbols: list, ref_date=None, series_map: dict | None = None) 
         # asked first (the MCP only has completed sessions) and the MCP backs it up.
         _m_ok = bool(_m and _m.get("week52_low") and _m.get("week52_high") and _m.get("current_price"))
         if _m_ok and not _market_open_now():
-            _off = None
-            for _ser in series_order:
-                _off = _get_nse_52w(sym, _ser)
-                if _off and _off.get("wk_high") and _off.get("wk_low") and _off.get("wk_high_d") and _off.get("wk_low_d"):
-                    break
-                _off = None
-            return _mcp_row(_off)
+            return _mcp_row(_official_52w_patient(sym, series_order))
 
         # NSE GetQuoteApi (live prices during market hours, and symbols the MCP does not know)
         _q52w  = None

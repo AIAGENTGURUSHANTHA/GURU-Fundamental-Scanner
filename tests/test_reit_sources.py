@@ -210,6 +210,25 @@ def test_a_fresh_yahoo_row_never_replaces_an_earlier_nse_row_of_the_same_session
     assert mr._prefer_nse_row(yahoo, {"Source": "Yahoo Finance", "Current Date": "2026-12-11"}) is yahoo
 
 
+def test_the_reit_52_week_figures_ask_nse_again_before_falling_back_to_history():
+    """KRT: the quote API says 129.07, the daily-bar history says 129.0. A throttled first answer must not decide the row."""
+    from src.data import reit_invit_tracker as rit
+    good = {"wk_high": 129.07, "wk_high_d": date(2025, 12, 12), "wk_low": 107.8, "wk_low_d": date(2026, 3, 23)}
+    calls, slept = [], []
+
+    def getter(sym, ser):
+        calls.append((sym, ser))
+        return good if len(calls) >= 5 else None                     # RR, IV fail twice (two rounds), then NSE answers
+    got = rit._official_52w_patient("KRT", ["RR", "IV"], sleep=slept.append, getter=getter)
+    assert got == good and slept == [3, 8] and len(calls) == 5      # waited 3 s then 8 s, never the full 15 s
+    first = rit._official_52w_patient("KRT", ["RR", "IV"], sleep=slept.append, getter=lambda s, r: good if r == "IV" else None)
+    assert first == good                                              # the second series answered in the first round: no waiting
+    slept.clear()
+    assert rit._official_52w_patient("X", ["RR"], sleep=slept.append, getter=lambda s, r: None) is None and slept == [3, 8, 15]
+    partial = {"wk_high": 1.0, "wk_low": 0.5, "wk_high_d": None, "wk_low_d": None}   # no dates = not usable
+    assert rit._official_52w_patient("X", ["RR"], sleep=lambda s: None, getter=lambda s, r: partial) is None
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
